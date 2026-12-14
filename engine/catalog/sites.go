@@ -244,11 +244,7 @@ func (s site) find(ctx context.Context, q Query) ([]Result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	doc, err := s.page(ctx, s.searchURL(q))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.listings(doc, q)
+	s, rows, err := s.searchPage(ctx, q, budget)
 	if err != nil {
 		return nil, err
 	}
