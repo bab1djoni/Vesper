@@ -1,0 +1,215 @@
+package tv.luch.cinema;
+
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
+import java.util.ArrayList;
+import java.io.ByteArrayOutputStream;
+import android.os.SystemClock;
+import android.widget.TextView;
+import java.util.Collections;
+
+/** Drive the real home view with an empty catalog, a cached image and two offline pages. */
+final class HomeCheck {
+    final Instrumentation test;
+    HomeCheck(Instrumentation test){this.test=test;}
+    private String focused(Main m){
+        return m.getCurrentFocus() instanceof TextView text?text.getText().toString():"";
+    }
+    private void controls(Main m,Luch app,Film sample){
+        String[] fail={null};
+        test.runOnMainSync(()->{
+            try{
+                m.row(true);
+                Main.Cover cover=(Main.Cover)m.getCurrentFocus();
+                boolean fav=app.fav(cover.film);
+                cover.performLongClick();
+                if(!m.railHint.getText().toString().contains("избран")||m.resultBar!=null)
+                    throw new AssertionError("Favorite blocks the cover");
+                cover.performLongClick();
+                if(fav!=app.fav(cover.film))throw new AssertionError("Bookmark lost");
+                m.moveHome(cover.slot,21);
+                if(!m.railHint.getText().toString().contains("Подробнее"))throw new AssertionError("Hint stuck");
+                app.remember(sample);
+                app.webPlayed(sample.id,36000L,600000L,false);
+                if(!"Продолжить".equals(m.primaryCaption(sample)))throw new AssertionError("Known clock");
+                app.webPlayed(sample.id,-1,0,false);
+                if(app.webPos(sample.id)!=36000L||!"Продолжить".equals(m.primaryCaption(sample)))
+                    throw new AssertionError("Unknown clock erased a known position");
+                app.webPlayed(sample.id,36000,600000,true);
+                if(!"Смотреть".equals(m.primaryCaption(sample)))throw new AssertionError("End");
+                Film movie=new Film("{'id':'web-example','name':'Example','web':'https://w1.zona.im/movies/example'}");
+                Main.Panel detail=m.panel(movie.name,"");
+                m.detailActions(detail,movie);
+                if(!"Смотреть".contentEquals(((TextView)detail.list.getChildAt(0)).getText()))
+                    throw new AssertionError("Missing Vesper action");
+                for(int i=1;i<detail.list.getChildCount();i++){
+                    String label=((TextView)detail.list.getChildAt(i)).getText().toString();
+                    if(label.contains("Zona")||label.contains("NUM")||label.contains("источник"))
+                        throw new AssertionError("Unexpected action "+label);
+                }
+                detail.list.getChildAt(0).performClick();
+                Main.Panel choice=m.panels.get(m.panels.size()-1);
+                if(choice.list.getChildCount()!=2||!focused(m).startsWith("Zona\n")||
+                    !((TextView)choice.list.getChildAt(1)).getText().toString().startsWith("Торренты\n"))
+                    throw new AssertionError("Wrong source menu "+focused(m));
+                m.pop();
+                if(!"Смотреть".equals(focused(m)))throw new AssertionError("Lost focus after source menu");
+                app.remember(movie);
+                app.webPlayed(movie.id,36000L,600000L,false);
+                String pick="abcdefghijklmnopqrstuv";
+                app.streamed(movie.id,movie.id,pick,85000L,601000L,false);
+                m.detailActions(detail,movie);
+                if(!"remote".equals(app.route(movie))||app.resumePos(movie)!=85000L||app.streamPos(movie.id,pick+"2")!=0||
+                    !"Сменить источник".contentEquals(((TextView)detail.list.getChildAt(1)).getText()))
+                    throw new AssertionError("Wrong remote position or action");
+                app.webPlayed(movie.id,40000L,600000L,false);
+                if(!app.fromSite(movie)||app.resumePos(movie)!=40000L||app.streamPos(movie.id,pick)!=85000L)
+                    throw new AssertionError("Lost history switching back to Zona");
+                app.resetHistory(movie);
+                if(app.streamPos(movie.id,pick)!=0)throw new AssertionError("Remote progress survived reset");
+                app.byId.remove(movie.id);
+                m.pop();
+            }catch(Throwable e){fail[0]=e.toString();}
+            finally{app.resetHistory(sample);app.byId.remove(sample.id);}
+        });
+        if(fail[0]!=null)throw new AssertionError(fail[0]);
+    }
+    private void filters(Main m){
+        String[] fail={null};
+        test.runOnMainSync(()->{
+            try{
+                if(m.toolbar.findViewWithTag("more")!=null)throw new AssertionError("Redundant load");
+                m.filters();
+                Main.Panel p=m.panels.get(0);
+                p.list.getChildAt(4).requestFocus();
+                m.getCurrentFocus().performClick();
+                m.panels.get(1).list.getChildAt(3).performClick();
+                if(!focused(m).startsWith("Рейтинг")||m.filter.rating!=7)throw new AssertionError("Rating focus "+focused(m));
+                m.getCurrentFocus().performClick();
+                if(!focused(m).startsWith("От 7"))throw new AssertionError("Rating choice "+focused(m));
+                // Reset the server-side rating before closing. The next check is local only.
+                m.pop();m.filter.rating=0;m.pop();
+                m.filter.start=2200;m.showGrid(0);
+                if(m.visible!=0||m.toolbar.findViewWithTag("more")==null)throw new AssertionError("Empty catalog");
+                m.failed[Main.MOVIE]=true;m.showGrid(-2);
+                if(!"Повторить".contentEquals(((TextView)m.toolbar.findViewWithTag("more")).getText()))
+                    throw new AssertionError("Retry missing");
+            }catch(Throwable e){fail[0]=e.toString();}
+        });
+        if(fail[0]!=null)throw new AssertionError(fail[0]);
+    }
+    String run()throws Exception{
+        test.runOnMainSync(()->{});
+        Luch app=(Luch)test.getTargetContext().getApplicationContext();
+        boolean zona=app.prefs.getBoolean("zona",true);
+        String catalog=NumReleases.url(false,0);
+        String image="https://img-vibio.imgzona.video/1/1/frame9999999.jpg";
+        Film small=new Film("{'id':'tiny','name':'Tiny','poster':'https://example.invalid/tiny'}");
+        ArrayList<Film> page=new ArrayList<>();
+        for(int i=0;i<18;i++)page.add(new Film("{'id':'local"+i+"','name':'Movie "+i+"','year':2024,'bg':'"+(i==15?image:"")+"'}"));
+        CoverCache cache=new CoverCache(app);
+        ByteArrayOutputStream png=new ByteArrayOutputStream();
+        Bitmap.createBitmap(160,90,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,png);
+        cache.save(cache.entry(image),png.toByteArray());
+        Film old=new Film("{'id':'tt000000000001','name':'Saved title'}");
+        Film next=new Film("{'id':'next','name':'B','year':2099}");
+        test.runOnMainSync(()->{
+            app.prefs.edit().putBoolean("zona",false).apply();
+            app.remember(old);
+            app.played(old.id,old.id,42000,900000,false,"link");
+            app.images.remove("w"+image);
+            app.num.remember(catalog,Collections.emptyList());
+            app.pages.put(Zona.BASE+"/movies",page);
+            app.pages.put(Zona.BASE+"/movies?page=2",Collections.singletonList(next));
+        });
+        Main m=(Main)test.startActivitySync(new Intent(app,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            test.waitForIdleSync();
+            boolean[] ok=new boolean[4];
+            test.runOnMainSync(()->{
+                m.row(true);
+                ok[0]=app.library("last:",true).contains(old)&&app.resumePos(old)==42000&&m.shelves.isEmpty()&&m.featured==null&&"Повторить".equals(focused(m))
+                    &&!m.details.isShown()&&!m.bookmark.isShown()&&!m.rail.isShown();
+                app.num.remember(catalog,page);
+                m.primary.performClick();
+            });
+            if(!ok[0])throw new AssertionError("Unexpected content on empty home");
+            test.waitForIdleSync();
+            test.runOnMainSync(()->ok[0]=m.shelves.size()==1&&m.featured==page.get(0)
+                &&m.shelves.get(0).equals(page)&&m.movies.equals(page)&&m.primary.hasFocus());
+            if(!ok[0])throw new AssertionError("Catalog retry or first movie");
+            test.runOnMainSync(()->{
+                m.browsing=true;m.featured=small;m.showFeature();
+                ok[0]=m.photo.getDrawable()==null&&m.photo.getTag()==null;
+                for(int i=1;i<=15;i++)m.homeFocus(i);
+                ok[1]=m.photo.getDrawable()==null;
+            });
+            for(int i=0;i<60&&!ok[2];i++){
+                SystemClock.sleep(50);
+                test.runOnMainSync(()->{
+                    Film f=m.shelves.get(m.line).get(15);
+                    ok[2]=f.name.contentEquals(m.title.getText())&&m.featured==f&&
+                            m.photo.getDrawable() instanceof BitmapDrawable d&&
+                            d.getBitmap()==app.images.get("w"+f.bg);
+                });
+            }
+            if(!ok[0]||!ok[1]||!ok[2])throw new AssertionError("Home pictures "+java.util.Arrays.toString(ok));
+            String poster="https://image.tmdb.org/t/p/w342/local-test.jpg";
+            cache.save(cache.entry(poster),png.toByteArray());
+            Film portrait=new Film("{'id':'num-movie-9','name':'Local poster','year':2026,'poster':'"+poster+"'}");
+            test.runOnMainSync(()->{
+                app.pages.put(Zona.BASE+"/search/Local%20poster",Collections.emptyList());
+                app.images.remove("p"+poster);
+                m.featured=portrait;m.showFeature();
+                app.poster(m.strip[0].image,portrait,poster);
+                m.strip[0].bind(page.get(0));
+                ok[2]=false;
+            });
+            for(int i=0;i<60&&!ok[2];i++){
+                SystemClock.sleep(50);
+                test.runOnMainSync(()->ok[2]=m.featurePoster.getDrawable() instanceof BitmapDrawable d&&
+                    d.getBitmap()==app.images.get("p"+poster)&&m.strip[0].image.getDrawable()==null&&m.photo.getDrawable()==null);
+            }
+            if(!ok[2])throw new AssertionError("Poster missed or recycled slot overwritten");
+            test.runOnMainSync(()->{
+                m.featured=page.get(15);m.showFeature();
+                ok[2]=m.featurePoster.getDrawable()==null;
+            });
+            if(!ok[2])throw new AssertionError("Old poster remains on next film");
+            controls(m,app,small);
+            test.runOnMainSync(()->{
+                m.to(Main.MOVIE);
+                ok[3]=!m.zona&&m.end[Main.MOVIE]&&m.results.equals(page)&&m.toolbar.findViewWithTag("more")==null;
+                m.changeCatalog();
+                m.panels.get(0).list.getChildAt(0).performClick();
+            });
+            if(!ok[3])throw new AssertionError("NUM list or catalog switch");
+            test.waitForIdleSync();
+            String[] selected={null};
+            test.runOnMainSync(()->{
+                m.sort=1;m.showGrid(10);
+                selected[0]=m.tiles[11].film.id;
+                m.moveGrid(10,22);
+                ok[3]=m.busy[Main.MOVIE];
+            });
+            test.waitForIdleSync();
+            test.runOnMainSync(()->{
+                ok[3]&=m.zona&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
+                        m.getCurrentFocus() instanceof Main.Cover c&&c.film.id.equals(selected[0]);
+            });
+            if(!ok[3])throw new AssertionError("Catalog prefetch or sorted focus");
+            filters(m);
+            return "PASS: legacy history retained outside home, empty home, retry, catalog only, pictures, poster reuse, favorite feedback, resume, sorted prefetch, filter focus, empty page, retry";
+        }finally{
+            test.runOnMainSync(()->{
+                m.finish();
+                app.prefs.edit().putBoolean("zona",zona).apply();
+                app.resetHistory(old);app.byId.remove(old.id);app.prefs.edit().remove("item:"+old.id).apply();
+                app.num.clear();app.pages.remove(Zona.BASE+"/movies");app.pages.remove(Zona.BASE+"/movies?page=2");
+            });
+            test.waitForIdleSync();
+        }
+    }
+}

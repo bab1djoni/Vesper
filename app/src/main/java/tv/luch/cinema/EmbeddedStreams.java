@@ -1,0 +1,314 @@
+package tv.luch.cinema;
+
+import android.content.Context;
+import android.net.Uri;
+import android.os.Build;
+import androidx.media3.common.C;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.datasource.BaseDataSource;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSourceException;
+import androidx.media3.datasource.DataSpec;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.SocketTimeoutException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.UUID;
+import java.util.concurrent.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** One native process per command. A play command keeps its pipes for random reads until exit. */
+@androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
+final class EmbeddedStreams {
+    private static final String MEDIA_URI="vesper://embedded/video";
+    private static final String INVALID="Встроенный движок вернул неверный ответ";
+    private static final int BLOCK=128*1024;
+    // The menu and player use different clients. Keep only the last validated local search
+    // briefly in RAM so opening a result does not repeat the search or persist tracker details.
+    private static Selection last;
+    private static final class Selection extends TimerTask {
+        final Timer expiry=new Timer("VesperSelection",true);
+        final String origin;
+        final RemoteStreams.Query query;
+        final Map<String,JSONObject> rows;
+        final long created=System.nanoTime();
+        Selection(String origin,RemoteStreams.Query query,Map<String,JSONObject> rows){
+            this.origin=origin;this.query=query;this.rows=rows;
+        }
+        @Override public void run(){
+            synchronized(EmbeddedStreams.class){if(last==this)clearSelection();}
+        }
+    }
+    static synchronized void clearSelection(){
+        if(last!=null)last.expiry.cancel();
+        last=null;
+    }
+    private static synchronized void remember(String origin,RemoteStreams.Query query,Map<String,JSONObject> rows){
+        clearSelection();
+        if(rows.isEmpty())return;
+        last=new Selection(origin,query,rows);
+        last.expiry.schedule(last,TimeUnit.MINUTES.toMillis(2));
+    }
+    private static synchronized JSONObject selection(String origin,RemoteStreams.Query query,String id){
+        if(last==null||!origin.equals(last.origin)||System.nanoTime()-last.created>=TimeUnit.MINUTES.toNanos(2))return null;
+        RemoteStreams.Query q=last.query;
+        if(!q.title.equals(query.title)||!q.original.equals(query.original)||q.year!=query.year||
+                q.season!=query.season||q.episode!=query.episode||q.chiq!=query.chiq||q.anime!=query.anime||
+                q.shiki!=query.shiki||q.liberty!=query.liberty)return null;
+        return last.rows.get(id);
+    }
+    interface Launcher { Process start()throws IOException; }
+
+    static Launcher launcher(Context app){
+        return ()->{
+            File engine=new File(app.getApplicationInfo().nativeLibraryDir,"libvesper.so");
+            ProcessBuilder builder=new ProcessBuilder(engine.getAbsolutePath()).directory(app.getCacheDir());
+            if(Build.VERSION.SDK_INT>=26)builder.redirectError(new File("/dev/null"));
+            Process child=builder.start();
+            if(Build.VERSION.SDK_INT<26){
+                // Old Android versions lack redirectError. Never merge stderr into the binary protocol.
+                new Thread(()->{
+                    try(InputStream errors=child.getErrorStream()){
+                        byte[] discard=new byte[1024];
+                        while(errors.read(discard)!=-1){}
+                    }catch(IOException ignored){}
+                },"VesperStderr").start();
+            }
+            return child;
+        };
+    }
+
+    private final String origin;
+    private final Launcher launcher;
+    private Channel active;
+    private boolean cancelled;
+
+    EmbeddedStreams(String origin,Launcher launcher){this.origin=origin;this.launcher=launcher;}
+    private synchronized Channel begin()throws IOException{
+        if(cancelled)throw cancelled();
+        if(active!=null)throw new IOException("Движок занят");
+        return active=new Channel();
+    }
+    private synchronized void finish(Channel channel){
+        if(active==channel)active=null;
+        channel.stop();
+    }
+    synchronized void cancel(){
+        cancelled=true;
+        if(active!=null)finish(active);
+    }
+    synchronized void closeSession(String id){
+        if(active!=null&&id!=null&&id.equals(active.session))finish(active);
+    }
+    void health()throws IOException{
+        Channel channel=begin();
+        try{
+            if(!Boolean.TRUE.equals(channel.start("health",null,"",10000).opt("ok")))throw new IOException(INVALID);
+        }finally{finish(channel);}
+    }
+    private String summary="";
+    String sourceSummary(){return summary;}
+    static String sourceSummary(JSONObject status){
+        if(status==null)return "";
+        int count=status.optInt("completed",-1),total=status.optInt("total");
+        if(total<=1||total>32||count<0||count>total)return "";
+        if(count==0)return "Источники не ответили. ";
+        String verb=count%10==1&&count!=11?"Ответил ":"Ответили ";
+        return verb+count+" из "+total+(total%10==1&&total!=11?" источника. ":" источников. ");
+    }
+    List<RemoteStreams.Result> search(RemoteStreams.Query query)throws IOException{
+        Channel channel=begin();
+        summary="";
+        try{
+            Map<String,JSONObject> rows=new HashMap<>();
+            JSONObject response=channel.start("search",query,"",20000);
+            List<RemoteStreams.Result> found=RemoteStreams.results(response,rows);
+            summary=sourceSummary(response.optJSONObject("sources"));
+            synchronized(this){
+                if(active!=channel)throw cancelled();
+                remember(origin,query,rows);
+            }
+            return found;
+        }
+        finally{finish(channel);}
+    }
+    String play(RemoteStreams.Query query,String id)throws IOException{
+        Channel channel=begin();
+        try{
+            Object value=channel.start("play",query,id,75000).opt("length");
+            if(!(value instanceof Number n)||n.longValue()<=0)throw new IOException(INVALID);
+            synchronized(this){
+                if(active!=channel)throw cancelled();
+                channel.length=n.longValue();
+                channel.block=new byte[BLOCK];
+                return channel.session=UUID.randomUUID().toString();
+            }
+        }catch(IOException|RuntimeException failure){
+            finish(channel);
+            throw failure;
+        }
+    }
+    synchronized Channel playback(String id){
+        if(id==null||active==null||!id.equals(active.session))throw new IllegalArgumentException("Сеанс недоступен");
+        return active;
+    }
+    Uri uri(String id){
+        playback(id);
+        return Uri.parse(MEDIA_URI);
+    }
+    synchronized DataSource.Factory factory(){
+        Channel channel=active;
+        return ()->new Source(channel);
+    }
+    private static InterruptedIOException cancelled(){return new InterruptedIOException("Запрос отменён");}
+    private static IOException error(String code){
+        return new IOException(switch(code){
+            case "network"->"Каталог недоступен. Проверьте адрес и подключение";
+            case "unavailable"->"Раздача недоступна. Повторите поиск";
+            case "metadata"->"Участники раздачи не ответили. Выберите другую раздачу";
+            case "episode"->"Не удалось однозначно выбрать видео в раздаче";
+            case "storage"->"Не удалось открыть кеш. Проверьте свободное место";
+            default->"Ошибка встроенного движка";
+        });
+    }
+
+    final class Channel {
+        private final ExecutorService pipe=Executors.newSingleThreadExecutor();
+        private Future<?> pending;
+        private Process child;
+        private DataInputStream input;
+        private OutputStream output;
+        private volatile boolean stopped;
+        private String session;
+        private long length,blockStart;
+        private byte[] block;
+        private int buffered;
+
+        JSONObject start(String op,RemoteStreams.Query query,String id,int timeoutMs)throws IOException{
+            JSONObject reply=call(()->{
+                Process process=launcher.start();
+                synchronized(this){if(!stopped)child=process;}
+                if(child==null){terminate(process);throw cancelled();}
+                input=new DataInputStream(new BufferedInputStream(child.getInputStream()));
+                output=child.getOutputStream();
+                JSONObject request=new JSONObject().put("op",op).put("origin",origin)
+                        .put("query",query==null?new JSONObject():query.localJson()).put("id",id);
+                if("play".equals(op))request.put("selection",selection(origin,query,id));
+                writeLine(request.toString());
+                ByteArrayOutputStream line=new ByteArrayOutputStream();
+                for(int b;(b=input.readUnsignedByte())!='\n';){
+                    if(line.size()>=256*1024)throw new IOException();
+                    line.write(b);
+                }
+                return new JSONObject(new String(line.toByteArray(),UTF_8));
+            },timeoutMs);
+            if(reply.has("error"))throw error(reply.optString("error"));
+            return reply;
+        }
+        private void writeLine(String line)throws IOException{
+            output.write((line+"\n").getBytes(UTF_8));
+            output.flush();
+        }
+        // A seek interrupts the Media3 loader. Finish draining its frame on the pipe thread
+        // before writing the new position. No abandoned read ever writes to a caller's array.
+        private <T> T call(Callable<T> action,int timeoutMs)throws IOException{
+            Future<T> work;
+            synchronized(this){
+                if(stopped)throw cancelled();
+                pending=work=pipe.submit(action);
+            }
+            try{return work.get(timeoutMs,TimeUnit.MILLISECONDS);}
+            catch(InterruptedException interrupted){
+                work.cancel(false);
+                Thread.currentThread().interrupt();
+                throw cancelled();
+            }catch(CancellationException ignored){throw cancelled();}
+            catch(TimeoutException timeout){
+                stop();
+                throw new SocketTimeoutException("Встроенный движок не отвечает");
+            }catch(ExecutionException failure){
+                stop();
+                throw new IOException(child==null?"Не удалось запустить встроенный движок на этом ТВ":
+                        "Связь со встроенным движком прервана");
+            }finally{synchronized(this){if(pending==work)pending=null;}}
+        }
+        int read(long position,byte[] out,int offset,int size)throws IOException{
+            if(size==0)return 0;
+            synchronized(block){
+                if(stopped)throw cancelled();
+                if(position==length)return C.RESULT_END_OF_INPUT;
+                if(position<0||position>length)throw outOfRange();
+                if(position<blockStart||position-blockStart>=buffered){
+                    buffered=0;
+                    int want=(int)Math.min(BLOCK,length-position);
+                    int count=call(()->{
+                        writeLine(position+" "+want);
+                        int n=input.readInt();
+                        if(n< -1||n>want)throw new IOException();
+                        if(n>0)input.readFully(block,0,n);
+                        return n;
+                    },30000);
+                    if(count==-1)throw new IOException("Раздача не отвечает");
+                    if(count==0)throw new EOFException("Поток прерван");
+                    blockStart=position;
+                    buffered=count;
+                }
+                int start=(int)(position-blockStart);
+                int n=Math.min(size,buffered-start);
+                System.arraycopy(block,start,out,offset,n);
+                return n;
+            }
+        }
+        synchronized void stop(){
+            if(stopped)return;
+            stopped=true;
+            if(pending!=null)pending.cancel(true);
+            pipe.shutdownNow();
+            // destroy() may close a pipe which another thread is reading. Keep this off the UI.
+            if(child!=null)new Thread(()->terminate(child),"VesperStop").start();
+        }
+        private void terminate(Process process){
+            if(Build.VERSION.SDK_INT>=26)process.destroyForcibly();
+            else process.destroy();
+        }
+    }
+
+    private static DataSourceException outOfRange(){
+        return new DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE);
+    }
+    private static final class Source extends BaseDataSource {
+        private final Channel channel;
+        private Uri address;
+        private long position,remaining;
+        Source(Channel channel){super(true);this.channel=channel;}
+        @Override public long open(DataSpec spec)throws IOException{
+            transferInitializing(spec);
+            if(channel==null||channel.session==null||channel.stopped||!MEDIA_URI.equals(spec.uri.toString())||
+                    spec.httpMethod!=DataSpec.HTTP_METHOD_GET)throw new IOException("Сеанс недоступен");
+            position=spec.position;
+            if(position<0||position>channel.length)throw outOfRange();
+            remaining=channel.length-position;
+            if(spec.length!=C.LENGTH_UNSET)remaining=Math.min(remaining,spec.length);
+            address=spec.uri;
+            transferStarted(spec);
+            return spec.length==C.LENGTH_UNSET?remaining:spec.length;
+        }
+        @Override public int read(byte[] out,int offset,int size)throws IOException{
+            if(size==0)return 0;
+            if(remaining==0)return C.RESULT_END_OF_INPUT;
+            int n=channel.read(position,out,offset,(int)Math.min(remaining,size));
+            position+=n;remaining-=n;bytesTransferred(n);
+            return n;
+        }
+        @Override public Uri getUri(){return address;}
+        @Override public void close(){
+            // Media3 reopens the same source at every seek. Only the owner ends the session.
+            remaining=0;
+            if(address!=null){address=null;transferEnded();}
+        }
+    }
+}

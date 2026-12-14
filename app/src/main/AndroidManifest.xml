@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-feature android:name="android.hardware.faketouch" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <queries>
+        <provider android:authorities="ru.yourok.num.atvsearch"/>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
+    </queries>
+    <application android:name=".Luch" android:theme="@style/Theme.Vesper" android:icon="@drawable/icon"
+        android:banner="@drawable/banner" android:label="Vesper" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/private_data"
+        android:usesCleartextTraffic="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+        <activity android:name=".SitePlayer" android:exported="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode"/>
+        <activity android:name=".Watch" android:exported="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode"/>
+        <activity android:name=".Main" android:theme="@style/Theme.Vesper.Start" android:exported="true" android:screenOrientation="landscape"
+            android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode" android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

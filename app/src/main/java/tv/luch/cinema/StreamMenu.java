@@ -1,0 +1,360 @@
+package tv.luch.cinema;
+
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
+import android.widget.TextView;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import static tv.luch.cinema.Stage.*;
+
+/** Source panels own only a cancellable search. Watch owns the playback session. */
+final class StreamMenu {
+    private static final String JACRED="https://jac.red";
+    private static final String NOTICE="Сайты поиска увидят название и ваш IP. При просмотре ваш IP виден участникам раздачи. VPN не используется.";
+    private final Main a;
+    private Main.Panel owner;
+    private volatile int generation;
+    private RemoteStreams request;
+    private AlertDialog connecting;
+    StreamMenu(Main activity){a=activity;}
+
+    void choose(StreamTarget target,ArrayList<String> queue){
+        if(target==null){a.message("Выберите сезон и серию ещё раз");return;}
+        Film f=target.film;
+        Main.Panel p=a.panel("Выберите источник",target.title());
+        Runnable torrents=()->row(p,"Торренты","Русская озвучка · HD и 4K",RIGHT,()->search(target));
+        if(AnimeCatalog.owns(f)){
+            row(p,"AniLiberty",AnimeCatalog.value(f,"liberty")>0?"Русская озвучка · выберите качество":"Проверить онлайн · русская озвучка",PLAY,()->online(target,false));
+            if(f.series)row(p,"Студийная Банда","SameBand · проверить русский дубляж",PLAY,()->online(target,true));
+            row(p,"Торренты","Разные озвучки · выбор качества",RIGHT,()->search(target));
+            return;
+        }
+        if(NumReleases.owns(f))torrents.run();
+        if(!f.web.isEmpty()){
+            row(p,"Zona","Онлайн-просмотр",PLAY,()->{
+                a.pop();
+                a.launchZone(f,target.zonaUrl(),target.episode,false);
+            });
+        }else{
+            row(p,"Мой источник","Ссылка или подключённый сервис",PLAY,()->{
+                a.pop();
+                a.sources(f,target.key,target.title(),false,false,queue);
+            });
+        }
+        if(!NumReleases.owns(f))torrents.run();
+    }
+
+    private void online(StreamTarget target,boolean band){
+        String studio=band?"SameBand":"AniLiberty";
+        Main.Panel p=a.panel(studio,"Проверяем выпуск и качество…");
+        p.reloadOnReturn=false;
+        p.reload=()->{
+            p.clear();a.focus(p.back);
+            p.subtitle.setText("Проверяем выпуск и качество…");
+            a.app.io.execute(()->{
+                List<Source> found=null;
+                try{found=band?a.app.anime.band.resolve(target):a.app.anime.online.resolve(target);}catch(Exception ignored){}
+                List<Source> options=found;
+                a.app.ui.post(()->{
+                    if(!top(p))return;
+                    if(options==null||options.isEmpty()){
+                        p.subtitle.setText(options==null?studio+" не отвечает. Попробуйте другой источник.":"У "+studio+" нет озвучки этого выпуска.");
+                        if(target.film.series)p.item(band?"Проверить AniLiberty":"Проверить SameBand",PLAY,()->{a.pop();online(target,!band);});
+                        p.item("Искать в торрентах",RIGHT,()->{a.pop();search(target);});
+                        p.item("Повторить",AGAIN,p.reload);
+                        return;
+                    }
+                    p.subtitle.setText(target.title()+" · Русская озвучка");
+                    int saved=a.app.prefs.getInt("animeQuality",a.app.quality());
+                    for(Source item:options){
+                        TextView quality=p.item(item.label,item.height==saved?CHECK:PLAY,()->playAnime(target,item.height,band));
+                        if(item.height==saved)a.focus(quality);
+                    }
+                });
+            });
+        };
+        p.reload.run();
+    }
+    void playAnime(StreamTarget t,int height,boolean band){
+        a.app.remember(t.film);a.app.persist(t.film);
+        a.app.prefs.edit().putInt("animeQuality",height).apply();
+        a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",t.film.id)
+            .putExtra("key",t.key).putExtra("name",t.title()).putExtra("source","")
+            .putExtra("route",band?"sameband":"anime").putExtra("animeHeight",height),13);
+    }
+    private StreamTarget last(Film f){
+        String key=a.app.streamItem(f);
+        if(key.isEmpty())key=f.series?LocalStream.itemBase(a.app.episode(f)):f.id;
+        return StreamTarget.of(f,key);
+    }
+    void changeAction(Main.Panel p,Film film){
+        StreamTarget target=last(film);
+        if(target!=null)p.item("Сменить источник",TUNE,()->choose(target,null));
+    }
+    boolean resume(Film f){
+        if(a.app.streamItem(f).isEmpty()||a.app.resumePos(f)<=0)return false;
+        StreamTarget target=last(f);
+        if(target==null)return false;
+        String release=a.app.streamPick(target.key);
+        if(release.isEmpty())return false;
+        watch(target,release,a.app.streamsHistory.getString("studio:"+target.key+":"+release,""));
+        return true;
+    }
+    private void selectRelease(StreamTarget target,RemoteStreams.Result row){
+        if(!AnimeCatalog.owns(target.film)||row.studios.size()<2){watch(target,row.id,"");return;}
+        Main.Panel p=a.panel("Озвучка",target.title()+" · "+(row.height>0?row.height+"p · ":"")+row.provider);
+        for(String name:row.studios)p.item(name,PLAY,()->watch(target,row.id,name));
+        p.item("Первая русская дорожка",PLAY,()->watch(target,row.id,""));
+    }
+    private void watch(StreamTarget target,String release,String studio){
+        a.app.remember(target.film);
+        a.app.persist(target.film);
+        a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
+            .putExtra("key",target.key).putExtra("name",target.title())
+            .putExtra("route","remote").putExtra("release",release).putExtra("studio",studio),15);
+    }
+    private TextView row(Main.Panel p,String headline,String detail,String icon,Runnable action){
+        TextView t=p.item(headline,icon,action);
+        SpannableString lines=new SpannableString(headline+"\n"+detail);
+        lines.setSpan(new RelativeSizeSpan(.82f),headline.length()+1,lines.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setText(lines);
+        t.setLineSpacing(a.u(3),1f);
+        t.getLayoutParams().height=a.u(a.textFactor>1.10f?78:68);
+        return t;
+    }
+    private boolean top(Main.Panel p){
+        return p.active()&&a.panels.get(a.panels.size()-1)==p;
+    }
+    void onPop(Main.Panel p){if(owner==p)cancel();}
+    private void cancel(){
+        generation++;
+        if(request!=null)request.cancel();
+        request=null;owner=null;
+    }
+    void stop(){
+        Main.Panel p=owner;
+        cancel();
+        if(connecting!=null)connecting.dismiss();
+        if(p!=null&&top(p)&&p.list.getChildCount()==0){
+            p.subtitle.setText("Поиск остановлен");
+            if(p.reload!=null)p.item("Повторить поиск",AGAIN,p.reload);
+        }
+    }
+    private void search(StreamTarget target){
+        Main.Panel p=a.panel("Торренты",target.title());
+        p.reload=()->{
+            if(!top(p)||owner==p)return;
+            cancel();
+            p.clear();a.focus(p.back);
+            p.subtitle.setText("Ищем раздачи с русской озвучкой…");
+            owner=p;
+            int run=generation;
+            a.app.io.execute(()->{
+                RemoteStreams.Config config=RemoteStreams.load(a.getApplicationContext());
+                a.app.ui.post(()->{
+                    if(run!=generation||!top(p))return;
+                    if(config==null){
+                        owner=null;
+                        p.subtitle.setText(NOTICE);
+                        row(p,"Включить и искать",AnimeCatalog.owns(target.film)?"AniLiberty, JacRed и другие сайты":"JacRed, RuTor, MegaPeer и The Pirate Bay",PLAY,()->enableLocal(p,p,JACRED));
+                        p.item("Настроить подключение",TUNE,()->settings(p));
+                        p.item("К выбору источника",BACK,a::pop);
+                        return;
+                    }
+                    RemoteStreams client=new RemoteStreams(config);
+                    request=client;
+                    a.app.io.execute(()->{
+                        try{
+                            List<RemoteStreams.Result> results=client.search(target.query());
+                            a.app.ui.post(()->show(p,target,run,results,null,client.sourceSummary()));
+                        }catch(IOException e){
+                            a.app.ui.post(()->show(p,target,run,null,e.getMessage(),""));
+                        }
+                    });
+                });
+            });
+        };
+        p.reload.run();
+        // Returning from playback should refresh the card, not repeat the search.
+        p.reloadOnReturn=false;
+    }
+    private void show(Main.Panel p,StreamTarget target,int run,List<RemoteStreams.Result> results,String error,String summary){
+        if(run!=generation||!top(p))return;
+        request=null;owner=null;
+        if(results==null||results.isEmpty()){
+            p.subtitle.setText(error!=null?error:summary+"Нет раздач с подтверждённой русской озвучкой.");
+            p.item("Повторить поиск",AGAIN,p.reload);
+            p.item("К выбору источника",BACK,a::pop);
+            p.item("Настройки торрентов",TUNE,()->settings(p));
+            return;
+        }
+        if(AnimeCatalog.owns(target.film)){
+            List<AnimeVoices.Group> groups=AnimeVoices.groups(results);
+            if(!groups.isEmpty()){
+                p.headline.setText("Выберите озвучку");
+                p.subtitle.setText(summary+target.title());
+                for(AnimeVoices.Group group:groups)row(p,group.name,group.hint(),RIGHT,()->
+                    releaseList(a.panel(group.name,target.title()),target,group.releases,"",group.name));
+                row(p,"Все русские озвучки","Включая русские дорожки без названия студии",RIGHT,()->
+                    releaseList(a.panel("Все русские озвучки",target.title()),target,results,"",""));
+                return;
+            }
+        }
+        releaseList(p,target,results,summary,"");
+    }
+    private void releaseList(Main.Panel p,StreamTarget target,List<RemoteStreams.Result> results,String summary,String voice){
+        p.subtitle.setText(summary+target.title());
+        String selected=a.app.streamPick(target.key);
+        for(RemoteStreams.Result r:results){
+            String quality=r.height==0?"Видео":r.height+"p";
+            String hints=r.provider+(r.codec.isEmpty()?"":" · "+r.codec)
+                +(r.bytes>0?" · "+StreamTarget.size(r.bytes):"")+(r.seeds>=0?" · Раздают "+r.seeds:"");
+            String voices=!voice.isEmpty()?voice:AnimeCatalog.owns(target.film)&&!r.studios.isEmpty()?Film.join(r.studios," · "):r.audio;
+            String title=quality+"   "+voices;
+            TextView t=row(p,title,hints,selected.equals(r.id)?CHECK:PLAY,()->{
+                if(voice.isEmpty())selectRelease(target,r);
+                else watch(target,r.id,AnimeVoices.track(r,voice));
+            });
+            t.setContentDescription(title+", "+hints+", "+r.title);
+            android.view.View.OnFocusChangeListener style=t.getOnFocusChangeListener();
+            t.setOnFocusChangeListener((v,on)->{
+                style.onFocusChange(v,on);
+                if(on)p.subtitle.setText(summary+target.title());
+            });
+            if(t.hasFocus())p.subtitle.setText(summary+target.title());
+            if(selected.equals(r.id))a.focus(t);
+        }
+    }
+
+    void settings(Main.Panel search){
+        Main.Panel p=a.panel("Торренты","Проверяем настройки…");
+        p.reload=()->{
+            p.clear();
+            a.app.io.execute(()->{
+                RemoteStreams.Config old=RemoteStreams.load(a.getApplicationContext());
+                a.app.ui.post(()->{
+                    if(!p.active()||p.list.getChildCount()!=0)return;
+                    boolean local=old!=null&&old.local();
+                    String origin=local?old.origin:JACRED;
+                    p.subtitle.setText(old==null?"Выберите способ просмотра. Источник можно сменить в любое время.":
+                        local?"Встроенный режим · "+origin+"\nУчастники раздачи видят ваш IP.":"Защищённый сервер · "+old.origin);
+                    row(p,"Встроенный режим",JACRED.equals(origin)?"JacRed, RuTor, MegaPeer и The Pirate Bay":"Только свой каталог",local?CHECK:PLAY,
+                        ()->confirmLocal(p,search,origin,old!=null&&!local));
+                    row(p,"Защищённый сервер","Ваш HTTPS-сервер Vesper",old!=null&&!local?CHECK:TUNE,
+                        ()->remoteInfo(p,search));
+                    p.item("Адрес каталога JacRed",LINK,()->catalog(p,search,origin,old!=null&&!local));
+                    p.item("Как это работает",INFO,()->a.readText("Торренты в Vesper",
+                        "По умолчанию поиск идёт в JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяется AniLiberty. Если указать свой адрес, запросы пойдут только в этот каталог. Сайты поиска видят ваш IP и название. При просмотре ваш IP видят участники раздачи. Кеш на телевизоре занимает до 96 МиБ и очищается после выхода.\n\n"+
+                        "Русский звук проверяется по пометкам в раздаче и дорожках видео. Если язык не указан, воспроизведение не начнётся.\n\n"+
+                        "В защищённом режиме раздачу получает ваш удалённый сервер. Для Zona и обычных видео подключение не меняется. Используйте видео, на просмотр которых у вас есть права."));
+                    if(old!=null)p.item("Отключить торренты",BACK,()->disconnect(p,search));
+                });
+            });
+        };
+        p.reload.run();
+    }
+    private void disconnect(Main.Panel p,Main.Panel search){
+        a.app.io.execute(()->{
+            try{
+                RemoteStreams.save(a.getApplicationContext(),null);
+                a.app.ui.post(()->{
+                    if(!top(p))return;
+                    a.pop();a.message("Торренты отключены");
+                    if(search!=null&&top(search))search.reload.run();
+                });
+            }catch(IOException e){a.app.ui.post(()->a.message("Не удалось отключить торренты"));}
+        });
+    }
+    private void remoteInfo(Main.Panel settings,Main.Panel search){
+        Main.Panel info=a.panel("Защищённый сервер","Сервер видит ваш IP и запрос. Участники видят IP сервера. Полная анонимность не гарантируется.");
+        info.item("Подключить сервер",TUNE,()->{a.pop();address(settings,search);});
+        info.item("Назад",BACK,a::pop);
+    }
+    private void catalog(Main.Panel settings,Main.Panel search,String origin,boolean replacingServer){
+        a.prompt("Адрес каталога JacRed",JACRED,origin,"Далее",true,null,null,(text,finish,error)->{
+            String value;
+            try{value=RemoteStreams.normalizeLocalOrigin(text);}
+            catch(IllegalArgumentException ex){error.accept("Укажите адрес каталога без пути и ключа");return;}
+            finish.run();confirmLocal(settings,search,value,replacingServer);
+        });
+    }
+    private void confirmLocal(Main.Panel settings,Main.Panel search,String origin,boolean replacingServer){
+        Main.Panel info=a.panel("Встроенный режим",NOTICE);
+        if(origin.startsWith("http://")){
+            info.subtitle.setText("HTTP не шифрует запросы. Каталог увидит ваш IP и запрос. Участники раздачи увидят ваш IP.");
+            info.item("Назад",BACK,a::pop);
+        }
+        row(info,"Включить без VPN",replacingServer?"Ключ сервера потребуется ввести заново":origin,PLAY,()->{a.pop();enableLocal(settings,search,origin);});
+        if(!origin.startsWith("http://"))info.item("Назад",BACK,a::pop);
+    }
+    private void enableLocal(Main.Panel p,Main.Panel search,String origin){
+        if(!top(p)||owner==p)return;
+        cancel();
+        int run=generation;
+        RemoteStreams.Config cfg=RemoteStreams.Config.local(a.getApplicationContext(),origin);
+        RemoteStreams client=new RemoteStreams(cfg);request=client;owner=p;
+        p.clear();a.focus(p.back);
+        p.subtitle.setText("Проверяем встроенный плеер…");
+        a.app.io.execute(()->{
+            try{
+                client.health();
+                if(generation!=run)return;
+                RemoteStreams.save(a.getApplicationContext(),cfg);
+                a.app.ui.post(()->{
+                    if(generation!=run||!top(p))return;
+                    owner=null;request=null;
+                    if(p!=search)a.pop();
+                    if(search!=null&&top(search))search.reload.run();
+                    else a.message("Встроенный режим включён");
+                });
+            }catch(IOException e){
+                a.app.ui.post(()->{
+                    if(generation==run&&top(p)){
+                        cancel();p.subtitle.setText(e.getMessage());
+                        p.item("Назад",BACK,a::pop);
+                    }
+                });
+            }
+        });
+    }
+    private void address(Main.Panel p,Main.Panel search){
+        a.prompt("Адрес сервера Vesper","https://…","","Далее",true,null,null,(origin,finish,error)->{
+            try{RemoteStreams.normalizeOrigin(origin);}
+            catch(IllegalArgumentException ex){error.accept("Укажите HTTPS-адрес без пути и ключа");return;}
+            finish.run();
+            password(p,search,origin);
+        });
+    }
+    private void password(Main.Panel p,Main.Panel search,String origin){
+        connecting=a.prompt("Ключ сервера","Ключ доступа","","Подключить",true,null,null,(secret,finish,error)->{
+            RemoteStreams.Config cfg;
+            try{cfg=new RemoteStreams.Config(origin,secret);}
+            catch(IllegalArgumentException ex){error.accept("Проверьте ключ сервера");return;}
+            cancel();
+            int run=generation;
+            RemoteStreams client=new RemoteStreams(cfg);request=client;owner=p;
+            a.app.io.execute(()->{
+                try{
+                    client.health();
+                    if(run!=generation)return;
+                    RemoteStreams.save(a.getApplicationContext(),cfg);
+                    a.app.ui.post(()->{
+                        if(run!=generation||!top(p))return;
+                        owner=null;request=null;
+                        finish.run();a.pop();a.message("Сервер подключён");
+                        if(search!=null&&top(search))search.reload.run();
+                    });
+                }catch(IOException ex){
+                    a.app.ui.post(()->{
+                        if(run==generation&&top(p)){cancel();error.accept(ex.getMessage());}
+                    });
+                }
+            });
+        },true);
+        connecting.setOnDismissListener(dialog->{connecting=null;onPop(p);});
+    }
+}

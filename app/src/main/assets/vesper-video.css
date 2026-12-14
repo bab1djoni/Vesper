@@ -1,0 +1,17 @@
+/* Keep the original media, subtitles, errors and buffering indicators. */
+html[data-vesper] .player-wrapper .video-js.vjs-default-skin {
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0;
+    min-height: 0;
+}
+html[data-vesper] .video-js.vjs-default-skin .vjs-control-bar,
+html[data-vesper] .custom-big-play-button,
+html[data-vesper] .vjs-first-screen,
+html[data-vesper] .video-shadow {
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+html[data-vesper][data-v-crop] .video-js video.vjs-tech {
+    object-fit: cover !important;
+}

@@ -1,0 +1,459 @@
+package tv.luch.cinema;
+
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import androidx.media3.common.*;
+import androidx.media3.exoplayer.*;
+import androidx.media3.exoplayer.source.*;
+import androidx.media3.ui.PlayerView;
+import java.util.*;
+import java.io.*;
+
+@androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
+public final class Watch extends Stage {
+    static final String PARENT="parent";
+    PlayerView surface;
+    ExoPlayer player;
+    FrameLayout overlay;
+    TextView status;
+    Transport controls;
+    ZonaMedia resolver;
+    int saves;
+    final Handler timer=new Handler(Looper.getMainLooper());
+    String id,film,name;
+    Source source;
+    List<Source> animeSources=Collections.emptyList();
+    private String release,remoteSession;
+    private RemoteStreams remote;
+    private boolean remoteStarted,checkingAudio;
+    private static final String NO_AUDIO="Нет доступной русской озвучки. Выберите другую раздачу или источник.";
+    boolean russianAudioOnly(){return release!=null;}
+    private List<Source> published=Collections.emptyList();
+    private int variant;
+    private String formatErrors;
+    private java.util.concurrent.Future<?> discovery;
+    ArrayList<String> queue;
+    boolean active,start,finished,broken;
+    int gen;
+    // Keep these with this playback session only. A different film still starts
+    // with its own defaults, even if the previous one was paused or accelerated.
+    static final class Session {
+        long position=-1;
+        boolean playWhenReady=true;
+        float speed=1f;
+        TrackSelectionParameters selection;
+        Session(Bundle state){
+            if(state==null)return;
+            position=state.getLong("resume",-1);
+            playWhenReady=state.getBoolean("continuePlaying",true);
+            speed=state.getFloat("speed",1f);
+            Bundle saved=state.getBundle("selection");
+            if(saved!=null)selection=TrackSelectionParameters.fromBundle(saved);
+        }
+        void save(Bundle state){
+            state.putLong("resume",position);
+            state.putBoolean("continuePlaying",playWhenReady);
+            state.putFloat("speed",speed);
+            if(selection!=null)state.putBundle("selection",selection.toBundle());
+        }
+        long startAt(boolean fromStart,long bookmark){
+            return position>=0?position:fromStart?0:bookmark;
+        }
+    }
+    private Session session;
+    final Runnable tick=new Runnable(){
+        public void run(){
+            if(!active)return;
+            if((player!=null&&player.isPlaying()||resolver!=null&&resolver.playing)&&++saves%5==0)record(false);
+            timer.postDelayed(this,1800);
+        }
+    };
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        Intent data=getIntent();
+        film=data.getStringExtra(PARENT);id=data.getStringExtra("key");name=data.getStringExtra("name");
+        if("remote".equals(data.getStringExtra("route"))){
+            release=data.getStringExtra("release");
+            if(release==null||!release.matches("[A-Za-z0-9_-]{16,128}")){finish();return;}
+        }
+        source=new Source(release==null?data.getStringExtra("source"):"","",0,data.getIntExtra("file",-1));
+        queue=data.getStringArrayListExtra("queue");start=data.getBooleanExtra("start",false);
+        session=new Session(b);
+        if(b!=null){
+            Film current=app.byId.get(film);
+            int height=b.getInt("mediaHeight",0);
+            if(current!=null&&height>0)for(Source item:current.media){
+                if(!item.torrent()&&item.height==height){source=item;break;}
+            }
+        }
+        root.setBackgroundColor(0xff000000);
+    }
+    @Override public void onStart(){
+        super.onStart();active=true;
+        if(gone())return;
+        if(!broken){
+            // onStop invalidates the pending response, but the next episode
+            // stays in the queue until its source has actually been resolved.
+            if(finished)next();else begin();
+        }
+        timer.post(tick);
+    }
+    @Override public void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);
+        if(controls!=null)controls.flushSeek();
+        rememberSession();
+        if(resolver!=null&&resolver.ready)session.position=resolver.position;
+        if(session==null)return;
+        session.save(b);
+        if(!source.torrent()&&source.height>0)b.putInt("mediaHeight",source.height);
+    }
+    private void rememberSession(){
+        if(player==null||finished||player.getCurrentMediaItem()==null)return;
+        session.position=player.getCurrentPosition();
+        // A temporary pause for audio verification must not become the user's pause.
+        if(!checkingAudio){
+            session.playWhenReady=player.getPlayWhenReady();
+            session.selection=player.getTrackSelectionParameters();
+        }
+        session.speed=player.getPlaybackParameters().speed;
+    }
+    @Override protected void onPause(){
+        // The catalog can resume before Android calls onStop, including after a paused seek.
+        if(!finished&&!broken&&controls!=null)controls.flushSeek();
+        if(!finished&&!broken)record(false);
+        super.onPause();
+    }
+    @Override public void onStop(){
+        active=false;timer.removeCallbacksAndMessages(null);stop();super.onStop();
+    }
+    void stop(){
+        playbackScreen(false,false);
+        gen++;
+        if(remote!=null){
+            RemoteStreams client=remote;
+            String sid=remoteSession;
+            remote=null;remoteSession=null;
+            client.cancel();
+            if(sid!=null)app.io.execute(()->client.closeSession(sid));
+        }
+        if(discovery!=null){discovery.cancel(true);discovery=null;}
+        published=Collections.emptyList();animeSources=Collections.emptyList();
+        if(resolver!=null){
+            if(!finished&&resolver.ready){record(false);session.position=resolver.position;}
+            resolver.dispose();resolver=null;
+        }
+        if(controls!=null){controls.dispose();controls=null;}
+        if(player!=null){
+            if(!finished)record(false);
+            rememberSession();
+            surface.setPlayer(null);player.release();player=null;
+        }
+    }
+    void begin(){
+        stop();
+        broken=finished=false;
+        root.removeAllViews();
+        if(!source.uri.startsWith(ZonaMedia.PREFIX)){
+            surface=put(root,new PlayerView(this),0,0,960,540);
+            surface.setUseController(false);surface.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
+            surface.setFocusable(true);surface.setFocusableInTouchMode(true);focus(surface);
+        }
+        overlay=put(root,frame(),0,0,960,540);
+        wash(overlay,960,540,true,0xec131415,INK);
+        logo(overlay,43,20);
+        label(overlay,name,47,190,850,66,28,PAPER,2);
+        status=label(overlay,"Открываем видео…",49,266,846,44,17,GOLD,1);
+        focus(btn(overlay,"Назад",BACK,null,49,342,132,this::finish));
+        if(release!=null){
+            remoteStarted=false;
+            openRemote();
+        }else if("anime".equals(getIntent().getStringExtra("route"))||"sameband".equals(getIntent().getStringExtra("route"))){
+            boolean band="sameband".equals(getIntent().getStringExtra("route"));
+            String studio=band?"SameBand":"AniLiberty";
+            int run=gen;
+            StreamTarget target=StreamTarget.of(app.byId.get(film),id);
+            status.setText("Открываем "+studio+"…");
+            discovery=app.io.submit(()->{
+                try{
+                    List<Source> options=band?app.anime.band.resolve(target):app.anime.online.resolve(target);
+                    app.ui.post(()->{
+                        if(!valid(run))return;
+                        if(options.isEmpty()){error("Этот выпуск сейчас недоступен в "+studio+".");return;}
+                        animeSources=options;
+                        int wanted=getIntent().getIntExtra("animeHeight",app.quality());
+                        source=Source.best(options,wanted);
+                        setup();
+                    });
+                }catch(Exception e){app.ui.post(()->{if(valid(run))error(studio+" не отвечает.");});}
+            });
+        }else if(source.uri.startsWith(ZonaMedia.PREFIX)){
+            int run=gen;
+            status.setText("Получаем видео со страницы Zona…");
+            resolver=new ZonaMedia(this,source.uri,session.startAt(start,app.pos(id)),error->{
+                if(!valid(run))return;
+                if(error!=null){error(error);return;}
+                overlay.setVisibility(View.GONE);
+                controls=new Transport(this);
+                if(!resolver.playing)controls.show();
+            });
+            resolver.open();
+        }else if(source.uri.startsWith(PublishedVideo.PREFIX)){
+            final int run=gen;
+            final String card=source.uri.substring(PublishedVideo.PREFIX.length());
+            status.setText("Получаем варианты видео у Zona…");
+            variant=0;formatErrors="";
+            discovery=app.io.submit(()->{
+                try{
+                    List<Source> found=PublishedVideo.resolve(card);
+                    app.ui.post(()->{
+                        if(!valid(run))return;
+                        if(found.isEmpty()){publishedFailed("Нет доступных вариантов фильма");return;}
+                        published=found;
+                        setup();
+                    });
+                }catch(Exception e){
+                    boolean denied=e instanceof IOException&&"Сервер ответил HTTP 403".equals(e.getMessage());
+                    app.ui.post(()->{
+                        if(!valid(run))return;
+                        publishedFailed(denied?"Сайт отклонил запрос (HTTP 403)":"Не удалось получить список видео");
+                    });
+                }
+            });
+        }else if(source.torrent())error("Выберите «Торренты» в карточке фильма.");
+        else setup();
+    }
+    boolean valid(int run){return gen==run&&active&&!gone();}
+    private void openRemote(){
+        final int run=gen;
+        StreamTarget target=StreamTarget.of(app.byId.get(film),id);
+        if(target==null){error("Откройте карточку ещё раз.");return;}
+        status.setText("Открываем раздачу…");
+        app.io.execute(()->{
+            RemoteStreams.Config cfg=RemoteStreams.load(getApplicationContext());
+            app.ui.post(()->{
+                if(!valid(run))return;
+                if(cfg==null){error("Сначала настройте торренты в Vesper.");return;}
+                RemoteStreams client=new RemoteStreams(cfg);
+                remote=client;
+                status.setText(cfg.local()?"Ищем раздающих…":"Сервер готовит видео…");
+                app.io.execute(()->{
+                    try{
+                        String sessionId=client.play(target.query(),release);
+                        app.ui.post(()->{
+                            if(!valid(run)){
+                                app.io.execute(()->client.closeSession(sessionId));
+                                return;
+                            }
+                            remoteSession=sessionId;
+                            status.setText(cfg.local()?"Получаем первые части видео…":"Буферизация видео…");
+                            setup();
+                        });
+                    }catch(IOException e){app.ui.post(()->{if(valid(run))error(e.getMessage());});}
+                });
+            });
+        });
+    }
+    private void publishedFailed(String report){
+        error(report);
+    }
+    private void selectPublished(long at){
+        Source item=published.get(variant);
+        status.setText("Открываем фильм\u2003"+item.label);
+        MediaItem media=new MediaItem.Builder().setUri(item.uri)
+            .setMimeType(item.label.endsWith("HLS")?MimeTypes.APPLICATION_M3U8:MimeTypes.VIDEO_MP4).build();
+        player.setMediaItem(media,Math.max(0,at));
+        player.prepare();
+    }
+    private void tryNextFormat(PlaybackException ex,int run){
+        int code=0;
+        for(Throwable cause=ex;cause!=null;cause=cause.getCause()){
+            if(cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http){
+                code=http.responseCode;break;
+            }
+        }
+        String what=code>0?"HTTP "+code:ex.errorCode>=4000&&ex.errorCode<5000?"кодек":"нет ответа";
+        String format=published.get(variant).label.endsWith("HLS")?"HLS":"MP4";
+        formatErrors+=(formatErrors.isEmpty()?"":"\u2003")+format+" "+what;
+        final long at=Math.max(player.getCurrentPosition(),session.position);
+        if(++variant>=published.size()){publishedFailed(formatErrors);return;}
+        overlay.setVisibility(View.VISIBLE);
+        timer.post(()->{if(valid(run))selectPublished(at);});
+    }
+    void setup(){
+        try {
+            ExoPlayer.Builder builder=new ExoPlayer.Builder(this);
+            checkingAudio=russianAudioOnly();
+            if(checkingAudio)builder.setTrackSelector(new RussianAudio.Selector(this,session.selection,getIntent().getStringExtra("studio")));
+            builder.setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000);
+            builder.setLoadControl(new DefaultLoadControl.Builder()
+              .setBufferDurationsMs(12000,33000,1000,2200).setTargetBufferBytes(32*1024*1024)
+              .setPrioritizeTimeOverSizeThresholds(false).build());
+            player=builder.build();surface.setPlayer(player);
+            player.addAnalyticsListener(new androidx.media3.exoplayer.analytics.PlaybackStatsListener(false,
+                (event,stats)->android.util.Log.i("VesperPlayback","native joinMs="+stats.totalValidJoinTimeMs+
+                    " rebuffers="+stats.totalRebufferCount+" longestMs="+stats.maxRebufferTimeMs)));
+            controls=new Transport(this);overlay.bringToFront();
+            player.setAudioAttributes(AudioAttributes.DEFAULT,true);
+            player.setHandleAudioBecomingNoisy(true);
+            TrackSelectionParameters selection=session.selection!=null?session.selection:player.getTrackSelectionParameters().buildUpon()
+                    .setPreferredAudioLanguage("ru").setPreferredTextLanguage("ru")
+                    .setMaxVideoSize(Integer.MAX_VALUE,app.quality()).build();
+            // Media3 applies overrides after the selector. Recheck saved audio against this stream first.
+            if(checkingAudio)selection=selection.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).build();
+            player.setTrackSelectionParameters(selection);
+            player.setPlaybackSpeed(session.speed);
+            player.setPlayWhenReady(!checkingAudio&&session.playWhenReady);
+            int run=gen;
+            player.addListener(new Player.Listener(){
+                @Override public void onEvents(Player current,Player.Events events){
+                    if(!valid(run))return;
+                    boolean buffering=current.getPlaybackState()==Player.STATE_BUFFERING&&current.getPlayWhenReady();
+                    playbackScreen(current.isPlaying()||buffering,buffering);
+                }
+                @Override public void onTracksChanged(Tracks tracks){
+                    if(!valid(run)||tracks.isEmpty())return;
+                    if(russianAudioOnly()&&!verifyAudio(tracks))return;
+                    if(controls!=null)controls.describeTracks(tracks);
+                }
+                @Override public void onIsPlayingChanged(boolean playing){
+                    if(valid(run)&&playing&&release!=null)remoteStarted=true;
+                    if(valid(run)&&controls!=null)controls.updateStatus();
+                }
+                @Override public void onPlaybackStateChanged(int state){
+                    if(!valid(run))return;
+                    if(checkingAudio&&(state==Player.STATE_READY||state==Player.STATE_ENDED)
+                            &&!verifyAudio(player.getCurrentTracks()))return;
+                    if(controls!=null)controls.updateStatus();
+                    if(state==Player.STATE_READY){
+                        if(overlay.getVisibility()!=View.GONE){
+                            overlay.setVisibility(View.GONE);focus(surface);
+                            if(!player.getPlayWhenReady())controls.show();
+                        }
+                    }else if(state==Player.STATE_ENDED){
+                        finished=true;record(true);next();
+                    }
+                }
+                @Override public void onPlayerError(PlaybackException ex){
+                    if(!valid(run))return;
+                    if(!published.isEmpty()){tryNextFormat(ex,run);return;}
+                    if(!animeSources.isEmpty()){
+                        if("sameband".equals(getIntent().getStringExtra("route")))app.anime.band.clear();
+                        else app.anime.online.clear();
+                    }
+                    String why=ex.errorCode>=4000&&ex.errorCode<5000?"Этот телевизор не поддерживает кодек.":ex.errorCode>=3000&&ex.errorCode<4000?"Плеер не распознал формат видео.":"Проверьте подключение и повторите попытку.";
+                    if(source.uri.startsWith("content:")&&ex.errorCode>=2000&&ex.errorCode<3000)
+                        why="Файл недоступен. Проверьте подключение накопителя или выберите видео заново.";
+                    error(why);
+                }
+            });
+            if(release!=null){
+                if(remote==null||remoteSession==null){error("Не удалось открыть раздачу.");return;}
+                player.setMediaSource(new ProgressiveMediaSource.Factory(remote.factory())
+                    .createMediaSource(MediaItem.fromUri(remote.uri(remoteSession))));
+            }else if(!published.isEmpty()){
+                long at=session.startAt(start,app.pos(id));
+                selectPublished(at);
+                return;
+            }else player.setMediaItem(MediaItem.fromUri(Uri.parse(source.uri)));
+            long pos=session.startAt(start,release==null?app.pos(id):app.streamPos(id,release));
+            if(pos>0)player.seekTo(pos);
+            player.prepare();
+        }catch(Exception e){error("Не удалось запустить плеер");}
+    }
+    private boolean verifyAudio(Tracks tracks){
+        TrackSelectionOverride audio=RussianAudio.selected(tracks);
+        if(audio==null){error(NO_AUDIO);return false;}
+        TrackSelectionParameters params=player.getTrackSelectionParameters();
+        if(!audio.equals(params.overrides.get(audio.mediaTrackGroup)))
+            player.setTrackSelectionParameters(params.buildUpon().setOverrideForType(audio).build());
+        if(checkingAudio){
+            checkingAudio=false;
+            player.setPlayWhenReady(session.playWhenReady);
+        }
+        return true;
+    }
+    void record(boolean ended){
+        if(resolver!=null){
+            if(resolver.duration>0)app.played(id,film,resolver.position,resolver.duration,ended,getIntent().getStringExtra("route"));
+            return;
+        }
+        if(player==null)return;
+        long duration=player.getDuration(),current=player.getCurrentPosition();
+        if(release!=null){
+            if(remoteStarted&&(ended||player.getPlaybackState()==Player.STATE_READY)){
+                app.streamed(film,id,release,current,duration==C.TIME_UNSET?0:duration,ended);
+                if(AnimeCatalog.owns(app.byId.get(film))){
+                    String label=getIntent().getStringExtra("studio");
+                    app.streamsHistory.edit().putString("studio:"+id+":"+release,label==null?"":label).apply();
+                }
+            }
+            return;
+        }
+        if(duration>0&&duration!=C.TIME_UNSET)app.played(id,film,current,duration,ended,getIntent().getStringExtra("route"));
+    }
+    void error(String reason){
+        broken=true;stop();root.removeAllViews();
+        wash(root,960,540,true,PANEL,INK);
+        logo(root,44,21);
+        label(root,"Видео недоступно",47,171,853,55,30,PAPER,2);
+        paragraph(root,reason,49,241,810,68,17,3);
+        if(release!=null){
+            View retry=btn(root,"Повторить",AGAIN,null,49,333,148,this::begin);
+            View change=btn(root,"Сменить источник",TUNE,null,209,333,210,()->remoteMenu(false));
+            focus(NO_AUDIO.equals(reason)?change:retry);
+            btn(root,"Настройки торрентов",GEAR,null,431,333,227,()->remoteMenu(true));
+            btn(root,"Назад",BACK,null,670,333,135,this::finish);
+        }else if(source.uri.startsWith("content:")){
+            focus(btn(root,"Выбрать другой файл",FOLDER,null,49,333,248,()->{
+                setResult(RESULT_OK,new Intent().putExtra("chooseFile",true)
+                    .putExtra("film",film).putExtra("key",id).putExtra("name",name));
+                finish();
+            }));
+            btn(root,"Повторить",AGAIN,null,309,333,153,this::begin);
+            btn(root,"Назад",BACK,null,474,333,128,this::finish);
+        }else{
+            focus(btn(root,"Повторить",AGAIN,null,49,333,153,this::begin));
+            btn(root,"Назад",BACK,null,213,333,130,this::finish);
+        }
+    }
+    private void remoteMenu(boolean configure){
+        setResult(RESULT_OK,new Intent().putExtra("film",film).putExtra("key",id).putExtra("configure",configure));
+        finish();
+    }
+    void next(){
+        if(queue==null||queue.isEmpty()||!app.prefs.getBoolean("auto",true)){finish();return;}
+        if(overlay!=null&&status!=null){
+            status.setText("Открываем следующую серию…");
+            overlay.setVisibility(View.VISIBLE);
+            overlay.bringToFront();
+            overlay.requestFocus();
+        }
+        String key=queue.get(0);int n=gen;
+        app.streams(key,true,list->{
+            if(!valid(n))return;
+            if(list==null||list.isEmpty()){finish();return;}
+            Source best=Source.best(list,app.quality());
+            if(best.torrent()){finish();return;}
+            String[] parts=key.split(":");Film parent=app.byId.get(film);
+            if(parts.length!=3||parent==null){finish();return;}
+            id=key;queue.remove(0);name=parent.name+"\u2003Сезон "+parts[1]+", серия "+parts[2];
+            String route=best.uri.equals(app.prefs.getString("link:"+key,""))?"link":"service";
+            source=best;start=true;
+            getIntent().putExtra("source",best.uri).putExtra("key",id).putExtra("name",name)
+                    .putExtra("route",route).putExtra("file",best.file);
+            session=new Session(null);
+            getIntent().putExtra("start",true).putStringArrayListExtra("queue",queue);begin();
+        });
+    }
+    @Override public void onBackPressed(){
+        if(controls==null||!controls.back())finish();
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent e){
+        if(controls!=null&&overlay.getVisibility()==View.GONE&&controls.key(e))return true;
+        return super.dispatchKeyEvent(e);
+    }
+}

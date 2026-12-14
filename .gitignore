@@ -1,0 +1,25 @@
+.gradle/
+.idea/
+local.properties
+*.jks
+*.keystore
+**/build/
+*.iml
+
+# Local design notes, credentials and generated packages
+.impeccable/
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+*.dpapi
+*.apk
+*.aab
+*.apks
+*.log
+private-signing/
+node_modules/
+app/src/androidTest/assets/fixture.mp4

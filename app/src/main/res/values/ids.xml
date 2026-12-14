@@ -1,0 +1,4 @@
+<resources>
+    <item type="id" name="skip_fade"/>
+    <item type="id" name="poster_failure"/>
+</resources>

@@ -1,0 +1,75 @@
+name: vesper
+
+services:
+  jackett:
+    image: lscr.io/linuxserver/jackett:latest
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      AUTO_UPDATE: "false"
+    ports:
+      - "127.0.0.1:9117:9117"
+    volumes:
+      - jackett-data:/config
+    networks: [catalog]
+    logging:
+      driver: "none"
+    restart: unless-stopped
+
+  torrserver:
+    image: ghcr.io/yourok/torrserver:latest
+    environment:
+      TS_PORT: "8090"
+      TS_DONTKILL: "1"
+      TS_CONF_PATH: /opt/ts/config
+      TS_TORR_DIR: /opt/ts/torrents
+      TS_LOG_PATH: /dev/null
+      TS_WEB_LOG_PATH: /dev/null
+    tmpfs:
+      - /opt/ts/config:size=32m
+      - /opt/ts/torrents:size=16m
+    networks: [media]
+    logging:
+      driver: "none"
+    restart: unless-stopped
+
+  gateway:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["node", "server.mjs"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro
+      - ./gateway.mjs:/app/gateway.mjs:ro
+      - ./upstream.mjs:/app/upstream.mjs:ro
+      - ./catalog.mjs:/app/catalog.mjs:ro
+    ports:
+      - "443:8443"
+    environment:
+      TLS_CERT_FILE: /run/secrets/tls_cert
+      TLS_KEY_FILE: /run/secrets/tls_key
+      VESPER_TOKEN_FILE: /run/secrets/vesper_token
+      JACKETT_KEY_FILE: /run/secrets/jackett_key
+      JACKETT_URL: http://jackett:9117
+      TORRSERVER_URL: http://torrserver:8090
+    secrets: [tls_cert, tls_key, vesper_token, jackett_key]
+    depends_on: [jackett, torrserver]
+    networks: [catalog, media]
+    restart: unless-stopped
+
+networks:
+  catalog:
+  media:
+volumes:
+  jackett-data:
+secrets:
+  tls_cert:
+    file: ${VESPER_PRIVATE_DIR:?Set VESPER_PRIVATE_DIR}/fullchain.pem
+  tls_key:
+    file: ${VESPER_PRIVATE_DIR:?Set VESPER_PRIVATE_DIR}/privkey.pem
+  vesper_token:
+    file: ${VESPER_PRIVATE_DIR:?Set VESPER_PRIVATE_DIR}/vesper-token
+  jackett_key:
+    file: ${VESPER_PRIVATE_DIR:?Set VESPER_PRIVATE_DIR}/jackett-key

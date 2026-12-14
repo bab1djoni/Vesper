@@ -1,0 +1,246 @@
+/* Only the quality and audio drawer opted in by the player. */
+html[data-vesper] .vjs-settings-popup[data-v-menu] {
+    --v-unit: 0.104166667vw; /* 960 × 540 */
+    --v-gap: calc(7 * var(--v-unit));
+    --v-radius: calc(6 * var(--v-unit));
+    --v-mark: #ffbd76;
+    box-sizing: border-box;
+    position: fixed !important;
+    top: 0 !important;
+    right: 0 !important;
+    bottom: auto !important;
+    left: auto !important;
+    width: 49vw !important;
+    height: 100vh !important;
+    max-height: none !important;
+    padding: 3vw 3.25vw 2.5vw 2.9vw !important;
+    background: #191a1c !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    color: #f9f8f5 !important;
+    font: 600 1.55vw/1.3 Onest, Roboto, sans-serif;
+    text-align: left;
+    -webkit-text-size-adjust: 100%;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-settings-title {
+    width: calc(100% - 5vw);
+    margin: 0 0 1.65vw !important;
+    font: 700 2.29vw/3.75vw Unbounded, Roboto, sans-serif !important;
+    letter-spacing: -.026em;
+    color: inherit;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-settings-closeBtn {
+    top: 3vw !important;
+    right: 3.25vw !important;
+    left: auto !important;
+    width: 3.75vw !important;
+    height: 3.75vw !important;
+    padding: 0;
+}
+
+html[data-vesper] .video-js .vjs-settings-popup[data-v-menu] .vjs-settings-closeBtn svg {
+    width: 1.9vw !important;
+    height: 1.9vw !important;
+    color: inherit;
+}
+
+/* Preserve the two independent scroll areas and the site's open/close state. */
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-quality-block {
+    flex: none;
+    gap: 0;
+    margin: 0 0 1.35vw !important;
+    padding: 0 0 1.35vw !important;
+    border-bottom: 1px solid #383a3f !important;
+    overflow: auto hidden;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-block {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    gap: 0;
+    padding: 0 !important;
+    overflow: hidden auto;
+}
+
+/* The decoded frame size stays separate from the selected tab or a studio's name. */
+html[data-vesper] .vjs-settings-popup[data-v-menu][data-v-caption]:not([data-v-caption=""])::after {
+    content: attr(data-v-caption);
+    order: 10;
+    flex: none;
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding-top: 1.1vw;
+    margin-top: .75vw;
+    border-top: 1px solid #383a3f;
+    color: #c1c4cb;
+    font: 600 1.45vw/1.3 Onest, Roboto, sans-serif;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-quality-block::-webkit-scrollbar,
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-block::-webkit-scrollbar {
+    width: .32vw;
+    height: .32vw;
+}
+
+/* The site uses its own focus class in TV mode. The remote provides data-v-focus. */
+html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] button[class] {
+    box-sizing: border-box;
+    flex: none;
+    margin: 0;
+    gap: 0;
+    align-items: center;
+    opacity: 1;
+    border-radius: var(--v-radius);
+    box-shadow: none;
+    background: #27282b !important;
+    color: #e8e9eb !important;
+    font: 675 1.55vw/1.3 Onest, Roboto, sans-serif;
+    --v-detail: #c1c4cb;
+}
+
+html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] button[data-v-focus] {
+    outline: .28vw solid #bcdcff;
+    outline-offset: -.28vw;
+    background: #29394b !important;
+    color: #f9f8f5 !important;
+    --v-detail: #c9e2ff;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] button .vjs-button-option-text {
+    min-width: 0;
+    margin: 0 !important;
+    white-space: normal;
+    overflow-wrap: break-word;
+    font: inherit !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] button .vjs-button-option-text-stream {
+    position: static !important;
+    align-self: center !important;
+    margin: 0 !important;
+    font: 600 1.2vw/1.2 Onest, Roboto, sans-serif !important;
+    color: var(--v-detail);
+    white-space: nowrap;
+}
+
+/* Five common resolutions fit at once. Extra choices scroll horizontally. */
+html[data-vesper] .vjs-settings-popup[data-v-menu] button.vjs-quality-option {
+    position: relative;
+    flex-direction: column;
+    min-width: 7.9vw;
+    min-height: 5.2vw;
+    padding: .6vw .75vw .85vw !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-quality-option + .vjs-quality-option {
+    margin-left: var(--v-gap) !important;
+}
+
+html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] button.vjs-quality-option::before {
+    content: none !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-quality-option-active::after {
+    content: "";
+    position: absolute;
+    bottom: .28vw;
+    width: 38%;
+    height: .32vw;
+    left: 31%;
+    border-radius: .2vw;
+    background: var(--v-mark);
+    box-shadow: 0 0 0 1px #131415;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] button.vjs-audio-option {
+    min-height: 4.9vw;
+    padding: .8vw 1.35vw !important;
+    justify-content: flex-start;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] button.vjs-audio-option[data-v-choice]::after {
+    content: "№ " attr(data-v-choice);
+    order: 1;
+    flex: 0 0 auto;
+    margin-left: .85vw;
+    color: var(--v-detail);
+    font: 675 1.4vw/1.25 Onest, Roboto, sans-serif;
+}
+
+html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] button.vjs-audio-option[aria-pressed="true"] .vjs-audio-option-icon {
+    background: var(--v-mark) !important;
+    border-color: var(--v-mark) !important;
+    border-radius: 50%;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option + .vjs-audio-option {
+    margin-top: var(--v-gap) !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option .vjs-button-option-text-stream {
+    flex: 0 0 auto;
+    margin-left: .85vw !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option-flag {
+    margin: 0 0 0 auto !important;
+    width: 2.3vw !important;
+    height: 1.725vw !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option-flag svg {
+    width: 100% !important;
+    height: 100% !important;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option-subtitles {
+    margin-left: var(--v-gap) !important;
+    white-space: nowrap;
+}
+
+html[data-vesper] .video-js .vjs-settings-popup[data-v-menu] button.vjs-audio-option .vjs-audio-option-icon {
+    flex: none;
+    box-sizing: border-box;
+    order: -1;
+    width: 1.7vw;
+    height: 1.7vw;
+    margin: 0 1.1vw 0 0;
+    border: .18vw solid var(--v-detail) !important;
+}
+
+html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] button.vjs-audio-option-active .vjs-audio-option-icon::before {
+    width: .88vw;
+    height: .88vw;
+    background: var(--v-mark) !important;
+    box-shadow: 0 0 0 1px #131415;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option-error .vjs-button-option-text,
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option-error .vjs-button-option-text-stream {
+    opacity: .62;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] button.vjs-audio-option[data-v-compatible]::after {
+    content: "Для CHiQ";
+    order: 1;
+    flex: 0 0 auto;
+    color: var(--v-mark);
+    font: 675 1.4vw/1.25 Onest, Roboto, sans-serif;
+    margin-left: .85vw;
+}
+
+html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-settings-loader {
+    position: static;
+    flex: none;
+    padding: 1.1vw 0 0;
+    background: #191a1c;
+    color: #c1c4cb;
+    font-size: 1.4vw;
+}

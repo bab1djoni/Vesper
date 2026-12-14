@@ -1,0 +1,4 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/vesper_ink"/>
+    <item android:drawable="@drawable/vesper" android:gravity="center" android:width="212dp" android:height="52dp"/>
+</layer-list>
