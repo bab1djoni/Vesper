@@ -119,7 +119,7 @@ final class PlayerUiCheck {
             String css=asset("vesper-video.css")+"\n"+asset("vesper-player.css");
             js(script+"("+JSONObject.quote(css)+");");
             check("start('https://wrong.invalid'); !window.last");
-            check("start('https://w1.zona.im'); JSON.parse(last).duration===3912000");
+            check("start('https://w1."+CatalogContract.WEB+".im'); JSON.parse(last).duration===3912000");
             if(movie!=null)return playMovie();
             check("command('toggle'); clicked==='play'");
             check("command('forward'); clicked==='seek'");

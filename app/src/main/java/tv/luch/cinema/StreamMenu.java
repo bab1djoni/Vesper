@@ -33,11 +33,11 @@ final class StreamMenu {
             row(p,"Торренты","Разные озвучки · выбор качества",RIGHT,()->search(target));
             return;
         }
-        if(NumReleases.owns(f))torrents.run();
+        if(ReleaseFeed.owns(f))torrents.run();
         if(!f.web.isEmpty()){
-            row(p,"Zona","Онлайн-просмотр",PLAY,()->{
+            row(p,"Кино","Онлайн-просмотр",PLAY,()->{
                 a.pop();
-                a.launchZone(f,target.zonaUrl(),target.episode,false);
+                a.launchCinema(f,target.cinemaUrl(),target.episode,false);
             });
         }else{
             row(p,"Мой источник","Ссылка или подключённый сервис",PLAY,()->{
@@ -45,7 +45,7 @@ final class StreamMenu {
                 a.sources(f,target.key,target.title(),false,false,queue);
             });
         }
-        if(!NumReleases.owns(f))torrents.run();
+        if(!ReleaseFeed.owns(f))torrents.run();
     }
 
     private void online(StreamTarget target,boolean band){
@@ -250,7 +250,7 @@ final class StreamMenu {
                     p.item("Как это работает",INFO,()->a.readText("Торренты в Vesper",
                         "По умолчанию поиск идёт в JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяется AniLiberty. Если указать свой адрес, запросы пойдут только в этот каталог. Сайты поиска видят ваш IP и название. При просмотре ваш IP видят участники раздачи. Кеш на телевизоре занимает до 96 МиБ и очищается после выхода.\n\n"+
                         "Русский звук проверяется по пометкам в раздаче и дорожках видео. Если язык не указан, воспроизведение не начнётся.\n\n"+
-                        "В защищённом режиме раздачу получает ваш удалённый сервер. Для Zona и обычных видео подключение не меняется. Используйте видео, на просмотр которых у вас есть права."));
+                        "В защищённом режиме раздачу получает ваш удалённый сервер. Для Кино и обычных видео подключение не меняется. Используйте видео, на просмотр которых у вас есть права."));
                     if(old!=null)p.item("Отключить торренты",BACK,()->disconnect(p,search));
                 });
             });

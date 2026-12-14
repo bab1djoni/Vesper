@@ -42,7 +42,7 @@ public class AnimeCatalogTest {
         Film f=AnimeCatalog.parseTitle(death());
         assertTrue(f.series);assertEquals(2006,f.year);assertEquals(37,AnimeCatalog.value(f,"episodes"));
         assertEquals(1,AnimeCatalog.value(f,"season"));
-        assertEquals("Death Note",Zona.original(f));
+        assertEquals("Death Note",CinemaWeb.original(f));
         assertEquals("https://shikimori.io/system/animes/original/1535.jpg",f.poster);
         assertTrue(CoverCache.publicImage(f.poster));
         assertEquals("",AnimeCatalog.parseTitle(death().put("image",new JSONObject().put("original","https://other.invalid/img.jpg"))).poster);

@@ -16,7 +16,7 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public final class Luch extends Application {
-    final NumReleases num=new NumReleases(this);
+    final ReleaseFeed feed=new ReleaseFeed(this);
     final AnimeCatalog anime=new AnimeCatalog(this);
     private static final int PICTURE_SLOTS=3;
     final ExecutorService io=Executors.newFixedThreadPool(4), pictures=Executors.newFixedThreadPool(PICTURE_SLOTS);
@@ -28,7 +28,7 @@ public final class Luch extends Application {
     final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>((int)Math.min(40*1024*1024,Runtime.getRuntime().maxMemory()/5)){
         protected int sizeOf(String key,Bitmap b){return b.getByteCount();}
     };
-    final Zona zona=new Zona(this);
+    final CinemaWeb cinema=new CinemaWeb(this);
     SharedPreferences prefs,streamsHistory;
     Typeface font,bold,display;
     int libraryVersion;
@@ -67,7 +67,7 @@ public final class Luch extends Application {
             images.trimToSize(images.maxSize()/2);
         }else if(level>=TRIM_MEMORY_RUNNING_LOW){
             images.evictAll();
-            if(level>=TRIM_MEMORY_BACKGROUND){pages.clear();zona.details.clear();num.clear();anime.clear();}
+            if(level>=TRIM_MEMORY_BACKGROUND){pages.clear();cinema.details.clear();feed.clear();anime.clear();}
         }
     }
     int quality(){return prefs.getInt("quality",1080);}
@@ -269,9 +269,9 @@ public final class Luch extends Application {
     // A recycled card clears its failure handler along with its image.
     void poster(ImageView target,Film film,String uri){
         art(target,uri,false);
-        if(uri.isEmpty()||!NumReleases.owns(film)||!NumCatalog.poster(uri).isEmpty()
+        if(uri.isEmpty()||!ReleaseFeed.owns(film)||!ReleaseIndex.poster(uri).isEmpty()
             ||target.getDrawable()!=null)return;
-        Runnable retry=()->num.requestNumPoster(film,other->{
+        Runnable retry=()->feed.requestReleasePoster(film,other->{
             if(!other.isEmpty()&&target.isAttachedToWindow()&&uri.equals(target.getTag()))
                 art(target,other,false);
         });
@@ -346,7 +346,7 @@ public final class Luch extends Application {
             }
         }
         private Bitmap fetchImage(String url)throws IOException{
-            boolean tmdb=!NumCatalog.poster(uri).isEmpty();
+            boolean tmdb=!ReleaseIndex.poster(uri).isEmpty();
             if(tmdb&&url.equals(uri)&&!PosterSource.external(InetAddress.getAllByName("image.tmdb.org")))
                 throw new UnknownHostException("Недоступен сервер постеров");
             HttpURLConnection conn=connection(url);

@@ -8,7 +8,7 @@ final class AnimeVoices {
         String text=value.replaceFirst("(?i)\\s*[,|/]\\s*(?:aac|ac3|dts|flac|mp3|eac3).*$","")
             .replaceFirst("(?iu)^(?:Russian|Rus|Русский|DUB|MVO|DVO|AVO)\\s+","").trim();
         if(text.startsWith("(")&&text.endsWith(")"))text=text.substring(1,text.length()-1).trim();
-        String key=NumReleases.normalized(text).replace(" ","");
+        String key=ReleaseFeed.normalized(text).replace(" ","");
         if(key.matches("(?:audio|track|ru|rus|дорожка|аудио|звук|стерео|stereo|ac3|aac|dts|flac)[0-9]*"))return "";
         return switch(key){
             case "мегааниме","megaanime","megaanime2x2","2x2megaanime","2х2мегааниме","мегааниме2х2","мегааниме2x2"->"Mega-Anime";
@@ -25,7 +25,7 @@ final class AnimeVoices {
             default->text;
         };
     }
-    static String key(String label){return NumReleases.normalized(display(label));}
+    static String key(String label){return ReleaseFeed.normalized(display(label));}
     static String track(RemoteStreams.Result row,String voice){
         for(String name:row.studios)if(key(name).equals(key(voice)))return name;
         return "";

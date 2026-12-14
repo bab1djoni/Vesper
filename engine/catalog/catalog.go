@@ -105,7 +105,7 @@ func address(origin string, q Query) (string, error) {
 			return "", errInvalid
 		}
 	}
-	// The card request retains ffprobe, languages and season data omitted by NUM's query-only response.
+	// The card request retains ffprobe, languages and season data omitted by the feed's query-only response.
 	search := q.Original
 	if search == "" {
 		search = q.Title

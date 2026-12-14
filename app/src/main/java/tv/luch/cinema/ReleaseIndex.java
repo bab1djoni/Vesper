@@ -11,15 +11,15 @@ import android.net.Uri;
 import java.util.*;
 import java.util.regex.*;
 
-/** Read-only integration with Android TV's public search suggestions from NUM. */
-final class NumCatalog {
-    static final String PACKAGE="ru.yourok.num";
+/** Read-only integration with Android TV's public search suggestions from the release provider. */
+final class ReleaseIndex {
+    static final String PACKAGE="ru.yourok."+CatalogContract.FEED;
     private static final String AUTHORITY=PACKAGE+".atvsearch";
     private static final String TMDB="https://www.themoviedb.org/";
     private static final Pattern ID=Pattern.compile("[1-9][0-9]{0,9}");
     private static final Pattern YEAR=Pattern.compile("(?<![0-9])(?:18|19|20)[0-9]{2}(?![0-9])");
     private static final Pattern BREAKS=Pattern.compile("[^\\p{L}\\p{N}]+");
-    private NumCatalog(){}
+    private ReleaseIndex(){}
 
     static boolean available(Context context){
         try{
@@ -38,7 +38,7 @@ final class NumCatalog {
         return url!=null&&POSTER.matcher(url).matches()?url:"";
     }
     static Film toFilm(Hit hit,String image,String description)throws JSONException{
-        String id=(hit.series?"num-tv-":"num-movie-")+hit.url.substring(hit.url.lastIndexOf('/')+1);
+        String id=(hit.series?CatalogContract.FEED+"-tv-":CatalogContract.FEED+"-movie-")+hit.url.substring(hit.url.lastIndexOf('/')+1);
         JSONObject data=new JSONObject().put("id",id).put("name",hit.title).put("year",hit.year)
             .put("type",hit.series?"series":"movie").put("poster",poster(image));
         if(!hit.detail.isEmpty())data.put("genres",new JSONArray().put(hit.detail));
@@ -115,7 +115,7 @@ final class NumCatalog {
         String key=normalize(film.name);
         List<Hit> matches=new ArrayList<>();
         for(Hit row:rows)if(row.series==film.series)matches.add(row);
-        // Keep NUM's order for ties. Sort before deduplication so a more
+        // Keep the original order for ties. Sort before deduplication so a more
         // complete duplicate can supply the missing year.
         Collections.sort(matches,(a,b)->{
             int exact=Boolean.compare(b.key.equals(key),a.key.equals(key));

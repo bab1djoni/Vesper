@@ -22,7 +22,7 @@ final class RussianAudio {
     static boolean allowed(int type,int support,Format format){
         if(type!=C.TRACK_TYPE_AUDIO||support!=C.FORMAT_HANDLED||
                 (format.roleFlags&(C.ROLE_FLAG_SUBTITLE|C.ROLE_FLAG_CAPTION))!=0)return false;
-        if(format.label!=null&&OTHER.matcher(NumReleases.normalized(format.label)).find())return false;
+        if(format.label!=null&&OTHER.matcher(ReleaseFeed.normalized(format.label)).find())return false;
         String language=format.language==null?"":format.language.trim().toLowerCase(Locale.ROOT);
         if(!language.isEmpty()&&!language.equals("und"))return TAG.matcher(language).matches();
         if(format.label==null)return false;

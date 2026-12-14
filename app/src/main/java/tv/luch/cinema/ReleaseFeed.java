@@ -7,17 +7,17 @@ import java.util.regex.*;
 import java.util.zip.GZIPInputStream;
 import org.json.*;
 
-/** Public NUM release lists. Never store or follow the feed's torrent links. */
-final class NumReleases {
+/** Public release lists. Never store or follow the feed's torrent links. */
+final class ReleaseFeed {
     private static final String BASE="https://releases.yourok.ru/releases/";
     private static final Locale RU=Locale.forLanguageTag("ru");
     private static final Pattern YEAR=Pattern.compile("(?:^|\\s|\\()((?:19|20)\\d{2})\\)?$");
     private static final Pattern PUNCT=Pattern.compile("[^\\p{L}\\p{Nd}]+");
     private final Luch app;
     private final java.util.concurrent.Executor extras=java.util.concurrent.Executors.newSingleThreadExecutor();
-    NumReleases(Luch app){this.app=app;}
+    ReleaseFeed(Luch app){this.app=app;}
 
-    static boolean owns(Film f){return f.id.startsWith("num-");}
+    static boolean owns(Film f){return f.id.startsWith(CatalogContract.FEED+"-");}
     static String url(boolean series,int year){
         return BASE+(series?"tv_id":year>=1900&&year<=2099?"movies_id_"+year:"movies_id")+".json";
     }
@@ -55,7 +55,7 @@ final class NumReleases {
             boolean tv="tv".equals(type);
             if(!tv&&!"movie".equals(type)||series!=null&&tv!=series)continue;
             int number=row.optInt("id",0);
-            String id=(tv?"num-tv-":"num-movie-")+number;
+            String id=(tv?CatalogContract.FEED+"-tv-":CatalogContract.FEED+"-movie-")+number;
             JSONArray releases=row.optJSONArray("torrent");
             if(number<=0||releases==null||seen.contains(id))continue;
             String name="";
@@ -125,7 +125,7 @@ final class NumReleases {
         app.ui.postDelayed(timeout,6500);
         suggestions.execute(()->{
             if(expired.get())return;
-            List<Film> rows=NumCatalog.search(app,title,cancellation);
+            List<Film> rows=ReleaseIndex.search(app,title,cancellation);
             app.ui.post(()->{
                 if(expired.get())return;
                 app.ui.removeCallbacks(timeout);
@@ -195,14 +195,14 @@ final class NumReleases {
         });
     }
 
-    // Zona supplies optional artwork and episode labels only on a unique exact match.
+    // CinemaWeb supplies optional artwork and episode labels only on a unique exact match.
     static Film match(Film f,List<Film> rows){
         if(rows==null||f.year==0)return null;
         Film found=null;
         String key=normalized(f.name);
         if(key.isEmpty())return null;
         for(Film row:rows){
-            if(row.series!=f.series||row.year!=f.year||!key.equals(normalized(row.name))||!Zona.allowed(row.web))continue;
+            if(row.series!=f.series||row.year!=f.year||!key.equals(normalized(row.name))||!CinemaWeb.allowed(row.web))continue;
             if(found!=null&&!row.web.equals(found.web))return null;
             found=row;
         }
@@ -219,7 +219,7 @@ final class NumReleases {
         if(key.isEmpty())return "";
         Film found=null;
         for(Film row:rows){
-            if(row.series!=f.series||!key.equals(normalized(row.name))||!Zona.allowed(row.web))continue;
+            if(row.series!=f.series||!key.equals(normalized(row.name))||!CinemaWeb.allowed(row.web))continue;
             if(row.year==f.year)return "";
             if(Math.abs(row.year-f.year)!=1)continue;
             if(found!=null&&!found.web.equals(row.web))return "";
@@ -236,7 +236,7 @@ final class NumReleases {
     private final Luch.Requests<Film> looking=new Luch.Requests<>();
     Film known(Film film){
         if(!owns(film))return film;
-        Film detail=app.zona.details.get(film.id);
+        Film detail=app.cinema.details.get(film.id);
         if(detail!=null)return detail;
         if(!film.web.isEmpty())return film;
         Film hit=covers.get(film.id);
@@ -246,7 +246,7 @@ final class NumReleases {
     // that CDN. Prefer the same exact-match cover used by the detail screen.
     static String preferredCover(Film original,Film resolved,boolean checked,String suggestion){
         if(!owns(original))return original.poster;
-        if(!resolved.poster.isEmpty()&&NumCatalog.poster(resolved.poster).isEmpty())return resolved.poster;
+        if(!resolved.poster.isEmpty()&&ReleaseIndex.poster(resolved.poster).isEmpty())return resolved.poster;
         if(!checked&&resolved.web.isEmpty())return "";
         if(!resolved.poster.isEmpty())return resolved.poster;
         if(!original.poster.isEmpty())return original.poster;
@@ -264,11 +264,11 @@ final class NumReleases {
         resolve(f,item->{
             String link=poster(f);
             if(!link.isEmpty())done.accept(link);
-            else requestNumPoster(f,done);
+            else requestReleasePoster(f,done);
         });
     }
-    void requestNumPoster(Film f,Luch.Answer<String> done){
-        String original=NumCatalog.poster(f.poster);
+    void requestReleasePoster(Film f,Luch.Answer<String> done){
+        String original=ReleaseIndex.poster(f.poster);
         if(!original.isEmpty()){done.accept(original);return;}
         String cached=posters.get(f.id);
         if(cached!=null){done.accept(cached);return;}
@@ -285,7 +285,7 @@ final class NumReleases {
             Film fromCache=match(f,page);
             if(fromCache!=null){covers.put(f.id,fromCache);looking.finish(f.id,fromCache);return;}
         }
-        app.zona.list(false,f.name,0,"",rows->{
+        app.cinema.list(false,f.name,0,"",rows->{
             Film result=match(f,rows);
             if(rows!=null){
                 covers.put(f.id,result);

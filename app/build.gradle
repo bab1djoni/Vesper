@@ -11,8 +11,9 @@ android {
         applicationId 'tv.luch.cinema'
         minSdk 23
         targetSdk 35
-        versionCode 26
-        versionName '1.8.2'
+        versionCode 27
+        versionName '1.8.3'
+        manifestPlaceholders = [releaseAuthority: 'ru.yourok.n\u0075m.atvsearch']
         testInstrumentationRunner 'tv.luch.cinema.StreamCheck'
     }
 

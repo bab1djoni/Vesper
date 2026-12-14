@@ -18,7 +18,7 @@ final class Transport {
     static final String SPEED="M4,18 A10,10 0 1,1 20,18 M12,14 L17,9 M11,14 A1,1 0 1,1 13,14 A1,1 0 1,1 11,14";
     final Watch a;
     final ExoPlayer player;
-    final ZonaMedia web;
+    final CinemaWebMedia web;
     final FrameLayout panel;
     final PlaybackRail timeline;
     final TextView elapsed,remaining,play,state,speed,quality,seek;
@@ -239,7 +239,7 @@ final class Transport {
     private static String trackTitle(Format fmt,int type,int ordinal){
         String lang=fmt.language==null||"und".equals(fmt.language)?"":Locale.forLanguageTag(fmt.language).getDisplayLanguage(new Locale("ru"));
         String title=type==C.TRACK_TYPE_VIDEO&&fmt.height>0?fmt.height+"p":fmt.label!=null&&!fmt.label.trim().isEmpty()?fmt.label:
-                !lang.isEmpty()?Zona.cap(lang):"Дорожка "+ordinal;
+                !lang.isEmpty()?CinemaWeb.cap(lang):"Дорожка "+ordinal;
         if(type==C.TRACK_TYPE_AUDIO&&fmt.channelCount>0)title+=fmt.channelCount==2?"\u2003Стерео":"\u2003"+fmt.channelCount+" кан.";
         return title;
     }

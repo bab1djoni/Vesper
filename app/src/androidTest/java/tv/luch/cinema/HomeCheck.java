@@ -39,19 +39,19 @@ final class HomeCheck {
                     throw new AssertionError("Unknown clock erased a known position");
                 app.webPlayed(sample.id,36000,600000,true);
                 if(!"Смотреть".equals(m.primaryCaption(sample)))throw new AssertionError("End");
-                Film movie=new Film("{'id':'web-example','name':'Example','web':'https://w1.zona.im/movies/example'}");
+                Film movie=new Film("{'id':'web-example','name':'Example','web':'https://w1."+CatalogContract.WEB+".im/movies/example'}");
                 Main.Panel detail=m.panel(movie.name,"");
                 m.detailActions(detail,movie);
                 if(!"Смотреть".contentEquals(((TextView)detail.list.getChildAt(0)).getText()))
                     throw new AssertionError("Missing Vesper action");
                 for(int i=1;i<detail.list.getChildCount();i++){
                     String label=((TextView)detail.list.getChildAt(i)).getText().toString();
-                    if(label.contains("Zona")||label.contains("NUM")||label.contains("источник"))
+                    if(label.contains("Кино")||label.contains("Релизы")||label.contains("источник"))
                         throw new AssertionError("Unexpected action "+label);
                 }
                 detail.list.getChildAt(0).performClick();
                 Main.Panel choice=m.panels.get(m.panels.size()-1);
-                if(choice.list.getChildCount()!=2||!focused(m).startsWith("Zona\n")||
+                if(choice.list.getChildCount()!=2||!focused(m).startsWith("Кино\n")||
                     !((TextView)choice.list.getChildAt(1)).getText().toString().startsWith("Торренты\n"))
                     throw new AssertionError("Wrong source menu "+focused(m));
                 m.pop();
@@ -66,7 +66,7 @@ final class HomeCheck {
                     throw new AssertionError("Wrong remote position or action");
                 app.webPlayed(movie.id,40000L,600000L,false);
                 if(!app.fromSite(movie)||app.resumePos(movie)!=40000L||app.streamPos(movie.id,pick)!=85000L)
-                    throw new AssertionError("Lost history switching back to Zona");
+                    throw new AssertionError("Lost history switching back to Кино");
                 app.resetHistory(movie);
                 if(app.streamPos(movie.id,pick)!=0)throw new AssertionError("Remote progress survived reset");
                 app.byId.remove(movie.id);
@@ -103,9 +103,9 @@ final class HomeCheck {
     String run()throws Exception{
         test.runOnMainSync(()->{});
         Luch app=(Luch)test.getTargetContext().getApplicationContext();
-        boolean zona=app.prefs.getBoolean("zona",true);
-        String catalog=NumReleases.url(false,0);
-        String image="https://img-vibio.imgzona.video/1/1/frame9999999.jpg";
+        boolean cinema=app.prefs.getBoolean(CatalogContract.WEB,true);
+        String catalog=ReleaseFeed.url(false,0);
+        String image="https://img-vibio.img"+CatalogContract.WEB+".video/1/1/frame9999999.jpg";
         Film small=new Film("{'id':'tiny','name':'Tiny','poster':'https://example.invalid/tiny'}");
         ArrayList<Film> page=new ArrayList<>();
         for(int i=0;i<18;i++)page.add(new Film("{'id':'local"+i+"','name':'Movie "+i+"','year':2024,'bg':'"+(i==15?image:"")+"'}"));
@@ -116,13 +116,13 @@ final class HomeCheck {
         Film old=new Film("{'id':'tt000000000001','name':'Saved title'}");
         Film next=new Film("{'id':'next','name':'B','year':2099}");
         test.runOnMainSync(()->{
-            app.prefs.edit().putBoolean("zona",false).apply();
+            app.prefs.edit().putBoolean(CatalogContract.WEB,false).apply();
             app.remember(old);
             app.played(old.id,old.id,42000,900000,false,"link");
             app.images.remove("w"+image);
-            app.num.remember(catalog,Collections.emptyList());
-            app.pages.put(Zona.BASE+"/movies",page);
-            app.pages.put(Zona.BASE+"/movies?page=2",Collections.singletonList(next));
+            app.feed.remember(catalog,Collections.emptyList());
+            app.pages.put(CinemaWeb.BASE+"/movies",page);
+            app.pages.put(CinemaWeb.BASE+"/movies?page=2",Collections.singletonList(next));
         });
         Main m=(Main)test.startActivitySync(new Intent(app,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
@@ -132,7 +132,7 @@ final class HomeCheck {
                 m.row(true);
                 ok[0]=app.library("last:",true).contains(old)&&app.resumePos(old)==42000&&m.shelves.isEmpty()&&m.featured==null&&"Повторить".equals(focused(m))
                     &&!m.details.isShown()&&!m.bookmark.isShown()&&!m.rail.isShown();
-                app.num.remember(catalog,page);
+                app.feed.remember(catalog,page);
                 m.primary.performClick();
             });
             if(!ok[0])throw new AssertionError("Unexpected content on empty home");
@@ -158,9 +158,9 @@ final class HomeCheck {
             if(!ok[0]||!ok[1]||!ok[2])throw new AssertionError("Home pictures "+java.util.Arrays.toString(ok));
             String poster="https://image.tmdb.org/t/p/w342/local-test.jpg";
             cache.save(cache.entry(poster),png.toByteArray());
-            Film portrait=new Film("{'id':'num-movie-9','name':'Local poster','year':2026,'poster':'"+poster+"'}");
+            Film portrait=new Film("{'id':'"+CatalogContract.FEED+"-movie-9','name':'Local poster','year':2026,'poster':'"+poster+"'}");
             test.runOnMainSync(()->{
-                app.pages.put(Zona.BASE+"/search/Local%20poster",Collections.emptyList());
+                app.pages.put(CinemaWeb.BASE+"/search/Local%20poster",Collections.emptyList());
                 app.images.remove("p"+poster);
                 m.featured=portrait;m.showFeature();
                 app.poster(m.strip[0].image,portrait,poster);
@@ -181,11 +181,11 @@ final class HomeCheck {
             controls(m,app,small);
             test.runOnMainSync(()->{
                 m.to(Main.MOVIE);
-                ok[3]=!m.zona&&m.end[Main.MOVIE]&&m.results.equals(page)&&m.toolbar.findViewWithTag("more")==null;
+                ok[3]=!m.cinema&&m.end[Main.MOVIE]&&m.results.equals(page)&&m.toolbar.findViewWithTag("more")==null;
                 m.changeCatalog();
                 m.panels.get(0).list.getChildAt(0).performClick();
             });
-            if(!ok[3])throw new AssertionError("NUM list or catalog switch");
+            if(!ok[3])throw new AssertionError("Release list or catalog switch");
             test.waitForIdleSync();
             String[] selected={null};
             test.runOnMainSync(()->{
@@ -196,7 +196,7 @@ final class HomeCheck {
             });
             test.waitForIdleSync();
             test.runOnMainSync(()->{
-                ok[3]&=m.zona&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
+                ok[3]&=m.cinema&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
                         m.getCurrentFocus() instanceof Main.Cover c&&c.film.id.equals(selected[0]);
             });
             if(!ok[3])throw new AssertionError("Catalog prefetch or sorted focus");
@@ -205,9 +205,9 @@ final class HomeCheck {
         }finally{
             test.runOnMainSync(()->{
                 m.finish();
-                app.prefs.edit().putBoolean("zona",zona).apply();
+                app.prefs.edit().putBoolean(CatalogContract.WEB,cinema).apply();
                 app.resetHistory(old);app.byId.remove(old.id);app.prefs.edit().remove("item:"+old.id).apply();
-                app.num.clear();app.pages.remove(Zona.BASE+"/movies");app.pages.remove(Zona.BASE+"/movies?page=2");
+                app.feed.clear();app.pages.remove(CinemaWeb.BASE+"/movies");app.pages.remove(CinemaWeb.BASE+"/movies?page=2");
             });
             test.waitForIdleSync();
         }

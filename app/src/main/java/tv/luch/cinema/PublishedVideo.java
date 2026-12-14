@@ -27,13 +27,13 @@ final class PublishedVideo {
         if(!validPage(titlePage))return Collections.emptyList();
         String id=movieId(read(titlePage,3*1024*1024));
         if(id.isEmpty()||Thread.currentThread().isInterrupted())return Collections.emptyList();
-        String metadata=Zona.BASE+"/ajax/video/"+id+"?client_time="+System.currentTimeMillis();
+        String metadata=CinemaWeb.BASE+"/ajax/video/"+id+"?client_time="+System.currentTimeMillis();
         return sources(read(metadata,256*1024));
     }
 
     static boolean validPage(String page){
-        return page!=null&&page.length()<=512&&page.startsWith(Zona.BASE+"/movies/")
-            &&Zona.allowed(page)&&page.equals(Zona.titlePage(page));
+        return page!=null&&page.length()<=512&&page.startsWith(CinemaWeb.BASE+"/movies/")
+            &&CinemaWeb.allowed(page)&&page.equals(CinemaWeb.titlePage(page));
     }
 
     // Both requests must stay at the original HTTPS origin. A redirect or a
@@ -83,11 +83,11 @@ final class PublishedVideo {
     }
 
     private static void add(List<Source> out,Object raw,String suffix,String format){
-        if(!(raw instanceof String value)||!Zona.mediaUrl(value))return;
+        if(!(raw instanceof String value)||!CinemaWeb.mediaUrl(value))return;
         URI uri=URI.create(value);
         String host=uri.getHost().toLowerCase(Locale.ROOT);
         if(!host.equals("vibio.tv")&&!host.endsWith(".vibio.tv"))return;
         if(uri.getRawFragment()!=null||!uri.getRawPath().toLowerCase(Locale.ROOT).endsWith(suffix))return;
-        out.add(new Source(value,"Zona\u2003"+format,0,-1));
+        out.add(new Source(value,"Кино\u2003"+format,0,-1));
     }
 }

@@ -28,6 +28,7 @@ final class AnimeCatalog {
     };
     private final Luch.Requests<Film> looking=new Luch.Requests<>();
     private long nextRequest,tryPrimaryAfter;
+    private final RussianReleases russian=new RussianReleases();
     final AniLiberty online=new AniLiberty();
     final SameBand band=new SameBand();
     AnimeCatalog(Luch app){this.app=app;}
@@ -52,7 +53,7 @@ final class AnimeCatalog {
     }
     static int queryYear(String term){
         String q=term.trim();
-        return q.matches("(?:19|20)[0-9]{2}")?Integer.parseInt(q):NumReleases.queryYear(q);
+        return q.matches("(?:19|20)[0-9]{2}")?Integer.parseInt(q):ReleaseFeed.queryYear(q);
     }
     static String searchUrl(String term)throws IOException{
         int year=queryYear(term);
@@ -72,7 +73,7 @@ final class AnimeCatalog {
         String kind=text(row,"kind"),original=text(row,"name"),title=text(row,"russian");
         if(title.isEmpty())title=original;
         String status=text(row,"status");
-        if(id<=0||title.isEmpty()||title.length()>180||title.contains("://")||"anons".equals(status)||
+        if(id<=0||title.isEmpty()||title.length()>180||title.contains("://")||!("released".equals(status)||"ongoing".equals(status))||
             "rx".equals(text(row,"rating"))||!kind.matches("tv|movie|ona|ova|tv_special|special"))return null;
         Matcher date=YEAR.matcher(text(row,"aired_on"));
         if(!date.matches())return null;
@@ -80,7 +81,8 @@ final class AnimeCatalog {
         boolean series=!kind.equals("movie");
         int count=row.optInt("episodes",0),aired=row.optInt("episodes_aired",0);
         if("ongoing".equals(status)||count==0)count=aired;
-        if(!series)count=1;
+        if(!series){if(!"released".equals(status))return null;count=1;}
+        if(!RussianReleases.enough(series,count))return null;
         String poster=text(row.optJSONObject("image"),"original");
         if(!poster.matches("/system/animes/original/"+id+"\\.(?:jpg|jpeg|png|webp)(?:\\?\\d+)?"))poster="";
         else poster=SHIKI+poster.split("\\?",2)[0];
@@ -89,7 +91,7 @@ final class AnimeCatalog {
             String genre=text(data.optJSONObject(i),"russian");
             if(!genre.isEmpty())genres.put(genre);
         }
-        JSONObject o=new JSONObject().put("id","anime-"+id).put("shiki",id).put("name",title)
+        JSONObject o=new JSONObject().put("id","anime-"+id).put("shiki",id).put("animeKind",kind).put("name",title)
             .put("original",original).put("type",series?"series":"movie").put("year",year)
             .put("season",series?season(title+" "+original):0).put("episodes",Math.max(0,Math.min(9999,count)))
             .put("genres",genres).put("imdbRating",Math.max(0,Math.min(10,row.optDouble("score",0))))
@@ -115,25 +117,27 @@ final class AnimeCatalog {
         nextRequest=android.os.SystemClock.elapsedRealtime()+700;
         return new String(Luch.get(url,3*1024*1024),StandardCharsets.UTF_8);
     }
-    private List<Film> load(String url,boolean tv,int mode,int index,String term,int archiveYear)throws Exception{
-        if(url.startsWith(LIB+"/"))return parse(read(url),true,0);
+    private List<Film> load(String url,boolean tv,int mode,int index,String term,int archiveYear,Luch.Answer<List<Film>> preview)throws Exception{
+        if(url.startsWith(LIB+"/"))return VideoSearch.latest(read(url));
         int year=term.isEmpty()?archiveYear:queryYear(term);
         if(android.os.SystemClock.elapsedRealtime()>=tryPrimaryAfter){
-            try{return parse(read(url),false,year);}
+            List<Film> primary=null;
+            try{primary=parse(read(url),false,year);}
             catch(IOException|JSONException e){
                 tryPrimaryAfter=android.os.SystemClock.elapsedRealtime()+TimeUnit.MINUTES.toMillis(10);
             }
+            if(primary!=null)return russian.filter(primary,preview);
         }
         int current=Calendar.getInstance().get(Calendar.YEAR);
         String other=AnimeBackup.url(tv,mode,index,term,archiveYear,current);
         int exact=term.isEmpty()&&mode!=0&&!(tv&&mode==1)?current:year;
-        return AnimeBackup.parse(read(other),exact,term.isEmpty()?(tv?"tv":"movie"):"");
+        return russian.filter(AnimeBackup.parse(read(other),exact,term.isEmpty()?(tv?"tv":"movie"):""),preview);
     }
-    void list(boolean tv,int mode,int index,String term,int archiveYear,Luch.Answer<List<Film>> done){
+    void list(boolean tv,int mode,int index,String term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
         String url;
         try{url=term.isEmpty()?page(tv,mode,index)+(archiveYear>0&&mode==0?"&season="+archiveYear:""):searchUrl(term);}
         catch(IOException e){app.ui.post(()->done.accept(null));return;}
-        cached(url,()->load(url,tv,mode,index,term,archiveYear),done);
+        cached(url,()->load(url,tv,mode,index,term,archiveYear,rows->app.ui.post(()->preview.accept(rows))),done);
     }
     void videoSearch(String term,Luch.Answer<List<Film>> done){
         cached("video:"+term,()->VideoSearch.search(term),done);

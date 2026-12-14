@@ -15,7 +15,7 @@ public class PosterSourceTest {
         assertEquals(CACHE,PosterSource.backup(TMDB));
         for(String bad:new String[]{"",null,TMDB+"?secret=1",TMDB+"#x",TMDB+"/../poster.jpg",
                 TMDB.replace("w342",".."),TMDB.replace(".org/",".org.other/"),TMDB.replace("https:","http:"),
-                "https://image.tmdb.org@localhost/t/p/w342/a.jpg","https://img3.zonapic.com/images/film_240/1/1.jpg"}){
+                "https://image.tmdb.org@localhost/t/p/w342/a.jpg","https://img3."+CatalogContract.WEB+"pic.com/images/film_240/1/1.jpg"}){
             assertEquals("",PosterSource.backup(bad));
         }
     }
@@ -56,30 +56,30 @@ public class PosterSourceTest {
 
     private static Film film(String name,int year,boolean series,String slug)throws Exception{
         String path=(series?"tvseries/":"movies/")+slug;
-        return new Film(new org.json.JSONObject().put("id","zona/"+path).put("name",name)
+        return new Film(new org.json.JSONObject().put("id",CatalogContract.WEB+"/"+path).put("name",name)
             .put("year",year).put("type",series?"series":"movie")
-            .put("web","https://w140.zona.plus/"+path)
-            .put("poster","https://img3.zonapic.com/images/film_240/10355/10355286.jpg"));
+            .put("web","https://w140."+CatalogContract.WEB+".plus/"+path)
+            .put("poster","https://img3."+CatalogContract.WEB+"pic.com/images/film_240/10355/10355286.jpg"));
     }
     @Test public void festivalYearProvidesArtWithoutChangingMovieOrStream()throws Exception{
-        Film f=new Film("{'id':'num-movie-1339713','name':'Обсессия','year':2026}");
+        Film f=new Film("{'id':'"+CatalogContract.FEED+"-movie-1339713','name':'Обсессия','year':2026}");
         Film early=film("Обсессия",2025,false,"obsessiya");
         List<Film> page=Collections.singletonList(early);
-        assertNull(NumReleases.match(f,page));
-        assertEquals(early.poster,NumReleases.adjacentPoster(f,page));
+        assertNull(ReleaseFeed.match(f,page));
+        assertEquals(early.poster,ReleaseFeed.adjacentPoster(f,page));
         assertEquals(2026,f.year);
         assertEquals("",f.web);
         assertEquals("",f.poster);
-        assertEquals(early.poster,NumReleases.adjacentPoster(f,Arrays.asList(early,early)));
+        assertEquals(early.poster,ReleaseFeed.adjacentPoster(f,Arrays.asList(early,early)));
     }
     @Test public void noGuessBetweenRemakesOrEpisodes()throws Exception{
-        Film f=new Film("{'id':'num-movie-1339713','name':'Обсессия','year':2026}");
+        Film f=new Film("{'id':'"+CatalogContract.FEED+"-movie-1339713','name':'Обсессия','year':2026}");
         Film a=film("Обсессия",2025,false,"a");
         for(Film other:Arrays.asList(film("Обсессия",2027,false,"b"),film("Обсессия",2025,false,"c"),film("Обсессия",2026,false,"d"))){
-            assertEquals("",NumReleases.adjacentPoster(f,Arrays.asList(a,other)));
+            assertEquals("",ReleaseFeed.adjacentPoster(f,Arrays.asList(a,other)));
         }
         for(Film other:Arrays.asList(film("Обсессия 2",2025,false,"b"),film("Обсессия",2025,true,"c"),film("Обсессия",2023,false,"d"))){
-            assertEquals("",NumReleases.adjacentPoster(f,Collections.singletonList(other)));
+            assertEquals("",ReleaseFeed.adjacentPoster(f,Collections.singletonList(other)));
         }
     }
 }

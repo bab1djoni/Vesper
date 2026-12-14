@@ -19,6 +19,25 @@ final class VideoSearch {
         String path=q.isEmpty()?"anime/catalog/releases?limit=30&f%5Byears%5D%5Bfrom_year%5D="+year+
             "&f%5Byears%5D%5Bto_year%5D="+year:"app/search/releases?query="+URLEncoder.encode(q,"UTF-8").replace("+","%20");
         Map<Integer,JSONObject> rows=candidates(get(path),q,year);
+        return verified(rows);
+    }
+    static List<Film> latest(String json)throws Exception{
+        JSONArray list=json.trim().startsWith("[")?new JSONArray(json):new JSONObject(json).getJSONArray("data");
+        List<Film> result=new ArrayList<>();
+        for(int start=0;start<Math.min(28,list.length());start+=14){
+            Map<Integer,JSONObject> rows=new LinkedHashMap<>();
+            for(int i=start;i<Math.min(list.length(),start+14);i++){
+                JSONObject row=list.optJSONObject(i);
+                if(row!=null&&AniLiberty.latest(row)!=null)rows.put(row.optInt("id"),row);
+            }
+            for(Film verified:verified(rows)){
+                Film original=AniLiberty.latest(rows.get(value(verified,"liberty")));
+                if(original!=null&&value(original,"episodes")==value(verified,"episodes"))result.add(original);
+            }
+        }
+        return result;
+    }
+    private static List<Film> verified(Map<Integer,JSONObject> rows)throws Exception{
         if(rows.isEmpty())return Collections.emptyList();
         StringBuilder ids=new StringBuilder();
         for(int id:rows.keySet()){if(ids.length()>0)ids.append(',');ids.append(id);}
@@ -27,7 +46,7 @@ final class VideoSearch {
     }
     static Map<Integer,JSONObject> candidates(JSONArray data,String query,int year){
         Map<Integer,JSONObject> rows=new LinkedHashMap<>();
-        String q=NumReleases.normalized(query);
+        String q=ReleaseFeed.normalized(query);
         if(q.isEmpty()&&!query.isEmpty())return rows;
         for(int i=0;i<data.length()&&rows.size()<15;i++){
             JSONObject row=data.optJSONObject(i);
@@ -36,9 +55,9 @@ final class VideoSearch {
             JSONObject name=row.optJSONObject("name");
             String title=text(name,"main");
             if(title.isEmpty()||title.length()>180||title.contains("://"))continue;
-            if(!q.isEmpty()&&!NumReleases.normalized(title).contains(q)&&
-                    !NumReleases.normalized(text(name,"english")).contains(q)&&
-                    !NumReleases.normalized(text(name,"alternative")).contains(q))continue;
+            if(!q.isEmpty()&&!ReleaseFeed.normalized(title).contains(q)&&
+                    !ReleaseFeed.normalized(text(name,"english")).contains(q)&&
+                    !ReleaseFeed.normalized(text(name,"alternative")).contains(q))continue;
             rows.put(row.optInt("id"),row);
         }
         return rows;
@@ -78,7 +97,7 @@ final class VideoSearch {
             int id=row.optInt("id");
             boolean series=!"MOVIE".equals(text(row.optJSONObject("type"),"value"));
             Integer count=counts.get(id);
-            if(count==null||count==0||(!series&&count!=1))continue;
+            if(count==null||!RussianReleases.enough(series,count))continue;
             JSONObject ref=row.optJSONObject("shikimori"),name=row.optJSONObject("name");
             // A film adaptation can point to the original show's ID. Keep its progress separate.
             int shiki=!series||ref==null?0:Math.max(0,ref.optInt("id"));

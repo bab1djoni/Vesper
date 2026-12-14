@@ -10,21 +10,22 @@ import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 
 /** Reads the HTML listings. There is no dependency on a proprietary app or its credentials. */
-final class Zona {
-    static final String BASE="https://w140.zona.plus";
+final class CinemaWeb {
+    static final String PLAYER_ORIGIN="https://w1."+CatalogContract.WEB+".im";
+    static final String BASE="https://w140."+CatalogContract.WEB+".plus";
     final Map<String,String> countries=new ConcurrentHashMap<>(), genres=new ConcurrentHashMap<>();
     final Luch app;
     private final Luch.Requests<Film> fetching=new Luch.Requests<>();
     final Map<String,Film> details=new LinkedHashMap<String,Film>(40,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,Film> entry){return size()>40;}
     };
-    Zona(Luch app){this.app=app;}
+    CinemaWeb(Luch app){this.app=app;}
 
     static boolean allowed(String url) {
         try {
             URI u=new URI(url);
             return "https".equals(u.getScheme())&&u.getRawAuthority()!=null&&
-                u.getRawAuthority().matches("[we][0-9]{1,4}\\.zona\\.(plus|im)")&&
+                u.getRawAuthority().matches("[we][0-9]{1,4}\\."+CatalogContract.WEB+"\\.(plus|im)")&&
                 u.getRawPath().matches("/(movies|tvseries)/(embed/)?[a-zA-Z0-9_-]+(/season-[0-9]{1,3})?");
         }catch(Exception e){return false;}
     }
@@ -37,7 +38,7 @@ final class Zona {
     }
     static String modern(String url){
         String title=titlePage(url);
-        return title.isEmpty()?"":"https://w1.zona.im"+title.substring(BASE.length());
+        return title.isEmpty()?"":PLAYER_ORIGIN+title.substring(BASE.length());
     }
     static String original(Film film){
         try{
@@ -69,10 +70,10 @@ final class Zona {
             Map<Integer,String> titles=new TreeMap<>();
             try{
                 for(Element e:Jsoup.parse(html(url),url).select(".entity-episode-link[data-episode]")){
-                    String num=e.attr("data-episode");
-                    if(!num.matches("[1-9][0-9]{0,4}"))continue;
+                    String episodeDigits=e.attr("data-episode");
+                    if(!episodeDigits.matches("[1-9][0-9]{0,4}"))continue;
                     String name=e.select(".entity-episode-name").text();
-                    titles.put(Integer.parseInt(num),name.isEmpty()?"Серия "+num:name);
+                    titles.put(Integer.parseInt(episodeDigits),name.isEmpty()?"Серия "+episodeDigits:name);
                 }
             }catch(Exception ignored){}
             app.ui.post(()->done.accept(titles));
@@ -105,7 +106,7 @@ final class Zona {
             String name=li.select(".results-item-title").text();
             if(!allowed(BASE+path)||name.isEmpty())continue;
             String img=li.select("meta[itemprop=image]").attr("content");
-            JSONObject obj=new JSONObject().put("id","zona"+path).put("name",name).put("web",BASE+path)
+            JSONObject obj=new JSONObject().put("id",CatalogContract.WEB+path).put("name",name).put("web",BASE+path)
               .put("type",path.startsWith("/tvseries/")?"series":"movie")
               .put("year",li.select(".results-item-year").text())
               .put("imdbRating",li.select(".results-item-rating").text().replace(',','.'))

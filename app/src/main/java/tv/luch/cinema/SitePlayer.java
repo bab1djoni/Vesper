@@ -156,9 +156,9 @@ public final class SitePlayer extends Stage {
     private void connect(WebView web){
         try{
             if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))return;
-            WebViewCompat.addWebMessageListener(web,"vesperEvents",Collections.singleton("https://w1.zona.im"),
+            WebViewCompat.addWebMessageListener(web,"vesperEvents",Collections.singleton(CinemaWeb.PLAYER_ORIGIN),
                 (view,msg,origin,main,reply)->{
-                    if(view!=page||!main||stock||gone()||!"https://w1.zona.im".equals(origin.toString())||
+                    if(view!=page||!main||stock||gone()||!CinemaWeb.PLAYER_ORIGIN.equals(origin.toString())||
                         msg.getType()!=WebMessageCompat.TYPE_STRING)return;
                     String type=msg.getData();
                     if("frame_changed".equals(type)||"frame_replaced".equals(type)){
@@ -379,7 +379,7 @@ public final class SitePlayer extends Stage {
         super.onCreate(state);
         String card=getIntent().getStringExtra("card");
         if(!PublishedVideo.validPage(card)){finish();return;}
-        address=Zona.modern(card);
+        address=CinemaWeb.modern(card);
         filmId=getIntent().getStringExtra("film");
         title=getIntent().getStringExtra("name");
         if(title==null)title="Фильм";
@@ -436,7 +436,7 @@ public final class SitePlayer extends Stage {
                 }
             });
             pointer=put(root,new Pointer(),0,0,960,540);
-            showLoading("Открываем плеер Zona…");
+            showLoading("Открываем плеер Кино…");
             waitForFrame=stock=manual=basicEnded=basicStarted=basicPlaying=basicMenu=false;
             tab=0;
             connect(page);
@@ -489,7 +489,7 @@ public final class SitePlayer extends Stage {
         release();root.removeAllViews();
         root.setBackgroundColor(INK);
         logo(root,44,21);
-        label(root,"Плеер Zona не загрузился",46,177,867,60,25,PAPER,2);
+        label(root,"Плеер Кино не загрузился",46,177,867,60,25,PAPER,2);
         label(root,"Проверьте подключение и доступность видео на сайте.",48,245,865,48,16,MILK,1);
         focus(btn(root,"Повторить",AGAIN,null,48,330,170,this::open));
         btn(root,"Назад",BACK,null,230,330,135,this::finish);

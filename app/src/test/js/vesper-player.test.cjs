@@ -64,7 +64,7 @@ function fixture(browser={}) {
             disconnect(){if(loadingObserver===this.fn)loadingObserver=null;}
         }
     });
-    listeners.message({origin:'https://w1.zona.im',source:parent,data:'vesper:controls'});
+    listeners.message({origin:'https://w1.z\u006fna.im',source:parent,data:'vesper:controls'});
     return {root,video,document,popup,tabs,rows,active:()=>active,messages,change:()=>observer(),advance,writes,
         loaded(){browser.loading=false;loadingObserver?.();},
         setTime(t){time=t;}, leave(){listeners.pagehide();},

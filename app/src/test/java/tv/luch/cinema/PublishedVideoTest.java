@@ -8,7 +8,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PublishedVideoTest {
-    private static final String PAGE=Zona.BASE+"/movies/sample-2";
+    private static final String PAGE=CinemaWeb.BASE+"/movies/sample-2";
     private static final String PLAYER="<div class='entity-player' data-id='123'></div>";
     private static final String PLAY="<button class='entity-play-btn' data-id='123'>Смотреть фильм</button>";
     private static final String MP4="https://video.vibio.tv/example.mp4?quality=hd";
@@ -17,9 +17,9 @@ public class PublishedVideoTest {
     @Test public void restrictToCanonicalMoviePages()throws Exception{
         assertTrue(PublishedVideo.validPage(PAGE));
         for(String url:Arrays.asList(null,"",PAGE+"?x=1",PAGE+"#preview",PAGE+"/season-1",
-            Zona.BASE+"/tvseries/sample",Zona.BASE+"/movies/embed/sample",
-            "https://w1.zona.im/movies/sample","http://w140.zona.plus/movies/sample",
-            "https://w140.zona.plus.example.org/movies/sample",Zona.BASE+"/movies/..%2fother")){
+            CinemaWeb.BASE+"/tvseries/sample",CinemaWeb.BASE+"/movies/embed/sample",
+            "https://w1."+CatalogContract.WEB+".im/movies/sample","http://w140."+CatalogContract.WEB+".plus/movies/sample",
+            "https://w140."+CatalogContract.WEB+".plus.example.org/movies/sample",CinemaWeb.BASE+"/movies/..%2fother")){
             assertFalse(PublishedVideo.validPage(url));
             assertTrue(PublishedVideo.resolve(url).isEmpty());
         }

@@ -20,7 +20,7 @@ public final class Watch extends Stage {
     FrameLayout overlay;
     TextView status;
     Transport controls;
-    ZonaMedia resolver;
+    CinemaWebMedia resolver;
     int saves;
     final Handler timer=new Handler(Looper.getMainLooper());
     String id,film,name;
@@ -156,7 +156,7 @@ public final class Watch extends Stage {
         stop();
         broken=finished=false;
         root.removeAllViews();
-        if(!source.uri.startsWith(ZonaMedia.PREFIX)){
+        if(!source.uri.startsWith(CinemaWebMedia.PREFIX)){
             surface=put(root,new PlayerView(this),0,0,960,540);
             surface.setUseController(false);surface.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
             surface.setFocusable(true);surface.setFocusableInTouchMode(true);focus(surface);
@@ -189,10 +189,10 @@ public final class Watch extends Stage {
                     });
                 }catch(Exception e){app.ui.post(()->{if(valid(run))error(studio+" не отвечает.");});}
             });
-        }else if(source.uri.startsWith(ZonaMedia.PREFIX)){
+        }else if(source.uri.startsWith(CinemaWebMedia.PREFIX)){
             int run=gen;
-            status.setText("Получаем видео со страницы Zona…");
-            resolver=new ZonaMedia(this,source.uri,session.startAt(start,app.pos(id)),error->{
+            status.setText("Получаем видео со страницы Кино…");
+            resolver=new CinemaWebMedia(this,source.uri,session.startAt(start,app.pos(id)),error->{
                 if(!valid(run))return;
                 if(error!=null){error(error);return;}
                 overlay.setVisibility(View.GONE);
@@ -203,7 +203,7 @@ public final class Watch extends Stage {
         }else if(source.uri.startsWith(PublishedVideo.PREFIX)){
             final int run=gen;
             final String card=source.uri.substring(PublishedVideo.PREFIX.length());
-            status.setText("Получаем варианты видео у Zona…");
+            status.setText("Получаем варианты видео у Кино…");
             variant=0;formatErrors="";
             discovery=app.io.submit(()->{
                 try{

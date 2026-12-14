@@ -32,7 +32,7 @@ final class AniLiberty {
         JSONObject latest=row.optJSONObject("latest_episode");
         if(title.isEmpty()||title.length()>180||latest==null||latest.optInt("release_id",0)!=id)return null;
         int episode=latest.optInt("ordinal",0);
-        if(episode<1||episode>9999||quality(latest).isEmpty())return null;
+        if(episode<2||episode>9999||quality(latest).isEmpty())return null;
         String poster=text(row.optJSONObject("poster"),"preview");
         if(!poster.matches("/storage/releases/posters/"+id+"/[0-9a-zA-Z_-]{1,95}\\.(jpg|webp|png)"))poster="";
         String desc=text(row,"description");
@@ -54,8 +54,8 @@ final class AniLiberty {
         if(expected<=0)return false;
         if(shiki!=null&&shiki.optInt("id",0)>0)return shiki.optInt("id")==expected;
         JSONObject mal=row.optJSONObject("mal");
-        return mal!=null&&mal.optInt("id",0)==expected&&NumReleases.normalized(f.name)
-            .equals(NumReleases.normalized(text(row.optJSONObject("name"),"main")));
+        return mal!=null&&mal.optInt("id",0)==expected&&ReleaseFeed.normalized(f.name)
+            .equals(ReleaseFeed.normalized(text(row.optJSONObject("name"),"main")));
     }
     static boolean video(String url){
         if(url.length()>4096)return false;

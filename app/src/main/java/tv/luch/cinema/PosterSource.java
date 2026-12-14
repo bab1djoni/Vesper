@@ -11,7 +11,7 @@ final class PosterSource {
     interface Fetch<T> {T get(String url)throws IOException;}
 
     static String backup(String uri){
-        return NumCatalog.poster(uri).isEmpty()?"":"https://wsrv.nl/?url="+uri+"&output=jpg";
+        return ReleaseIndex.poster(uri).isEmpty()?"":"https://wsrv.nl/?url="+uri+"&output=jpg";
     }
 
     static boolean external(InetAddress[] addresses){

@@ -23,14 +23,14 @@ final class StreamTarget {
     String title(){
         return episode==0?film.name:film.name+" · Сезон "+season+", серия "+episode;
     }
-    String zonaUrl(){
+    String cinemaUrl(){
         if(episode==0)return film.web;
         return film.web.isEmpty()?"":film.web.replaceFirst("/season-[0-9]+$","")+"/season-"+season;
     }
     RemoteStreams.Query query(){
         boolean chiq="CHiQ".equalsIgnoreCase(android.os.Build.BRAND)&&"AI PONT".equalsIgnoreCase(android.os.Build.MODEL);
         boolean anime=AnimeCatalog.owns(film);
-        return new RemoteStreams.Query(film.name,Zona.original(film),film.year,season,episode,chiq,anime,
+        return new RemoteStreams.Query(film.name,CinemaWeb.original(film),film.year,season,episode,chiq,anime,
                 anime?AnimeCatalog.value(film,"shiki"):0,anime?AnimeCatalog.value(film,"liberty"):0);
     }
     static String size(long bytes){

@@ -1,6 +1,6 @@
-Описания, обложки и кадры сетевого каталога Zona загружаются с сайта https://w140.zona.plus/ и его серверов изображений. Vesper — независимый клиент. jsoup — MIT.
+Описания, обложки и кадры сетевого каталога Кино загружаются с сайта поставщика и его серверов изображений. Vesper — независимый клиент. jsoup — MIT.
 
-Каталог NUM использует поиск Android TV установленного приложения NUM и открытые списки релизов releases.yourok.ru. Оценки и жанры в этих списках предоставлены TMDB. Резервный кеш для открытых постеров TMDB — wsrv.nl. This product uses the TMDB API but is not endorsed or certified by TMDB.
+Каталог Релизы использует поиск Android TV установленного приложения релизов и открытые списки релизов releases.yourok.ru. Оценки и жанры в этих списках предоставлены TMDB. Резервный кеш для открытых постеров TMDB — wsrv.nl. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Каталог аниме, оценки и постеры предоставляет Shikimori (shikimori.io). При недоступности Shikimori используется каталог Anime365 (smotret-anime.org) с оценками MyAnimeList. Новые серии, их обложки, онлайн-видео с русской озвучкой и часть раздач предоставляет AniLiberty (aniliberty.top).
 

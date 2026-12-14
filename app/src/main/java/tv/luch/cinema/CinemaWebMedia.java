@@ -12,8 +12,8 @@ import org.json.*;
  * Media stays in its original browsing context. Only HTMLMediaElement state
  * is used by the TV transport. No exported JS bridge or replay of URLs.
  */
-final class ZonaMedia {
-    static final String PREFIX="zona+";
+final class CinemaWebMedia {
+    static final String PREFIX=CatalogContract.WEB+"+";
     final Watch activity;
     final Luch.Answer<String> result;
     long position,duration,buffered,initial;
@@ -31,14 +31,14 @@ final class ZonaMedia {
     boolean started;
     final Runnable expiry=()->fail("Сайт не передал доступное видео. Проверьте сеть и повторите попытку.");
     final Runnable poll=this::read;
-    ZonaMedia(Watch a,String source,long initial,Luch.Answer<String> done){
+    CinemaWebMedia(Watch a,String source,long initial,Luch.Answer<String> done){
         this.initial=initial;
         activity=a;result=done;
         String[] parts=source.substring(PREFIX.length()).split("#",2);
         link=parts[0];episode=parts.length==2&&parts[1].matches("[0-9]{1,5}")?Integer.parseInt(parts[1]):0;
     }
     void open(){
-        if(!Zona.allowed(link)){fail("Этот адрес не относится к каталогу Zona.");return;}
+        if(!CinemaWeb.allowed(link)){fail("Этот адрес не относится к каталогу Кино.");return;}
         try{
             page=activity.put(activity.root,new WebView(activity),0,0,960,540);
             page.setBackgroundColor(0xff000000);page.setFocusable(false);
@@ -64,19 +64,19 @@ final class ZonaMedia {
                     }
                     return true;
                 }
-                public boolean shouldOverrideUrlLoading(WebView w,String url){return !Zona.allowed(url);}
-                public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !Zona.allowed(r.getUrl().toString());}
+                public boolean shouldOverrideUrlLoading(WebView w,String url){return !CinemaWeb.allowed(url);}
+                public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return !CinemaWeb.allowed(r.getUrl().toString());}
                 public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
                     android.net.Uri u=r.getUrl();
-                    if("https".equals(u.getScheme())&&u.getHost()!=null&&u.getHost().matches("[we][0-9]{1,4}\\.zona\\.(plus|im)")&&u.getPort()==-1)return null;
+                    if("https".equals(u.getScheme())&&u.getHost()!=null&&u.getHost().matches("[we][0-9]{1,4}\\."+CatalogContract.WEB+"\\.(plus|im)")&&u.getPort()==-1)return null;
                     if("https".equals(u.getScheme())&&u.getHost()!=null&&u.getHost().equals(mediaHost))return null;
                     return new WebResourceResponse("text/plain","utf-8",new ByteArrayInputStream(new byte[0]));
                 }
                 public void onPageStarted(WebView w,String u,Bitmap b){
-                    if(page==w&&!Zona.allowed(u))fail("Переход за пределы страницы фильма остановлен.");
+                    if(page==w&&!CinemaWeb.allowed(u))fail("Переход за пределы страницы фильма остановлен.");
                 }
                 public void onPageFinished(WebView w,String url){
-                    if(page!=w||started||!Zona.allowed(url))return;
+                    if(page!=w||started||!CinemaWeb.allowed(url))return;
                     started=true;activity.root.postDelayed(poll,230);
                 }
                 public void onReceivedError(WebView w,WebResourceRequest r,WebResourceError e){
@@ -90,7 +90,7 @@ final class ZonaMedia {
                     }else if(currentMedia!=null&&currentMedia.equals(r.getUrl())){
                         mediaStatus=r2.getStatusCode();
                         if(mediaStatus==403&&!ready)activity.root.post(()->{
-                            if(page==w&&!ready&&mediaStatus==403)fail("Zona отклонила запрос к видео.");
+                            if(page==w&&!ready&&mediaStatus==403)fail("Кино отклонил запрос к видео.");
                         });
                     }
                 }
@@ -141,7 +141,7 @@ final class ZonaMedia {
             if(page==null)return;
             try{
                 Object src=new JSONTokener(value).nextValue();
-                if(src instanceof String&&Zona.mediaUrl((String)src)){
+                if(src instanceof String&&CinemaWeb.mediaUrl((String)src)){
                     currentMedia=android.net.Uri.parse((String)src).buildUpon().fragment(null).build();
                     mediaHost=currentMedia.getHost();
                 }
@@ -161,7 +161,7 @@ final class ZonaMedia {
         try{
             JSONObject data=new JSONObject(value);
             if(data.optInt("error")>0){
-                fail(mediaStatus>0?"Сервер Zona вернул HTTP "+mediaStatus+". Попробуйте позже или добавьте свою ссылку.":"Сайт не открыл это видео. Возможно, нет доступа к фильму или его формат не поддерживается.");return;
+                fail(mediaStatus>0?"Сервер Кино вернул HTTP "+mediaStatus+". Попробуйте позже или добавьте свою ссылку.":"Сайт не открыл это видео. Возможно, нет доступа к фильму или его формат не поддерживается.");return;
             }
             position=data.optLong("position");duration=data.optLong("duration");buffered=data.optLong("loaded");
             playing=!data.optBoolean("paused");speed=(float)data.optDouble("speed",1);height=data.optInt("height");

@@ -65,6 +65,7 @@ final class AnimeBackup {
         }
         // Reuse the same IDs, episode selection, restrictions and bookmarks as the primary catalogue.
         Film item=parseTitle(new JSONObject().put("id",id).put("kind",kind).put("name",original)
+            .put("status",r.optInt("isAiring")==1?"ongoing":"released").put("episodes_aired",episodes)
             .put("russian",name).put("aired_on",year+"-01-01").put("episodes",episodes)
             .put("description",description).put("genres",genres).put("score",r.optDouble("myAnimeListScore",0)));
         if(item==null)return null;

@@ -17,7 +17,7 @@ public class AnimeBackupTest {
     @Test public void backupKeepsBookmarksButNoPlayerLinks()throws Exception{
         List<Film> rows=parse(2006,"",row(),row());
         assertEquals(1,rows.size());Film f=rows.get(0);
-        assertEquals("anime-1535",f.id);assertEquals("Death Note",Zona.original(f));
+        assertEquals("anime-1535",f.id);assertEquals("Death Note",CinemaWeb.original(f));
         assertEquals(37,AnimeCatalog.value(f,"episodes"));
         assertTrue(CoverCache.publicImage(f.poster));
         assertFalse(f.json.contains("discard"));

@@ -6,7 +6,7 @@
     <uses-feature android:name="android.hardware.faketouch" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <queries>
-        <provider android:authorities="ru.yourok.num.atvsearch"/>
+        <provider android:authorities="${releaseAuthority}"/>
         <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
     </queries>
     <application android:name=".Luch" android:theme="@style/Theme.Vesper" android:icon="@drawable/icon"

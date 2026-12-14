@@ -26,11 +26,11 @@ public class StreamCheck extends Instrumentation {
             w.getSettings().setAllowFileAccess(false);w.getSettings().setAllowContentAccess(false);
             w.setWebViewClient(new android.webkit.WebViewClient(){
                 @Override public void onPageFinished(android.webkit.WebView view,String u){
-                    view.evaluateJavascript(ZonaMedia.script(0),v->{
+                    view.evaluateJavascript(CinemaWebMedia.script(0),v->{
                         result[0]=v;
-                        view.evaluateJavascript(ZonaMedia.script(2),s->{
+                        view.evaluateJavascript(CinemaWebMedia.script(2),s->{
                             result[1]=s;
-                            view.evaluateJavascript(ZonaMedia.script(2),t->{result[2]=t;latch.countDown();});
+                            view.evaluateJavascript(CinemaWebMedia.script(2),t->{result[2]=t;latch.countDown();});
                         });
                     });
                 }
@@ -63,12 +63,12 @@ public class StreamCheck extends Instrumentation {
                     return new android.webkit.WebResourceResponse("video/mp4",null,200,"OK",headers,new ByteArrayInputStream(mp4));
                 }
                 public void onPageFinished(android.webkit.WebView view,String u){
-                    view.evaluateJavascript(ZonaMedia.MOUNT,null);
+                    view.evaluateJavascript(CinemaWebMedia.MOUNT,null);
                     new Handler(Looper.getMainLooper()).postDelayed(()->{
-                        view.evaluateJavascript(ZonaMedia.STATE,v->{
+                        view.evaluateJavascript(CinemaWebMedia.STATE,v->{
                             result[0]=v;
-                            view.evaluateJavascript("(function(){var v="+ZonaMedia.ELEMENT+";v.pause();v.playbackRate=1.25;})()",s->
-                               view.evaluateJavascript(ZonaMedia.STATE,t->{result[1]=t;latch.countDown();}));
+                            view.evaluateJavascript("(function(){var v="+CinemaWebMedia.ELEMENT+";v.pause();v.playbackRate=1.25;})()",s->
+                               view.evaluateJavascript(CinemaWebMedia.STATE,t->{result[1]=t;latch.countDown();}));
                         });
                     },1600);
                 }

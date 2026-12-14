@@ -103,7 +103,7 @@ final class Film {
     }
     String facts(){
         List<String> info=new ArrayList<>(3);
-        if(rating>0)info.add(String.format(Locale.forLanguageTag("ru"),AnimeCatalog.owns(this)?(AnimeCatalog.value(this,"anime365")>0?"MAL %.1f":"Shikimori %.1f"):NumReleases.owns(this)?"TMDB %.1f":web.isEmpty()?"IMDb %.1f":"Zona %.1f",rating));
+        if(rating>0)info.add(String.format(Locale.forLanguageTag("ru"),AnimeCatalog.owns(this)?(AnimeCatalog.value(this,"anime365")>0?"MAL %.1f":"Shikimori %.1f"):ReleaseFeed.owns(this)?"TMDB %.1f":web.isEmpty()?"IMDb %.1f":"Кино %.1f",rating));
         String shortLine=shortFacts();
         if(!shortLine.isEmpty())info.add(shortLine);
         if(!country.isEmpty())info.add(country.split(",")[0]);

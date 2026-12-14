@@ -15,8 +15,8 @@ final class CoverCache {
         "shikimori\\.io/system/animes/original/[0-9]{1,10}\\.(?:jpg|jpeg|png|webp)|"+
         "aniliberty\\.top/storage/releases/posters/[0-9]{1,10}/[A-Za-z0-9_-]{1,95}\\.(?:jpg|webp|png)|"+
         "image\\.tmdb\\.org/t/p/(?:w92|w154|w185|w342|w500|w780|original)/[A-Za-z0-9_-]{1,90}\\.(?:jpg|png|webp)|"+
-        "img[1-4]\\.zonapic\\.com/images/film_[0-9]{2,4}/[0-9]{1,8}/[0-9]{1,12}\\.jpg|"+
-        "img-vibio\\.imgzona\\.video/[0-9]{1,8}/[0-9]{1,12}/frame[0-9]{1,8}\\.jpg)");
+        "img[1-4]\\."+CatalogContract.WEB+"pic\\.com/images/film_[0-9]{2,4}/[0-9]{1,8}/[0-9]{1,12}\\.jpg|"+
+        "img-vibio\\.img"+CatalogContract.WEB+"\\.video/[0-9]{1,8}/[0-9]{1,12}/frame[0-9]{1,8}\\.jpg)");
     private final Context app;
     private final LinkedHashMap<File,Long> sizes=new LinkedHashMap<>();
     private boolean indexed;

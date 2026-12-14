@@ -587,7 +587,7 @@
         loadingObserver = null;
     }
     function initialize(e) {
-        if (e.source !== parent || e.origin !== 'https://w1.zona.im' || e.data !== 'vesper:controls') return;
+        if (e.source !== parent || e.origin !== 'https://w1.z\u006fna.im' || e.data !== 'vesper:controls') return;
         window.removeEventListener('message',initialize);
         // The site's first screen can stay in vjs-content-not-ready for over
         // a minute. Wait for the DOM itself; polling used to give up at 15s

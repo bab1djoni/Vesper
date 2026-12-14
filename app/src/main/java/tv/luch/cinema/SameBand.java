@@ -36,7 +36,7 @@ final class SameBand {
         finally{c.disconnect();}
     }
     private static boolean name(String left,String right){
-        String a=NumReleases.normalized(left),b=NumReleases.normalized(right);
+        String a=ReleaseFeed.normalized(left),b=ReleaseFeed.normalized(right);
         if(a.isEmpty()||b.isEmpty())return false;
         if(a.equals(b))return true;
         String[] x=a.split(" "),y=b.split(" ");
@@ -61,7 +61,7 @@ final class SameBand {
         if(!name(f.name,doc.select("h1").text())||!doc.select(".first-info span").eachText().contains(""+f.year)||
                 !doc.select(".first-info span").eachText().contains("Аниме"))return "";
         String original=doc.select("small.infocontent").text();
-        if(!original.isEmpty()&&!Zona.original(f).equals(f.name)&&!name(original,Zona.original(f)))return "";
+        if(!original.isEmpty()&&!CinemaWeb.original(f).equals(f.name)&&!name(original,CinemaWeb.original(f)))return "";
         boolean dub=false;
         for(Element label:doc.select("strong")){
             if(label.text().equals("Озвучка:")&&label.parent().nextElementSibling()!=null)
