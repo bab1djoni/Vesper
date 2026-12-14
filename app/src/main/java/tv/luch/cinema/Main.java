@@ -44,12 +44,12 @@ public final class Main extends Stage {
         Film.Filter filter=new Film.Filter();
         int page,sort,slot;
         boolean onCover;
-        String id="",action="";
-        void resetPosition(){page=slot=0;id=action="";onCover=false;}
+        String id="",key="",action="";
+        void resetPosition(){page=slot=0;id=key=action="";onCover=false;}
         Bundle save(){
             Bundle b=new Bundle();
             b.putInt("page",page);b.putInt("sort",sort);b.putInt("slot",slot);
-            b.putString("id",id);b.putString("action",action);b.putBoolean("cover",onCover);
+            b.putString("id",id);b.putString("key",key);b.putString("action",action);b.putBoolean("cover",onCover);
             b.putInt("start",filter.start);b.putInt("end",filter.end);b.putInt("rating",filter.rating);
             b.putBoolean("fresh",filter.fresh);b.putBoolean("ready",filter.ready);
             b.putStringArrayList("include",new ArrayList<>(filter.include));
@@ -60,7 +60,7 @@ public final class Main extends Stage {
         void restore(Bundle b){
             if(b==null)return;
             page=b.getInt("page");sort=b.getInt("sort");slot=b.getInt("slot");
-            id=b.getString("id","");action=b.getString("action","");onCover=b.getBoolean("cover");
+            id=b.getString("id","");key=b.getString("key","");action=b.getString("action","");onCover=b.getBoolean("cover");
             filter.start=b.getInt("start");filter.end=b.getInt("end");filter.rating=b.getInt("rating");
             filter.fresh=b.getBoolean("fresh");filter.ready=b.getBoolean("ready");
             filter.include.addAll(b.getStringArrayList("include"));filter.exclude.addAll(b.getStringArrayList("exclude"));
@@ -97,7 +97,6 @@ public final class Main extends Stage {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         anime=app.prefs.getBoolean("animeCatalog",false);
-        cinema=!anime&&app.prefs.getBoolean(CatalogContract.WEB,true);
         animeModes[MOVIE]=Math.max(0,Math.min(1,app.prefs.getInt("animeMovies",0)));
         animeModes[SERIES]=Math.max(0,Math.min(3,app.prefs.getInt("animeSeries",0)));
         version=app.libraryVersion;
@@ -182,7 +181,7 @@ public final class Main extends Stage {
         Section s=sections[tab];s.filter=filter;s.sort=sort;s.page=page;
         View current=getCurrentFocus();
         if(current instanceof Cover card&&card.film!=null){
-            s.onCover=true;s.slot=card.slot;s.id=card.film.id;
+            s.onCover=true;s.slot=card.slot;s.id=card.film.id;s.key=CombinedCatalog.key(card.film);
         }else if(current!=null&&current!=loadingPlaceholder&&current.getParent()==toolbar&&current.getTag() instanceof String tag){
             s.onCover=false;s.action=tag;
         }
@@ -265,7 +264,7 @@ public final class Main extends Stage {
     void buildShelves(){
         shelves.clear();shelfNames.clear();
         ArrayList<Film> recent=homeLibrary("last:",true);
-        shelf(anime?"Аниме · "+AnimeCatalog.MOVIES[animeModes[MOVIE]]:cinema?"Сейчас в «Кино»":"Релизы",trending);
+        shelf(anime?"Аниме · "+AnimeCatalog.MOVIES[animeModes[MOVIE]]:"Сейчас в кино",trending);
         shelf("Продолжить просмотр",recent);
         shelf("Избранное",homeLibrary("fav:",false));
         if(shelves.isEmpty()){
@@ -639,13 +638,15 @@ public final class Main extends Stage {
             setContentDescription(f.name+", "+f.facts()+(favorite?", В избранном":"")+(app.watched(f)?", Просмотрено":""));
         }
     }
-    boolean cinema,anime;
+    boolean anime;
+    private final CombinedCatalog[] combined=new CombinedCatalog[4];
     final int[] animeModes=new int[4];
-    String catalogName(){return anime?"Аниме":cinema?"Кино":"Релизы";}
+    String regularName(){return tab==SERIES?"Сериалы":tab==SEARCH?"Кино и сериалы":"Фильмы";}
+    String catalogName(){return anime?"Аниме":regularName();}
     int catalogRevision;
     final int[] requestId=new int[4];
     final String[] applied={"","","",""};
-    boolean cinemaGrid(){return cinema&&(tab==MOVIE||tab==SERIES);}
+    boolean cinemaGrid(){return !anime&&(tab==MOVIE||tab==SERIES);}
     int animeYear(int dest){
         return dest==tab&&animeModes[dest]==0&&filter.start==filter.end&&filter.start>=1900?filter.start:0;
     }
@@ -653,23 +654,20 @@ public final class Main extends Stage {
     String rules(){
         if(anime&&(tab==MOVIE||tab==SERIES))return animeRules(tab);
         if(cinemaGrid())return CinemaWeb.filters(filter,app.cinema.genres,app.cinema.countries);
-        if(!cinema&&tab==MOVIE&&filter.start==filter.end&&filter.start>=1900)return Integer.toString(filter.start);
         return "";
     }
     void changeCatalog(){
-        Panel p=panel("Каталог","Выбор действует в фильмах, сериалах и поиске. В «Аниме» показываем фильмы с русской озвучкой и сериалы, где озвучены хотя бы две серии.");
-        for(String name:new String[]{"Кино","Релизы","Аниме"}){
+        Panel p=panel("Что показывать","Выбор действует в фильмах, сериалах и поиске. В разделе «Аниме» доступны русские озвучки.");
+        for(String name:new String[]{regularName(),"Аниме"}){
             boolean selected=name.equals(catalogName());
             TextView choice=p.item(name,selected?CHECK:null,()->{
                 pop();if(selected)return;
-                anime=name.equals("Аниме");cinema=name.equals("Кино");
-                android.content.SharedPreferences.Editor pref=app.prefs.edit().putBoolean("animeCatalog",anime);
-                if(!anime)pref.putBoolean(CatalogContract.WEB,cinema);
-                pref.apply();
+                anime=name.equals("Аниме");
+                app.prefs.edit().putBoolean("animeCatalog",anime).apply();
                 catalogRevision++;searchSerial++;
                 shows.clear();movies.clear();search.clear();trending.clear();
                 for(int i=MOVIE;i<=SEARCH;i++)sections[i]=new Section();
-                for(int i=1;i<=2;i++){busy[i]=failed[i]=end[i]=false;offset[i]=0;applied[i]="";}
+                for(int i=1;i<=2;i++){combined[i]=null;busy[i]=failed[i]=end[i]=false;offset[i]=0;applied[i]="";}
                 filter=new Film.Filter();page=sort=0;searching=searchError=false;
                 restoreSection();draw();
             });
@@ -701,27 +699,67 @@ public final class Main extends Stage {
         if(busy[dest]||end[dest]||!more&&offset[dest]>0)return;
         busy[dest]=true;failed[dest]=false;
         int rev=catalogRevision,token=++requestId[dest],initialSize=all.size();
+        if(!anime){loadCombined(dest,args,rev,token,all);return;}
         Luch.Answer<List<Film>> receive=items->{
             if(gone()||rev!=catalogRevision||token!=requestId[dest])return;
             busy[dest]=false;
             if(items==null)failed[dest]=true;
             else{
-                offset[dest]+=(cinema||anime)?1:items.size();
-                add(all,items);end[dest]=(!cinema&&!anime)||items.isEmpty()||all.size()==initialSize;
-                if(dest==MOVIE&&(anime||args.isEmpty())){trending.clear();trending.addAll(all);}
+                offset[dest]++;
+                add(all,items);end[dest]=items.isEmpty()||all.size()==initialSize;
+                if(dest==MOVIE){trending.clear();trending.addAll(all);}
             }
             if(tab==dest)refreshGrid();
-            else if(tab==HOME&&panels.isEmpty()&&dest==MOVIE&&(anime||args.isEmpty()))restoreHome(getCurrentFocus());
+            else if(tab==HOME&&panels.isEmpty()&&dest==MOVIE)restoreHome(getCurrentFocus());
         };
-        if(anime)app.anime.list(dest==SERIES,animeModes[dest],offset[dest],"",animeYear(dest),items->{
+        app.anime.list(dest==SERIES,animeModes[dest],offset[dest],"",animeYear(dest),items->{
             if(gone()||rev!=catalogRevision||token!=requestId[dest])return;
             add(all,items);
             if(dest==MOVIE){trending.clear();trending.addAll(all);}
             if(tab==dest)refreshGrid();
             else if(tab==HOME&&panels.isEmpty()&&dest==MOVIE)restoreHome(getCurrentFocus());
         },receive);
-        else if(cinema)app.cinema.list(dest==SERIES,"",offset[dest],args,receive);
-        else app.feed.list(dest==SERIES,args.isEmpty()?0:Integer.parseInt(args),"",receive);
+    }
+    private void loadCombined(int dest,String args,int rev,int token,List<Film> all){
+        int index=offset[dest];
+        if(index==0)combined[dest]=new CombinedCatalog();
+        CombinedCatalog catalog=combined[dest];
+        int year=dest==MOVIE&&dest==tab&&filter.start>=1900&&filter.start==filter.end?filter.start:0;
+        class Page {
+            boolean webDone,feedDone=index>0,webFailed,feedFailed,last;
+            boolean current(){return !gone()&&rev==catalogRevision&&token==requestId[dest];}
+            void publish(){
+                if(!webDone)return;
+                if(feedDone){
+                    catalog.appendExtras(last||webFailed);
+                    busy[dest]=false;
+                    failed[dest]=webFailed||feedFailed&&catalog.items().isEmpty();
+                    end[dest]=last&&!failed[dest];
+                    if(!failed[dest])offset[dest]=index+1;
+                }
+                all.clear();all.addAll(catalog.items());
+                if(dest==MOVIE&&args.isEmpty()){trending.clear();trending.addAll(all);}
+                if(tab==dest)refreshGrid();
+                else if(tab==HOME&&panels.isEmpty()&&dest==MOVIE&&args.isEmpty())restoreHome(getCurrentFocus());
+            }
+            void web(List<Film> rows){
+                if(!current())return;
+                webDone=true;
+                webFailed=rows==null;
+                last=!webFailed&&!catalog.primaryPage(rows);
+                publish();
+            }
+            void feed(List<Film> rows){
+                if(!current())return;
+                feedDone=true;
+                feedFailed=rows==null;
+                if(!feedFailed)catalog.supplement(rows);
+                publish();
+            }
+        }
+        Page page=new Page();
+        app.cinema.list(dest==SERIES,"",index,args,page::web);
+        if(index==0)app.feed.list(dest==SERIES,year,"",page::feed);
     }
     void add(List<Film> a,List<Film> b){
         Set<String> ids=new HashSet<>();for(Film f:a)ids.add(f.id);
@@ -754,26 +792,35 @@ public final class Main extends Stage {
             },receive);
             return;
         }
-        if(cinema){
-            app.cinema.list(false,term,0,"",items->{
-                if(gone()||serial!=searchSerial)return;
-                if(items==null)searchError=true;else add(search,items);
-                searching=false;if(tab==SEARCH)refreshGrid();
-            });
-            return;
+        String query=term;
+        class Search {
+            final List<Film> primary=new ArrayList<>(),extra=new ArrayList<>();
+            boolean webDone,feedDone,hasResponse;
+            boolean current(){return !gone()&&serial==searchSerial;}
+            void publish(){
+                if(!current())return;
+                searching=!webDone||!feedDone;
+                searchError=!searching&&!hasResponse;
+                search.clear();
+                search.addAll(CombinedCatalog.search(primary,extra,query));
+                if(tab==SEARCH)refreshGrid();
+            }
+            void web(List<Film> items){
+                if(!current())return;
+                webDone=true;
+                if(items!=null){primary.addAll(items);hasResponse=true;}
+                publish();
+            }
+            void feed(List<Film> items){
+                if(!current()||items==null)return;
+                hasResponse=true;
+                extra.addAll(items);
+                if(!items.isEmpty())publish();
+            }
         }
-        app.feed.search(term,items->{
-            if(gone()||serial!=searchSerial)return;
-            if(items!=null){
-                int previous=search.size();
-                add(search,items);
-                if(tab==SEARCH&&previous!=search.size())refreshGrid();
-            }else searchError=true;
-        },()->{
-            if(gone()||serial!=searchSerial)return;
-            searching=false;
-            if(tab==SEARCH)refreshGrid();
-        });
+        Search blend=new Search();
+        app.cinema.list(false,query,0,"",blend::web);
+        app.feed.search(query,blend::feed,()->{blend.feedDone=true;if(blend.webDone)blend.publish();});
     }
     static void rankSearch(List<Film> items,String query){
         String key=Film.fold(query);
@@ -802,12 +849,12 @@ public final class Main extends Stage {
         ArrayList<Film> source=tab==MOVIE?movies:tab==SERIES?shows:tab==SEARCH?search:app.library(history==0?"fav:":"last:",false);
         results.clear();
         if(filter.count()==0)results.addAll(source);
-        else for(Film f:source)if(filter.test(f,filter.fresh&&app.watched(f),filter.ready&&app.available(f),cinemaGrid()))results.add(f);
-        if(sort==0&&tab==SEARCH&&!cinema&&!anime)rankSearch(results,term);
+        else for(Film f:source)if(filter.test(f,filter.fresh&&app.watched(f),filter.ready&&app.available(f),cinemaGrid()&&!ReleaseFeed.owns(f)))results.add(f);
         if(sort==1)Collections.sort(results,(a,b)->Integer.compare(b.year,a.year));
         if(sort==2)Collections.sort(results,(a,b)->Double.compare(b.rating,a.rating));
         if(sort==3)Collections.sort(results,(a,b)->a.name.compareToIgnoreCase(b.name));
         int match=indexOf(results,section.id);
+        if(match<0&&!anime&&tab!=LIB&&!section.key.isEmpty())match=CombinedCatalog.indexByKey(results,section.key);
         if(match>=0){page=match/14;section.slot=match%14;}
         page=Math.max(0,Math.min(page,Math.max(0,results.size()-1)/14));
         // Removing the focused tool can make Android focus the first existing
@@ -842,13 +889,13 @@ public final class Main extends Stage {
                 choice.setSelected(n==history);tools.add(choice);
             }
         }else{
-            TextView heading=label(toolbar,NAV[tab],42,4,184,45,23,PAPER,2);fit(heading,181,16);
+            TextView heading=label(toolbar,"Каталог",42,4,184,45,23,PAPER,2);fit(heading,181,16);
             tools.add(tool("catalog",action(toolbar,catalog,CHOOSE,"Каталог, "+catalog,233,5,150,42,true,false,this::changeCatalog)));
             if(anime&&!offline){
                 String collection=(tab==SERIES?AnimeCatalog.SERIES:AnimeCatalog.MOVIES)[animeModes[tab]];
                 tools.add(tool("collection",action(toolbar,collection,CHOOSE,"Подборка, "+collection,393,5,175,42,true,false,this::animeCollection)));
             }
-            else if(!end[tab]&&(offline||cinema&&results.size()<=tiles.length))tools.add(tool("more",action(toolbar,loading?"Загружаем…":offline?"Повторить":"Загрузить ещё",offline?AGAIN:PLUS,null,393,5,175,42,true,false,()->{
+            else if(!end[tab]&&(offline||!anime&&results.size()<=tiles.length))tools.add(tool("more",action(toolbar,loading?"Загружаем…":offline?"Повторить":"Загрузить ещё",offline?AGAIN:PLUS,null,393,5,175,42,true,false,()->{
                 if(!busy[tab]){load(tab,true);refreshGrid();}
             })));
         }
@@ -863,16 +910,16 @@ public final class Main extends Stage {
                 choice.setSelected(i==sort);if(i==sort)focus(choice);
             }
         })));
-        firstTool=tab==MOVIE||tab==SERIES?(anime?tools.get(0):filters):tools.get(tab==LIB?history:0);
+        firstTool=tools.get(tab==LIB?history:0);
         if(results.isEmpty()){
             boolean emptyQuery=tab==SEARCH&&term.isEmpty();
             String msg=loading?(anime&&!videoSearch?"Проверяем русскую озвучку…":"Загружаем…"):offline?"Нет связи с каталогом":emptyQuery?"Что посмотрим?":filter.count()>0?"Нет совпадений по фильтрам":tab==LIB?(history==1?"История пуста":"В избранном пока пусто"):"Ничего не найдено";
-            String tip=loading?"":offline?"Проверьте интернет и выберите «Повторить».":emptyQuery?(anime?"Введите название, год или оба сразу. Например, «Ария 2005».":"Введите название или воспользуйтесь микрофоном на пульте."):filter.count()>0?"Измените условия или сбросьте фильтры.":tab==LIB?(history==1?"Здесь появятся фильмы и сериалы, которые вы смотрите в Vesper.":"Удерживайте ОК на обложке, чтобы добавить фильм."):tab==SEARCH&&anime?"Попробуйте другое название или введите год, например «2005».":tab==SEARCH&&!cinema?"Для поиска в архиве добавьте год, например «Интерстеллар 2014».":"Попробуйте другое название.";
+            String tip=loading?"":offline?"Проверьте интернет и выберите «Повторить».":emptyQuery?(anime?"Введите название, год или оба сразу. Например, «Ария 2005».":"Введите название или воспользуйтесь микрофоном на пульте."):filter.count()>0?"Измените условия или сбросьте фильтры.":tab==LIB?(history==1?"Здесь появятся фильмы и сериалы, которые вы смотрите в Vesper.":"Удерживайте ОК на обложке, чтобы добавить фильм."):tab==SEARCH&&anime?"Попробуйте другое название или введите год, например «2005».":tab==SEARCH&&!anime?"Для поиска в архиве добавьте год, например «Интерстеллар 2014».":"Попробуйте другое название.";
             if(tab==SEARCH&&anime&&videoSearch&&!loading&&filter.count()==0&&!emptyQuery){
                 msg=offline?"AniLiberty не отвечает":"У AniLiberty нет видео по этому запросу";
                 tip="Вернитесь ко всему каталогу, чтобы найти другие озвучки и раздачи.";
             }
-            if(cinema&&!loading&&!offline&&(tab==MOVIE||tab==SERIES)&&!end[tab]&&filter.count()>0)
+            if(!anime&&!loading&&!offline&&(tab==MOVIE||tab==SERIES)&&!end[tab]&&filter.count()>0)
                 tip="Среди загруженных нет совпадений. Выберите «Загрузить ещё» или сбросьте фильтры.";
             label(toolbar,msg,60,177,840,43,24,PAPER,1).setGravity(Gravity.CENTER);
             label(toolbar,tip,60,223,840,38,15,MUTED,0).setGravity(Gravity.CENTER);
@@ -886,8 +933,8 @@ public final class Main extends Stage {
             }
         }
         status=tab==LIB?(history==1?"":"Удерживайте ОК на обложке, чтобы убрать из избранного"):
-            tab==SEARCH?(anime?videoSearch?"С видео · русская озвучка AniLiberty":"Аниме · русский звук · сериалы от двух озвученных серий":"Поиск по каталогу "+catalog):anime?tab==SERIES?"Каждый сезон доступен отдельной карточкой":"Полнометражные аниме":cinema?"Удерживайте ОК на обложке, чтобы добавить в избранное":"Релизы · Для поиска в архиве укажите год выпуска";
-        if(offline)status=tab==SEARCH&&!cinema&&!results.isEmpty()?"Часть лент недоступна. Можно повторить поиск.":"Каталог недоступен. Выберите «Повторить».";
+            tab==SEARCH?(anime?videoSearch?"С видео · русская озвучка AniLiberty":"Аниме · русский звук · сериалы от двух озвученных серий":"Поиск · "+catalog):anime?tab==SERIES?"Каждый сезон доступен отдельной карточкой":"Полнометражные аниме":"Удерживайте ОК на обложке, чтобы добавить в избранное";
+        if(offline)status=!anime&&!results.isEmpty()?"Часть каталога недоступна. Выберите «Повторить».":"Каталог недоступен. Выберите «Повторить».";
         else if(loading)status="Загружаем данные каталога…";
         if(results.isEmpty())status="";
         footer.setText(status);footer.setTextColor(MUTED);
@@ -934,7 +981,7 @@ public final class Main extends Stage {
     }
     void gridFocus(Cover cover){
         Section section=sections[tab];Film f=cover.film;
-        section.id=f.id;section.slot=cover.slot;section.onCover=true;section.page=page;
+        section.id=f.id;section.key=CombinedCatalog.key(f);section.slot=cover.slot;section.onCover=true;section.page=page;
         footer.setText(f.name+(f.year>0?"\u2003"+f.year:"")+(f.series?"\u2003Сериал":""));
         footer.setTextColor(GOLD);
     }
@@ -1144,7 +1191,7 @@ public final class Main extends Stage {
     void cinemaChoice(Panel parent,boolean genre){
         Map<String,String> opts=genre?app.cinema.genres:app.cinema.countries;
         Set<String> selected=genre?filter.include:filter.yes;
-        Panel p=panel(genre?"Жанр":"Страна","Фильтр применяется ко всему каталогу Кино.");
+        Panel p=panel(genre?"Жанр":"Страна","Фильтр применяется к общей подборке.");
         p.item(genre?"Все жанры":"Все страны",selected.isEmpty()?CHECK:null,()->{selected.clear();pop();parent.reloadHere();});
         for(String s:new TreeSet<>(opts.keySet())){
             TextView choice=p.item(s,selected.contains(s)?CHECK:null,()->{
@@ -1154,12 +1201,12 @@ public final class Main extends Stage {
         }
     }
     void filters(){
-        Panel p=panel("Фильтры",cinemaGrid()?"Жанр, страна и рейтинг применяются в Кино. Диапазон лет уточняет загруженную подборку.":cinema&&tab==SEARCH?"Для фильтра по жанру и стране откройте раздел «Фильмы» или «Сериалы».":"Выберите несколько условий. Повторное нажатие исключает жанр или страну.");
+        Panel p=panel("Фильтры",cinemaGrid()?"Жанр, страна и рейтинг применяются к обеим лентам. Диапазон лет уточняет загруженную подборку.":!anime&&tab==SEARCH?"Для фильтра по жанру и стране откройте раздел «Фильмы» или «Сериалы».":"Выберите несколько условий. Повторное нажатие исключает жанр или страну.");
         p.reload=()->{
             p.clear();
             p.item("Показать результаты",RIGHT,()->{page=0;pop();showGrid(0);});
-            if(!(cinema&&tab==SEARCH))p.item("Жанры"+chosen(filter.include,filter.exclude),TUNE,()->multi(p,true));
-            if(!(cinema&&tab==SEARCH))p.item("Страны"+chosen(filter.yes,filter.no),TUNE,()->multi(p,false));
+            if(!(!anime&&tab==SEARCH))p.item("Жанры"+chosen(filter.include,filter.exclude),TUNE,()->multi(p,true));
+            if(!(!anime&&tab==SEARCH))p.item("Страны"+chosen(filter.yes,filter.no),TUNE,()->multi(p,false));
             p.item("Год выпуска\u2003"+filter.years(),null,()->yearFilter(p));
             p.item("Рейтинг\u2003"+(filter.rating==0?"любой":"от "+filter.rating),null,()->{
                 Panel q=panel("Рейтинг","");
@@ -1602,7 +1649,7 @@ public final class Main extends Stage {
         p.item("Плеер и озвучка",RIGHT,()->readText("Плеер и озвучка",
             "ОК запускает видео или ставит его на паузу. При просмотре стрелки влево и вправо перематывают на 10 секунд.\n\nНажмите вниз, чтобы перейти к настройкам плеера. Стрелками выберите озвучку или качество. ОК подтверждает выбор, «Назад» закрывает меню.\n\nЕсли кнопки сайта недоступны, включите «Указатель». Чтобы вернуться к кнопкам Vesper, нажмите «Назад»."));
         p.item("Источники и история",RIGHT,()->readText("Источники и история",
-            "В «Фильмах», «Сериалах» или «Поиске» переключайте каталог между «Кино», «Релизами» и «Аниме». В «Сериалах» выберите подборку «Новые серии» для свежих выпусков с озвучкой AniLiberty. В поиске аниме кнопка «С видео» оставляет выпуски, для которых AniLiberty указала русскую озвучку и видеопоток. Нажмите повторно для поиска по всему каталогу. Для старого фильма в «Релизах» добавьте год к названию. Для просмотра выберите «Торренты».\n\nДля Кино нажмите «Смотреть» и выберите Кино. На сайте возможна реклама. Позицию хранит сайт. В старых версиях WebView в истории виден только факт просмотра.\n\nЧтобы посмотреть файл с устройства, откройте «Настройки» и выберите «Открыть видео с устройства»."));
+            "В «Фильмах» и «Сериалах» обе ленты объединены. Для перехода к аниме нажмите название раздела в панели фильтров. В поиске выберите «Кино и сериалы» или «Аниме». В «Сериалах» выберите подборку «Новые серии» для свежих выпусков с озвучкой AniLiberty. В поиске аниме кнопка «С видео» оставляет выпуски, для которых AniLiberty указала русскую озвучку и видеопоток. Нажмите повторно для поиска по всему каталогу. Для старого фильма добавьте год к названию. Для просмотра выберите «Торренты».\n\nДля Кино нажмите «Смотреть» и выберите Кино. На сайте возможна реклама. Позицию хранит сайт. В старых версиях WebView в истории виден только факт просмотра.\n\nЧтобы посмотреть файл с устройства, откройте «Настройки» и выберите «Открыть видео с устройства»."));
         p.item("Приватность и торренты",RIGHT,()->readText("Приватность и торренты",
             "В «Аниме» поиск и карточки загружаются из Shikimori. Anime365 получает идентификаторы тайтлов для проверки русской озвучки и служит резервным каталогом. В режиме «С видео» и за новыми сериями Vesper обращается к AniLiberty. При выборе онлайн-озвучки запрос получает выбранная студия. Эти сервисы видят запросы и ваш IP.\n\nVesper запрашивает названия у приложения релизов и загружает его списки с releases.yourok.ru. Обложки и описания поступают из TMDB и Кино. Если постер TMDB не загрузился, кеш wsrv.nl получит открытый адрес картинки и увидит ваш IP. История и избранное хранятся на телевизоре. Скрытие из истории сохраняет позицию. Сброс прогресса удаляет её в Vesper.\n\nВо встроенном режиме запрос получают JacRed, RuTor, MegaPeer и The Pirate Bay, для аниме ещё и AniLiberty, либо только ваш каталог. Сайты поиска и участники раздачи видят ваш IP. Для приватного просмотра можно подключить собственный удалённый сервер. При обрыве связи Vesper не меняет режим автоматически. Для торрентов воспроизводятся только дорожки с пометкой русского языка."));
     }

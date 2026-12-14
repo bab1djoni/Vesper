@@ -103,7 +103,7 @@ final class HomeCheck {
     String run()throws Exception{
         test.runOnMainSync(()->{});
         Luch app=(Luch)test.getTargetContext().getApplicationContext();
-        boolean cinema=app.prefs.getBoolean(CatalogContract.WEB,true);
+        boolean anime=app.prefs.getBoolean("animeCatalog",false);
         String catalog=ReleaseFeed.url(false,0);
         String image="https://img-vibio.img"+CatalogContract.WEB+".video/1/1/frame9999999.jpg";
         Film small=new Film("{'id':'tiny','name':'Tiny','poster':'https://example.invalid/tiny'}");
@@ -116,12 +116,12 @@ final class HomeCheck {
         Film old=new Film("{'id':'tt000000000001','name':'Saved title'}");
         Film next=new Film("{'id':'next','name':'B','year':2099}");
         test.runOnMainSync(()->{
-            app.prefs.edit().putBoolean(CatalogContract.WEB,false).apply();
+            app.prefs.edit().putBoolean("animeCatalog",false).apply();
             app.remember(old);
             app.played(old.id,old.id,42000,900000,false,"link");
             app.images.remove("w"+image);
             app.feed.remember(catalog,Collections.emptyList());
-            app.pages.put(CinemaWeb.BASE+"/movies",page);
+            app.pages.put(CinemaWeb.BASE+"/movies",Collections.emptyList());
             app.pages.put(CinemaWeb.BASE+"/movies?page=2",Collections.singletonList(next));
         });
         Main m=(Main)test.startActivitySync(new Intent(app,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -132,6 +132,7 @@ final class HomeCheck {
                 m.row(true);
                 ok[0]=app.library("last:",true).contains(old)&&app.resumePos(old)==42000&&m.shelves.isEmpty()&&m.featured==null&&"Повторить".equals(focused(m))
                     &&!m.details.isShown()&&!m.bookmark.isShown()&&!m.rail.isShown();
+                app.pages.put(CinemaWeb.BASE+"/movies",page);
                 app.feed.remember(catalog,page);
                 m.primary.performClick();
             });
@@ -181,9 +182,12 @@ final class HomeCheck {
             controls(m,app,small);
             test.runOnMainSync(()->{
                 m.to(Main.MOVIE);
-                ok[3]=!m.cinema&&m.end[Main.MOVIE]&&m.results.equals(page)&&m.toolbar.findViewWithTag("more")==null;
+                ok[3]=!m.anime&&!m.end[Main.MOVIE]&&m.results.equals(page)&&m.toolbar.findViewWithTag("more")==null;
                 m.changeCatalog();
-                m.panels.get(0).list.getChildAt(0).performClick();
+                Main.Panel menu=m.panels.get(0);
+                ok[3]&=menu.list.getChildCount()==2&&m.catalogName().equals("Фильмы")&&
+                    ((TextView)menu.list.getChildAt(1)).getText().toString().equals("Аниме");
+                menu.list.getChildAt(0).performClick();
             });
             if(!ok[3])throw new AssertionError("Release list or catalog switch");
             test.waitForIdleSync();
@@ -196,7 +200,7 @@ final class HomeCheck {
             });
             test.waitForIdleSync();
             test.runOnMainSync(()->{
-                ok[3]&=m.cinema&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
+                ok[3]&=!m.anime&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
                         m.getCurrentFocus() instanceof Main.Cover c&&c.film.id.equals(selected[0]);
             });
             if(!ok[3])throw new AssertionError("Catalog prefetch or sorted focus");
@@ -205,7 +209,7 @@ final class HomeCheck {
         }finally{
             test.runOnMainSync(()->{
                 m.finish();
-                app.prefs.edit().putBoolean(CatalogContract.WEB,cinema).apply();
+                app.prefs.edit().putBoolean("animeCatalog",anime).apply();
                 app.resetHistory(old);app.byId.remove(old.id);app.prefs.edit().remove("item:"+old.id).apply();
                 app.feed.clear();app.pages.remove(CinemaWeb.BASE+"/movies");app.pages.remove(CinemaWeb.BASE+"/movies?page=2");
             });
