@@ -56,6 +56,13 @@ func SearchAll(ctx context.Context, origin string, q Query) ([]Result, Report, e
 		if q.Anime && q.Year > 0 && (q.Shiki > 0 || q.Liberty > 0) {
 			sources = append(sources, func(ctx context.Context) ([]Result, error) { return libertySearch(ctx, libertyAPI, q) })
 		}
+		if q.Anime && q.Year > 0 {
+			sources = append(sources, func(ctx context.Context) ([]Result, error) {
+				limited, cancel := context.WithTimeout(ctx, senuSearchTimeout)
+				defer cancel()
+				return senuSearch(limited, senuOrigin, q)
+			})
+		}
 		for _, site := range sites {
 			sources = append(sources, func(ctx context.Context) ([]Result, error) { return site.find(ctx, q) })
 		}
@@ -120,9 +127,28 @@ collect:
 					continue
 				}
 				previous, ok := seen[row.Hash]
-				if !ok || !previous.noRussianAudio && compare(row, previous, q.Chiq) < 0 {
+				if !ok {
 					seen[row.Hash] = row
+					continue
 				}
+				// A contradicted soundtrack stays vetoed across every source.
+				if previous.noRussianAudio {
+					continue
+				}
+				best, other := previous, row
+				if compare(row, previous, q.Chiq) < 0 {
+					best, other = row, previous
+				}
+				// Real studio labels from another source win over SENU's synthetic
+				// label. When only SENU names the studio, keep its label and
+				// provider together on the better release, preserving its seeds
+				// and video quality. Studios never move between other providers.
+				if len(other.Studios) > 0 && (best.Provider == "SENU" && other.Provider != "SENU" ||
+					other.Provider == "SENU" && len(best.Studios) == 0) {
+					best.Provider = other.Provider
+					best.Studios = slices.Clone(other.Studios)
+				}
+				seen[row.Hash] = best
 			}
 		}
 	}

@@ -186,6 +186,7 @@ final class RemoteStreams {
             return ID.matcher(id).matches()&&isLocalId(id)==local&&!title.isEmpty()&&
                     ("RuTor".equals(provider)||"RuTracker.RU".equals(provider)||
                             local&&("RuTracker".equals(provider)||"MegaPeer".equals(provider)||"AniLiberty".equals(provider)||
+                                    "SENU".equals(provider)||
                                     "Кинозал".equals(provider)||"NNM-Club".equals(provider)||
                                     "The Pirate Bay".equals(provider)||provider.matches("JacRed · [A-Za-z0-9][A-Za-z0-9._-]{0,34}")))&&
                     audio.matches("Русский (дубляж|многоголосый|двухголосый|одноголосый)|Русская озвучка");
