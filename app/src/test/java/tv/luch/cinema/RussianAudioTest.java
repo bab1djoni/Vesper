@@ -40,6 +40,17 @@ public class RussianAudioTest {
         assertFalse(accepted("ukr","Mega-Anime"));
         assertTrue(accepted("ru","2x2 / Mega-Anime"));
     }
+    @Test public void senuActorLabelStillNeedsRussianLanguageAndAliasesMatch(){
+        assertTrue(accepted("ru","Absurd & Amutyan"));
+        assertFalse(accepted(null,"Absurd & Amutyan"));
+        assertFalse(accepted("und","Absurd & Amutyan"));
+        assertFalse(accepted("eng","Absurd & Amutyan"));
+        assertTrue(RussianAudio.sameStudio("TSM","Студия МИР"));
+        assertTrue(RussianAudio.sameStudio("TSM","Творческая студия МИР"));
+        assertTrue(RussianAudio.sameStudio("SENU","Onibaku Group"));
+        assertFalse(RussianAudio.sameStudio("Студия МИР","Мир"));
+        assertFalse(RussianAudio.sameStudio("SENU","Absurd & Amutyan"));
+    }
     @Test public void unsupportedAndSubtitleTracksCannotUnlockPlayback(){
         Format russian=sound("ru",null);
         assertFalse(RussianAudio.allowed(C.TRACK_TYPE_AUDIO,C.FORMAT_EXCEEDS_CAPABILITIES,russian));
