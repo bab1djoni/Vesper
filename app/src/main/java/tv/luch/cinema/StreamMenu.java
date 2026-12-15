@@ -14,7 +14,7 @@ import static tv.luch.cinema.Stage.*;
 /** Source panels own only a cancellable search. Watch owns the playback session. */
 final class StreamMenu {
     private static final String JACRED="https://jac.red";
-    private static final String NOTICE="Сайты поиска увидят название и ваш IP. При просмотре ваш IP виден участникам раздачи. VPN не используется.";
+    private static final String NOTICE="Сайты поиска увидят название и ваш IP. При просмотре ваш IP виден участникам раздачи. VPN не используется. Встроенный режим включается только по вашему выбору.";
     private final Main a;
     private Main.Panel owner;
     private volatile int generation;
@@ -28,9 +28,19 @@ final class StreamMenu {
         Main.Panel p=a.panel("Выберите источник",target.title());
         Runnable torrents=()->row(p,"Торренты","Русская озвучка · HD и 4K",RIGHT,()->search(target));
         if(AnimeCatalog.owns(f)){
-            row(p,"AniLiberty",AnimeCatalog.value(f,"liberty")>0?"Русская озвучка · выберите качество":"Проверить онлайн · русская озвучка",PLAY,()->online(target,false));
-            if(f.series)row(p,"Студийная Банда","SameBand · проверить русский дубляж",PLAY,()->online(target,true));
-            row(p,"Торренты","Разные озвучки · выбор качества",RIGHT,()->search(target));
+            // Torrents are the primary way to find SENU and Студия МИР voiceovers.
+            // The local P2P engine is still enabled only by an explicit user action.
+            row(p,"Торренты","Выбор озвучки и качества",RIGHT,()->search(target));
+            for(AnimeRoute route:AnimeRoute.values()){
+                if(!route.available(f))continue;
+                String detail=switch(route){
+                    case ANILIBERTY -> AnimeCatalog.value(f,"liberty")>0?"Русская озвучка · выберите качество":"Проверить онлайн · русская озвучка";
+                    case SAMEBAND -> "SameBand · проверить русский дубляж";
+                    case ANIMEVOST -> "Проверить онлайн · русская озвучка";
+                    case TSM -> "Смотреть онлайн без торрентов";
+                };
+                row(p,route.menu,detail,PLAY,()->online(target,route));
+            }
             return;
         }
         if(ReleaseFeed.owns(f))torrents.run();
@@ -48,43 +58,48 @@ final class StreamMenu {
         if(!ReleaseFeed.owns(f))torrents.run();
     }
 
-    private void online(StreamTarget target,boolean band){
-        String studio=band?"SameBand":"AniLiberty";
-        Main.Panel p=a.panel(studio,"Проверяем выпуск и качество…");
+    private void online(StreamTarget target,AnimeRoute route){
+        String studio=route.title;
+        Main.Panel p=a.panel(route.menu,"Проверяем выпуск и качество…");
         p.reloadOnReturn=false;
         p.reload=()->{
             p.clear();a.focus(p.back);
             p.subtitle.setText("Проверяем выпуск и качество…");
             a.app.io.execute(()->{
                 List<Source> found=null;
-                try{found=band?a.app.anime.band.resolve(target):a.app.anime.online.resolve(target);}catch(Exception ignored){}
+                try{found=route.resolve(a.app.anime,target);}catch(Exception ignored){}
                 List<Source> options=found;
                 a.app.ui.post(()->{
                     if(!top(p))return;
                     if(options==null||options.isEmpty()){
                         p.subtitle.setText(options==null?studio+" не отвечает. Попробуйте другой источник.":"У "+studio+" нет озвучки этого выпуска.");
-                        if(target.film.series)p.item(band?"Проверить AniLiberty":"Проверить SameBand",PLAY,()->{a.pop();online(target,!band);});
+                        for(AnimeRoute other:AnimeRoute.values())
+                            if(other!=route&&other.available(target.film))
+                                p.item("Проверить "+other.menu,PLAY,()->{a.pop();online(target,other);});
                         p.item("Искать в торрентах",RIGHT,()->{a.pop();search(target);});
                         p.item("Повторить",AGAIN,p.reload);
                         return;
                     }
                     p.subtitle.setText(target.title()+" · Русская озвучка");
                     int saved=a.app.prefs.getInt("animeQuality",a.app.quality());
+                    TextView first=null,selected=null;
                     for(Source item:options){
-                        TextView quality=p.item(item.label,item.height==saved?CHECK:PLAY,()->playAnime(target,item.height,band));
-                        if(item.height==saved)a.focus(quality);
+                        TextView quality=p.item(item.label,item.height==saved?CHECK:PLAY,()->playAnime(target,item.height,route));
+                        if(first==null)first=quality;
+                        if(item.height==saved)selected=quality;
                     }
+                    a.focus(selected!=null?selected:first);
                 });
             });
         };
         p.reload.run();
     }
-    void playAnime(StreamTarget t,int height,boolean band){
+    void playAnime(StreamTarget t,int height,AnimeRoute route){
         a.app.remember(t.film);a.app.persist(t.film);
         a.app.prefs.edit().putInt("animeQuality",height).apply();
         a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",t.film.id)
             .putExtra("key",t.key).putExtra("name",t.title()).putExtra("source","")
-            .putExtra("route",band?"sameband":"anime").putExtra("animeHeight",height),13);
+            .putExtra("route",route.route).putExtra("animeHeight",height),13);
     }
     private StreamTarget last(Film f){
         String key=a.app.streamItem(f);
@@ -105,9 +120,9 @@ final class StreamMenu {
         return true;
     }
     private void selectRelease(StreamTarget target,RemoteStreams.Result row){
-        if(!AnimeCatalog.owns(target.film)||row.studios.size()<2){watch(target,row.id,"");return;}
+        if(row.studios.size()<2){watch(target,row.id,"");return;}
         Main.Panel p=a.panel("Озвучка",target.title()+" · "+(row.height>0?row.height+"p · ":"")+row.provider);
-        for(String name:row.studios)p.item(name,PLAY,()->watch(target,row.id,name));
+        for(String name:row.studios)p.item(name,PLAY,()->watch(target,row.id,AnimeVoices.track(row,name)));
         p.item("Первая русская дорожка",PLAY,()->watch(target,row.id,""));
     }
     private void watch(StreamTarget target,String release,String studio){
@@ -160,7 +175,7 @@ final class StreamMenu {
                     if(config==null){
                         owner=null;
                         p.subtitle.setText(NOTICE);
-                        row(p,"Включить и искать",AnimeCatalog.owns(target.film)?"AniLiberty, JacRed и другие сайты":"JacRed, RuTor, MegaPeer и The Pirate Bay",PLAY,()->enableLocal(p,p,JACRED));
+                        row(p,"Включить и искать",AnimeCatalog.owns(target.film)?"JacRed, AniLiberty, SENU и другие сайты":"JacRed, RuTor, MegaPeer и The Pirate Bay",PLAY,()->enableLocal(p,p,JACRED));
                         p.item("Настроить подключение",TUNE,()->settings(p));
                         p.item("К выбору источника",BACK,a::pop);
                         return;
@@ -213,7 +228,7 @@ final class StreamMenu {
             String quality=r.height==0?"Видео":r.height+"p";
             String hints=r.provider+(r.codec.isEmpty()?"":" · "+r.codec)
                 +(r.bytes>0?" · "+StreamTarget.size(r.bytes):"")+(r.seeds>=0?" · Раздают "+r.seeds:"");
-            String voices=!voice.isEmpty()?voice:AnimeCatalog.owns(target.film)&&!r.studios.isEmpty()?Film.join(r.studios," · "):r.audio;
+            String voices=!voice.isEmpty()?voice:!r.studios.isEmpty()?Film.join(r.studios," · "):r.audio;
             String title=quality+"   "+voices;
             TextView t=row(p,title,hints,selected.equals(r.id)?CHECK:PLAY,()->{
                 if(voice.isEmpty())selectRelease(target,r);
@@ -248,7 +263,7 @@ final class StreamMenu {
                         ()->remoteInfo(p,search));
                     p.item("Адрес каталога JacRed",LINK,()->catalog(p,search,origin,old!=null&&!local));
                     p.item("Как это работает",INFO,()->a.readText("Торренты в Vesper",
-                        "По умолчанию поиск идёт в JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяется AniLiberty. Если указать свой адрес, запросы пойдут только в этот каталог. Сайты поиска видят ваш IP и название. При просмотре ваш IP видят участники раздачи. Кеш на телевизоре занимает до 96 МиБ и очищается после выхода.\n\n"+
+                        "По умолчанию поиск идёт в JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяются AniLiberty и SENU. Если указать свой адрес, запросы пойдут только в этот каталог, без обращения к публичным сайтам. Встроенный режим включается только по вашему выбору. Сайты поиска видят ваш IP и название. При просмотре ваш IP видят участники раздачи. Кеш на телевизоре занимает до 96 МиБ и очищается после выхода.\n\n"+
                         "Русский звук проверяется по пометкам в раздаче и дорожках видео. Если язык не указан, воспроизведение не начнётся.\n\n"+
                         "В защищённом режиме раздачу получает ваш удалённый сервер. Для Кино и обычных видео подключение не меняется. Используйте видео, на просмотр которых у вас есть права."));
                     if(old!=null)p.item("Отключить торренты",BACK,()->disconnect(p,search));

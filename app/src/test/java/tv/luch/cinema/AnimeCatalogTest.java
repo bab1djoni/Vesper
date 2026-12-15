@@ -101,6 +101,56 @@ public class AnimeCatalogTest {
         assertEquals("2x2",AnimeVoices.key("2x2"));
         assertTrue(groups.get(0).hint().contains("1080p"));
     }
+    @Test public void studioMirSenuAndActorLabelsAreRecognizedWithoutBareMir()throws Exception{
+        assertEquals(AnimeVoices.key("TSM"),AnimeVoices.key("Студия МИР"));
+        assertEquals(AnimeVoices.key("TSM"),AnimeVoices.key("Творческая студия МИР"));
+        assertEquals("Студия МИР",AnimeVoices.display("Творческая студия МИР"));
+        assertNotEquals(AnimeVoices.key("Студия МИР"),AnimeVoices.key("Мир"));
+        assertNotEquals(AnimeVoices.key("Студия МИР"),AnimeVoices.key("Мирный"));
+        assertEquals("Мир",AnimeVoices.display("Мир"));
+        assertEquals(AnimeVoices.key("SENU"),AnimeVoices.key("Onibaku"));
+        assertEquals(AnimeVoices.key("SENU"),AnimeVoices.key("Onibaku Group"));
+        assertEquals("SENU",AnimeVoices.display("Onibaku Group"));
+        assertNotEquals(AnimeVoices.key("SENU"),AnimeVoices.key("SENU 2"));
+        assertTrue(RussianAudio.sameStudio("TSM","Студия МИР"));
+        assertTrue(RussianAudio.sameStudio("TSM","Творческая студия МИР"));
+        assertTrue(RussianAudio.sameStudio("SENU","Onibaku Group"));
+        assertFalse(RussianAudio.sameStudio("SENU","Onibaku Group 2"));
+        assertFalse(RussianAudio.sameStudio("Студия МИР","Мир"));
+
+        JSONObject senu=new JSONObject().put("id","local_"+"p".repeat(43)).put("provider","SENU")
+            .put("title","Название").put("height",1080).put("audio","Русская озвучка")
+            .put("studios",new JSONArray().put("SENU"));
+        JSONObject tsm=new JSONObject().put("id","local_"+"q".repeat(43)).put("provider","RuTor")
+            .put("title","Название").put("height",1080).put("audio","Русская озвучка")
+            .put("studios",new JSONArray().put("TSM"));
+        JSONObject mir=new JSONObject().put("id","local_"+"r".repeat(43)).put("provider","RuTor")
+            .put("title","Название").put("height",1080).put("audio","Русская озвучка")
+            .put("studios",new JSONArray().put("Творческая студия МИР"));
+        JSONObject plain=new JSONObject().put("id","local_"+"s".repeat(43)).put("provider","RuTor")
+            .put("title","Название").put("height",1080).put("audio","Русская озвучка")
+            .put("studios",new JSONArray().put("Мир"));
+        JSONArray rows=new JSONArray().put(senu).put(tsm).put(mir).put(plain);
+        Map<String,JSONObject> localRows=new HashMap<>();
+        List<RemoteStreams.Result> results=RemoteStreams.results(new JSONObject().put("results",rows),localRows);
+        assertEquals(4,results.size());
+        assertEquals("SENU",results.get(0).provider);
+        assertEquals("SENU",results.get(0).studios.get(0));
+        assertTrue(localRows.containsKey(results.get(0).id));
+
+        List<AnimeVoices.Group> groups=AnimeVoices.groups(results);
+        Map<String,Integer> sizes=new HashMap<>();
+        for(AnimeVoices.Group group:groups)sizes.put(group.name,group.releases.size());
+        assertEquals(Integer.valueOf(2),sizes.get("Студия МИР"));
+        assertEquals(Integer.valueOf(1),sizes.get("SENU"));
+        assertEquals(Integer.valueOf(1),sizes.get("Мир"));
+        // Provider SENU knows the studio from the page; its real Russian track may
+        // be labelled with actor names, so no synthetic studio goes to the selector.
+        assertEquals("",AnimeVoices.track(results.get(0),"SENU"));
+        assertEquals("TSM",AnimeVoices.track(results.get(1),"Студия МИР"));
+        assertEquals("Творческая студия МИР",AnimeVoices.track(results.get(2),"Студия МИР"));
+        assertEquals("Мир",AnimeVoices.track(results.get(3),"Мир"));
+    }
     @Test public void animeFlagIsLocalOnly()throws Exception{
         RemoteStreams.Query q=new RemoteStreams.Query("Тетрадь смерти","Death Note",2006,1,37,true,true);
         assertTrue(q.localJson().getBoolean("anime"));

@@ -27,6 +27,7 @@ public final class Watch extends Stage {
     Source source;
     List<Source> animeSources=Collections.emptyList();
     private String release,remoteSession;
+    private String animeFallbackSource;
     private RemoteStreams remote;
     private boolean remoteStarted,checkingAudio;
     private static final String NO_AUDIO="Нет доступной русской озвучки. Выберите другую раздачу или источник.";
@@ -170,18 +171,19 @@ public final class Watch extends Stage {
         if(release!=null){
             remoteStarted=false;
             openRemote();
-        }else if("anime".equals(getIntent().getStringExtra("route"))||"sameband".equals(getIntent().getStringExtra("route"))){
-            boolean band="sameband".equals(getIntent().getStringExtra("route"));
-            String studio=band?"SameBand":"AniLiberty";
+        }else if(animeRoute()!=null){
+            AnimeRoute route=animeRoute();
+            String studio=route.title;
             int run=gen;
             StreamTarget target=StreamTarget.of(app.byId.get(film),id);
+            if(target==null){error("Откройте карточку ещё раз.");return;}
             status.setText("Открываем "+studio+"…");
             discovery=app.io.submit(()->{
                 try{
-                    List<Source> options=band?app.anime.band.resolve(target):app.anime.online.resolve(target);
+                    List<Source> options=route.resolve(app.anime,target);
                     app.ui.post(()->{
                         if(!valid(run))return;
-                        if(options.isEmpty()){error("Этот выпуск сейчас недоступен в "+studio+".");return;}
+                        if(options==null||options.isEmpty()){error("Этот выпуск сейчас недоступен в "+studio+".");return;}
                         animeSources=options;
                         int wanted=getIntent().getIntExtra("animeHeight",app.quality());
                         source=Source.best(options,wanted);
@@ -225,6 +227,7 @@ public final class Watch extends Stage {
         }else if(source.torrent())error("Выберите «Торренты» в карточке фильма.");
         else setup();
     }
+    private AnimeRoute animeRoute(){return AnimeRoute.of(getIntent().getStringExtra("route"));}
     boolean valid(int run){return gen==run&&active&&!gone();}
     private void openRemote(){
         final int run=gen;
@@ -267,13 +270,40 @@ public final class Watch extends Stage {
         player.setMediaItem(media,Math.max(0,at));
         player.prepare();
     }
-    private void tryNextFormat(PlaybackException ex,int run){
-        int code=0;
+    private static int httpCode(PlaybackException ex){
         for(Throwable cause=ex;cause!=null;cause=cause.getCause()){
-            if(cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http){
-                code=http.responseCode;break;
-            }
+            if(cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException http)
+                return http.responseCode;
         }
+        return 0;
+    }
+    private boolean tryAnimeVostFallback(PlaybackException ex){
+        AnimeRoute online=animeRoute();
+        if(online==null||animeSources.isEmpty()||!online.fallbackOn(httpCode(ex)))return false;
+        String failed=source.uri;
+        if(failed.isEmpty())return false;
+        animeSources=AnimeRoute.withoutFailed(animeSources,failed);
+        // A source reached by an automatic switch must not trigger another switch.
+        // A quality picked manually in Transport has a different URI and gets one attempt.
+        if(failed.equals(animeFallbackSource))return false;
+        int wanted=getIntent().getIntExtra("animeHeight",app.quality());
+        Source alternative=Source.best(animeSources,wanted);
+        if(alternative==null||alternative.uri.equals(failed)||alternative.torrent())return false;
+        animeFallbackSource=alternative.uri;
+        source=alternative;
+        long at=Math.max(0,player.getCurrentPosition());
+        boolean play=player.getPlayWhenReady();
+        MediaItem.Builder item=new MediaItem.Builder().setUri(Uri.parse(alternative.uri));
+        if(online.progressive())item.setMimeType(MimeTypes.VIDEO_MP4);
+        player.setMediaItem(item.build(),at);
+        player.prepare();
+        player.setPlayWhenReady(play);
+        session.position=at;
+        session.playWhenReady=play;
+        return true;
+    }
+    private void tryNextFormat(PlaybackException ex,int run){
+        int code=httpCode(ex);
         String what=code>0?"HTTP "+code:ex.errorCode>=4000&&ex.errorCode<5000?"кодек":"нет ответа";
         String format=published.get(variant).label.endsWith("HLS")?"HLS":"MP4";
         formatErrors+=(formatErrors.isEmpty()?"":"\u2003")+format+" "+what;
@@ -283,6 +313,8 @@ public final class Watch extends Stage {
         timer.post(()->{if(valid(run))selectPublished(at);});
     }
     void setup(){
+        AnimeRoute route=animeRoute();
+        animeFallbackSource=null;
         try {
             ExoPlayer.Builder builder=new ExoPlayer.Builder(this);
             checkingAudio=russianAudioOnly();
@@ -340,9 +372,11 @@ public final class Watch extends Stage {
                 @Override public void onPlayerError(PlaybackException ex){
                     if(!valid(run))return;
                     if(!published.isEmpty()){tryNextFormat(ex,run);return;}
-                    if(!animeSources.isEmpty()){
-                        if("sameband".equals(getIntent().getStringExtra("route")))app.anime.band.clear();
-                        else app.anime.online.clear();
+                    boolean hadAnimeSources=!animeSources.isEmpty();
+                    if(tryAnimeVostFallback(ex))return;
+                    if(hadAnimeSources){
+                        AnimeRoute online=animeRoute();
+                        if(online!=null)online.clear(app.anime);
                     }
                     String why=ex.errorCode>=4000&&ex.errorCode<5000?"Этот телевизор не поддерживает кодек.":ex.errorCode>=3000&&ex.errorCode<4000?"Плеер не распознал формат видео.":"Проверьте подключение и повторите попытку.";
                     if(source.uri.startsWith("content:")&&ex.errorCode>=2000&&ex.errorCode<3000)
@@ -358,7 +392,11 @@ public final class Watch extends Stage {
                 long at=session.startAt(start,app.pos(id));
                 selectPublished(at);
                 return;
-            }else player.setMediaItem(MediaItem.fromUri(Uri.parse(source.uri)));
+            }else{
+                MediaItem.Builder item=new MediaItem.Builder().setUri(Uri.parse(source.uri));
+                if(route!=null&&route.progressive())item.setMimeType(MimeTypes.VIDEO_MP4);
+                player.setMediaItem(item.build());
+            }
             long pos=session.startAt(start,release==null?app.pos(id):app.streamPos(id,release));
             if(pos>0)player.seekTo(pos);
             player.prepare();
@@ -425,6 +463,22 @@ public final class Watch extends Stage {
         finish();
     }
     void next(){
+        AnimeRoute online=animeRoute();
+        if(online==AnimeRoute.ANIMEVOST||online==AnimeRoute.TSM){
+            if(!app.prefs.getBoolean("auto",true)){finish();return;}
+            StreamTarget current=StreamTarget.of(app.byId.get(film),id);
+            String key=AnimeRoute.nextEpisode(current);
+            StreamTarget target=StreamTarget.of(app.byId.get(film),key);
+            if(target==null){finish();return;}
+            id=key;name=target.title();queue=null;
+            source=new Source("","",0,-1);start=true;
+            Intent intent=getIntent();
+            intent.putExtra("source","").putExtra("key",id).putExtra("name",name).putExtra("start",true);
+            intent.removeExtra("queue");
+            session=new Session(null);
+            begin();
+            return;
+        }
         if(queue==null||queue.isEmpty()||!app.prefs.getBoolean("auto",true)){finish();return;}
         if(overlay!=null&&status!=null){
             status.setText("Открываем следующую серию…");

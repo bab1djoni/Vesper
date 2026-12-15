@@ -21,13 +21,32 @@ final class AnimeVoices {
             case "deepvo"->"DEEP VO";
             case "anidub","анидуб"->"AniDub";
             case "anifilm","анифильм"->"AniFilm";
+            // TSM is the explicit alias of Студия МИР. Never match the bare word "мир".
+            case "tsm","тсм","студиямир","творческаястудиямир","studiomir",
+                 "tsmстудиямир","студиямирtsm","тсмстудиямир","студиямиртсм",
+                 "tsmstudiomir","studiomirtsm","творческаястудиямирtsm"->"Студия МИР";
+            // Onibaku is the alternate label of SENU in regular torrent tracks.
+            case "senu","сену","onibaku","onibakugroup","онибаку","senuonibaku","onibakusenu",
+                 "senuонибаку","онибакуsenu","сенуонибаку","онибакусену","senuonibakugroup","onibakugroupsenu"->"SENU";
             case "","dub","rus","русский","russian","озвучка","многоголосый","дубляж","профессиональный","original"->"";
             default->text;
         };
     }
     static String key(String label){return ReleaseFeed.normalized(display(label));}
     static String track(RemoteStreams.Result row,String voice){
-        for(String name:row.studios)if(key(name).equals(key(voice)))return name;
+        if(row==null||voice==null)return "";
+        String wanted=key(voice);
+        if(wanted.isEmpty())return "";
+        for(String name:row.studios){
+            String id=key(name);
+            if(!id.equals(wanted))continue;
+            // For Provider SENU the studio comes from the site page while the real
+            // (often single) Russian track can be labelled with actor names. Do not
+            // send the synthetic studio name to the strict RussianAudio selector:
+            // an empty studio lets it choose the only track and verify its language.
+            if("SENU".equals(row.provider)&&"senu".equals(id))return "";
+            return name;
+        }
         return "";
     }
     static final class Group {

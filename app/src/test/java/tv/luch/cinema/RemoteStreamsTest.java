@@ -74,6 +74,24 @@ public class RemoteStreamsTest {
         assertEquals(-1,results.get(1).seeds);
     }
 
+    @Test public void senuProviderIsAllowedOnlyForLocalCatalog()throws Exception{
+        String localId="local_"+"s".repeat(43);
+        JSONObject item=new JSONObject().put("id",localId).put("provider","SENU")
+            .put("audio","Русская озвучка").put("title","Тест").put("height",1080)
+            .put("studios",new JSONArray().put("SENU"));
+        Map<String,JSONObject> localRows=new HashMap<>();
+        List<RemoteStreams.Result> local=RemoteStreams.results(new JSONObject().put("results",new JSONArray().put(item)),localRows);
+        assertEquals(1,local.size());
+        assertEquals("SENU",local.get(0).provider);
+        assertTrue(localRows.containsKey(localId));
+        assertTrue(RemoteStreams.results(new JSONObject().put("results",new JSONArray().put(item)),null).isEmpty());
+        JSONObject remoteId=new JSONObject(item.toString()).put("id",ID);
+        assertTrue(RemoteStreams.results(new JSONObject().put("results",new JSONArray().put(remoteId)),null).isEmpty());
+        assertTrue(RemoteStreams.results(new JSONObject().put("results",new JSONArray().put(remoteId)),new HashMap<>()).isEmpty());
+        JSONObject badAudio=new JSONObject(item.toString()).put("audio","Русские субтитры");
+        assertTrue(RemoteStreams.results(new JSONObject().put("results",new JSONArray().put(badAudio)),new HashMap<>()).isEmpty());
+    }
+
     @Test public void refusesRedirectsAndRedactsNetworkErrors()throws Exception{
         for(int code:new int[]{301,302,307,308,401,403,429,503}){
             List<URL> contacted=new ArrayList<>();
