@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>AnimeTests</AssemblyName>
+    <RootNamespace>Vesper.Tests</RootNamespace>
+    <StartupObject>Vesper.Tests.TestProgram</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="..\..\windows\Models.cs" Link="Models.cs" />
+    <Compile Include="..\..\windows\Anime\*.cs" LinkBase="Anime" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,141 @@
+<UserControl x:Class="Vesper.DetailGallery"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Vesper"
+             Visibility="Collapsed"
+             Focusable="False"
+             UseLayoutRounding="True"
+             SnapsToDevicePixels="True"
+             SizeChanged="Gallery_SizeChanged"
+             Loaded="Gallery_Loaded"
+             PreviewKeyDown="Gallery_PreviewKeyDown"
+             Unloaded="Gallery_Unloaded">
+    <UserControl.Resources>
+        <Style x:Key="GalleryThumbButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Width" Value="240" />
+            <Setter Property="Height" Value="135" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,12,0" />
+            <Setter Property="Background" Value="#161719" />
+            <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}"
+                              Background="Transparent" local:ViewHelpers.RoundedClip="8" SnapsToDevicePixels="True">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" />
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                            <Border x:Name="MotionHover" Background="#1AFFFFFF" CornerRadius="8"
+                                    Opacity="0" IsHitTestVisible="False" />
+                            <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2.5"
+                                    CornerRadius="8" Opacity="0" IsHitTestVisible="False" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="GalleryArrowButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="72" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        </Style>
+
+        <Style x:Key="GalleryZoomNavButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        </Style>
+    </UserControl.Resources>
+
+    <StackPanel x:Name="GalleryRoot">
+        <Grid Margin="0,0,0,12">
+            <TextBlock Text="Кадры" Style="{StaticResource ShelfTitleStyle}" />
+            <TextBlock x:Name="GalleryCountText" HorizontalAlignment="Right" VerticalAlignment="Center"
+                       Style="{StaticResource CaptionStyle}" />
+        </Grid>
+
+        <Grid x:Name="StripView">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="DetailGalleryPrevButton" Grid.Column="0" Style="{StaticResource GalleryArrowButtonStyle}"
+                    Margin="0,0,10,0" Click="StripPrev_Click" ToolTip="Предыдущие кадры"
+                    AutomationProperties.Name="Предыдущие кадры">
+                <Path Data="M11 4 L5 10 L11 16"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform" />
+            </Button>
+
+            <ScrollViewer x:Name="DetailGalleryScroll" Grid.Column="1" Focusable="False"
+                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                          CanContentScroll="False" ScrollChanged="GalleryScroll_ScrollChanged">
+                <StackPanel x:Name="DetailGalleryStrip" Orientation="Horizontal" />
+            </ScrollViewer>
+
+            <Button x:Name="DetailGalleryNextButton" Grid.Column="2" Style="{StaticResource GalleryArrowButtonStyle}"
+                    Margin="10,0,0,0" Click="StripNext_Click" ToolTip="Следующие кадры"
+                    AutomationProperties.Name="Следующие кадры">
+                <Path Data="M5 4 L11 10 L5 16"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform" />
+            </Button>
+        </Grid>
+
+        <Border x:Name="ZoomView" Visibility="Collapsed" Background="{StaticResource PanelDeepBrush}"
+                BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" CornerRadius="12" Padding="16"
+                local:ViewHelpers.RoundedClip="12">
+            <StackPanel>
+                <Grid Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="DetailGalleryZoomPrevButton" Style="{StaticResource GalleryZoomNavButtonStyle}"
+                                Click="ZoomPrev_Click" ToolTip="Предыдущий кадр (←)"
+                                AutomationProperties.Name="Предыдущий кадр">
+                            <Path Data="M11 4 L5 10 L11 16"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform" />
+                        </Button>
+                        <Button x:Name="DetailGalleryZoomNextButton" Style="{StaticResource GalleryZoomNavButtonStyle}"
+                                Click="ZoomNext_Click" ToolTip="Следующий кадр (→)"
+                                AutomationProperties.Name="Следующий кадр">
+                            <Path Data="M5 4 L11 10 L5 16"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform" />
+                        </Button>
+                        <TextBlock x:Name="GalleryZoomCaption" Style="{StaticResource CaptionStyle}" FontSize="13"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button x:Name="DetailGalleryZoomCloseButton" HorizontalAlignment="Right"
+                            Style="{StaticResource SecondaryButton}" Height="36" Padding="14,0" FontSize="13"
+                            Click="ZoomClose_Click" ToolTip="Закрыть кадр (Esc)"
+                            AutomationProperties.Name="Закрыть просмотр кадра" Content="Закрыть" />
+                </Grid>
+
+                <Grid x:Name="ZoomStageHost" HorizontalAlignment="Center">
+                    <Grid x:Name="ZoomStage" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Background="#0B0C0E" local:ViewHelpers.RoundedClip="10">
+                        <Image x:Name="ZoomImage" Stretch="Uniform" HorizontalAlignment="Stretch"
+                               VerticalAlignment="Stretch" />
+                        <Border BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="10"
+                                IsHitTestVisible="False" />
+                    </Grid>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

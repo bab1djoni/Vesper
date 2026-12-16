@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>DownloadSmoke</AssemblyName>
+    <RootNamespace>Vesper.DownloadSmoke</RootNamespace>
+    <StartupObject>Vesper.DownloadSmoke.Program</StartupObject>
+    <Platforms>x64</Platforms>
+    <Platform>x64</Platform>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Framework-dependent on purpose: self-contained output puts hostfxr.dll beside the
+         framework-dependent FakeEngine apphost (vesper-engine.exe), which then cannot find
+         the local .NET 8 runtime. Run via dotnet.exe (dotnet run or DownloadSmoke.dll). -->
+    <SelfContained>false</SelfContained>
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\windows\Vesper.csproj" />
+    <ProjectReference Include="..\Torrents\FakeEngine\FakeEngine.csproj"
+                      ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained" />
+    <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\windows\Onest.ttf" Link="Onest.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\windows\Unbounded.ttf" Link="Unbounded.ttf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CopyFakeEngine" AfterTargets="Build">
+    <ItemGroup>
+      <FakeEngineFiles Include="$(MSBuildThisFileDirectory)..\Torrents\FakeEngine\bin\x64\$(Configuration)\net8.0\vesper-engine.*"
+                       Condition="Exists('$(MSBuildThisFileDirectory)..\Torrents\FakeEngine\bin\x64\$(Configuration)\net8.0\vesper-engine.dll')" />
+      <FakeEngineFiles Include="$(MSBuildThisFileDirectory)..\Torrents\FakeEngine\bin\$(Configuration)\net8.0\vesper-engine.*"
+                       Condition="!Exists('$(MSBuildThisFileDirectory)..\Torrents\FakeEngine\bin\x64\$(Configuration)\net8.0\vesper-engine.dll')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FakeEngineFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

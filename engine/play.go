@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/hex"
@@ -30,9 +29,17 @@ func (reserved) Lookup(ip net.IP) (iplist.Range, bool) {
 	return iplist.Range{First: ip, Last: ip, Description: "nonpublic"}, deny
 }
 
+// anacrolix v1.61 can lose a writer wakeup between fillWriteBuffer and
+// writeCond.Signaled, so keep its keepalive timer inside our read deadline.
+const (
+	readTimeout      = 12 * time.Second
+	keepAliveTimeout = readTimeout / 4
+)
+
 func settings(dir string) *torrent.ClientConfig {
 	c := torrent.NewDefaultClientConfig()
 	c.DefaultStorage = scratch{dir, cacheLimit}
+	c.KeepAliveTimeout = keepAliveTimeout
 	c.ListenPort = 0
 	c.NoDefaultPortForwarding = true
 	c.DisableIPv6 = true
@@ -53,15 +60,15 @@ func settings(dir string) *torrent.ClientConfig {
 	return c
 }
 
-func openMovie(ctx context.Context, c *torrent.Client, q catalog.Query, row catalog.Result) (torrent.Reader, int64, error) {
+func loadTorrent(ctx context.Context, c *torrent.Client, row catalog.Result) ([]*torrent.File, []string, []int64, error) {
 	var hash metainfo.Hash
 	if n, err := hex.Decode(hash[:], []byte(row.Hash)); err != nil || n != len(hash) {
-		return nil, 0, errors.New("unavailable")
+		return nil, nil, nil, errors.New("unavailable")
 	}
 	film, _ := c.AddTorrentInfoHash(hash)
 	select {
 	case <-ctx.Done():
-		return nil, 0, errors.New("metadata")
+		return nil, nil, nil, errors.New("metadata")
 	case <-film.GotInfo():
 	}
 	files := film.Files()
@@ -71,13 +78,18 @@ func openMovie(ctx context.Context, c *torrent.Client, q catalog.Query, row cata
 		names[i] = f.Path()
 		sizes[i] = f.Length()
 	}
-	idx, err := catalog.Select(names, sizes, q, row)
-	if err != nil || idx < 0 || idx >= len(files) || sizes[idx] <= 0 {
-		return nil, 0, errors.New("episode")
-	}
-	r := files[idx].NewReader()
-	r.SetReadahead(12 << 20)
-	return r, sizes[idx], nil
+	return files, names, sizes, nil
+}
+
+func torrentFileSource(files []*torrent.File, names []string, sizes []int64) fileSource {
+	return fileSource{names: names, sizes: sizes, open: func(idx int) (fileReader, int64, error) {
+		if idx < 0 || idx >= len(files) || idx >= len(sizes) || sizes[idx] <= 0 {
+			return nil, 0, errors.New("episode")
+		}
+		r := files[idx].NewReader()
+		r.SetReadahead(12 << 20)
+		return r, sizes[idx], nil
+	}}
 }
 
 type segment struct {
@@ -87,14 +99,14 @@ type segment struct {
 
 const block = 128 << 10
 
-func commands(ctx context.Context, in *bufio.Scanner, cancel context.CancelFunc) <-chan segment {
+func commands(ctx context.Context, lines <-chan string, cancel context.CancelFunc) <-chan segment {
 	ch := make(chan segment)
 	go func() {
 		defer close(ch)
 		defer cancel()
-		for in.Scan() {
+		for text := range lines {
 			var next segment
-			if n, err := fmt.Sscan(in.Text(), &next.offset, &next.length); err != nil || n != 2 || next.offset < 0 || next.length <= 0 || next.length > block {
+			if n, err := fmt.Sscan(text, &next.offset, &next.length); err != nil || n != 2 || next.offset < 0 || next.length <= 0 || next.length > block {
 				return
 			}
 			select {
@@ -107,7 +119,7 @@ func commands(ctx context.Context, in *bufio.Scanner, cancel context.CancelFunc)
 	return ch
 }
 
-func serve(ctx context.Context, cmd <-chan segment, out io.Writer, r torrent.Reader, size int64) {
+func serve(ctx context.Context, cmd <-chan segment, out io.Writer, r fileReader, size int64) {
 	buf := make([]byte, 4+block)
 	var at int64
 	for req := range cmd {
@@ -120,7 +132,7 @@ func serve(ctx context.Context, cmd <-chan segment, out io.Writer, r torrent.Rea
 				at, err = r.Seek(req.offset, io.SeekStart)
 			}
 			if err == nil {
-				read, stop := context.WithTimeout(ctx, 12*time.Second)
+				read, stop := context.WithTimeout(ctx, readTimeout)
 				r.SetContext(read)
 				n, err = r.Read(buf[4 : 4+min(int64(req.length), size-at)])
 				stop()
