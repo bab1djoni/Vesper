@@ -1,0 +1,731 @@
+<Application x:Class="Vesper.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Vesper"
+             ShutdownMode="OnMainWindowClose">
+    <Application.Resources>
+        <ResourceDictionary>
+
+            <!-- Палитра Vesper: графит, молочный текст, ледяной фокус и тёплый абрикос. -->
+            <SolidColorBrush x:Key="InkBrush" Color="#131415" />
+            <SolidColorBrush x:Key="DrawerBrush" Color="#191A1C" />
+            <SolidColorBrush x:Key="PanelBrush" Color="#1D1E20" />
+            <SolidColorBrush x:Key="PanelDeepBrush" Color="#161719" />
+            <SolidColorBrush x:Key="TileBrush" Color="#27282B" />
+            <SolidColorBrush x:Key="MutedBrush" Color="#C1C4CB" />
+            <SolidColorBrush x:Key="CaptionBrush" Color="#989DA6" />
+            <SolidColorBrush x:Key="MilkBrush" Color="#E8E9EB" />
+            <SolidColorBrush x:Key="PaperBrush" Color="#F9F8F5" />
+            <SolidColorBrush x:Key="FocusBrush" Color="#BCDCFF" />
+            <SolidColorBrush x:Key="FocusMutedBrush" Color="#667FB4EB" />
+            <SolidColorBrush x:Key="MarkedBrush" Color="#2A3440" />
+            <SolidColorBrush x:Key="ApricotBrush" Color="#FFBD76" />
+            <SolidColorBrush x:Key="ApricotDeepBrush" Color="#FFB367" />
+            <SolidColorBrush x:Key="ApricotLightBrush" Color="#FFDA9D" />
+            <SolidColorBrush x:Key="SandBrush" Color="#E1CEB7" />
+            <SolidColorBrush x:Key="DangerBrush" Color="#FF8E84" />
+            <SolidColorBrush x:Key="SuccessBrush" Color="#9CD8AB" />
+            <SolidColorBrush x:Key="HairlineBrush" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="HairlineStrongBrush" Color="#38FFFFFF" />
+            <SolidColorBrush x:Key="OverlayBrush" Color="#B8000000" />
+
+            <LinearGradientBrush x:Key="WarmButtonBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#FFD6A0" Offset="0" />
+                <GradientStop Color="#FFB367" Offset="1" />
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="WarmButtonHoverBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#FFE3BC" Offset="0" />
+                <GradientStop Color="#FFC486" Offset="1" />
+            </LinearGradientBrush>
+            <LinearGradientBrush x:Key="WarmButtonPressedBrush" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#F5C48A" Offset="0" />
+                <GradientStop Color="#F2A75B" Offset="1" />
+            </LinearGradientBrush>
+
+            <!-- Шрифты подставляются в App.OnStartup из Onest.ttf и Unbounded.ttf рядом с исполняемым файлом. -->
+            <FontFamily x:Key="OnestFont">Segoe UI</FontFamily>
+            <FontFamily x:Key="UnboundedFont">Segoe UI Semibold</FontFamily>
+
+            <local:PosterHeightConverter x:Key="PosterHeight" />
+            <BooleanToVisibilityConverter x:Key="BoolToVis" />
+            <local:InverseBoolToVisibilityConverter x:Key="InverseBoolToVis" />
+
+            <!-- Типографика -->
+            <Style x:Key="DisplayTitleStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource UnboundedFont}" />
+                <Setter Property="FontSize" Value="32" />
+                <Setter Property="FontWeight" Value="Bold" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="LineHeight" Value="40" />
+                <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <Style x:Key="ShelfTitleStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="19" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+            </Style>
+
+            <Style x:Key="EyebrowStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+            </Style>
+
+            <Style x:Key="CaptionStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="FontWeight" Value="Medium" />
+                <Setter Property="Foreground" Value="{StaticResource CaptionBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <Style x:Key="BodyStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="15" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="LineHeight" Value="23" />
+                <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <Style x:Key="LabelStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+            </Style>
+
+            <!-- Кнопки -->
+            <Style x:Key="PrimaryButton" TargetType="{x:Type Button}">
+                <Setter Property="Height" Value="44" />
+                <Setter Property="Padding" Value="20,0" />
+                <Setter Property="Foreground" Value="#1B150F" />
+                <Setter Property="Background" Value="{StaticResource WarmButtonBrush}" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="Transparent"
+                                        BorderThickness="0" CornerRadius="8" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="{StaticResource WarmButtonHoverBrush}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Background" Value="{StaticResource WarmButtonPressedBrush}" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="{StaticResource WarmButtonPressedBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="SecondaryButton" TargetType="{x:Type Button}">
+                <Setter Property="Height" Value="44" />
+                <Setter Property="Padding" Value="18,0" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Background" Value="#2B2C30" />
+                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#373A3F" BorderBrush="#55FFFFFF"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Background" Value="#232529" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="#232529" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="GhostButton" TargetType="{x:Type Button}">
+                <Setter Property="Height" Value="44" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#16FFFFFF" BorderBrush="#16FFFFFF"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Background" Value="#0EFFFFFF" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="#0EFFFFFF" />
+                                    <Setter TargetName="MotionHover" Property="BorderBrush" Value="#0EFFFFFF" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="LinkButton" TargetType="{x:Type Button}">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#14FFBD76" CornerRadius="7"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource ApricotLightBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="IconButton" TargetType="{x:Type Button}">
+                <Setter Property="Width" Value="42" />
+                <Setter Property="Height" Value="42" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="Background" Value="#222428" />
+                <Setter Property="BorderBrush" Value="#26FFFFFF" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#33363B" BorderBrush="#55FFFFFF"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Background" Value="#1F2124" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="#1F2124" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="RoundIconButton" TargetType="{x:Type Button}">
+                <Setter Property="Width" Value="38" />
+                <Setter Property="Height" Value="38" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Background" Value="#B3131415" />
+                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="19" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#E6222529" BorderBrush="#66FFFFFF"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="19"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="19"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Background" Value="#E6131415" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="#E6131415" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Навигация -->
+            <Style x:Key="NavButtonStyle" TargetType="{x:Type RadioButton}">
+                <Setter Property="Height" Value="42" />
+                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="Padding" Value="12,0" />
+                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type RadioButton}">
+                            <Grid Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5"
+                                        CornerRadius="8" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionSelected" Background="#25303C" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#12FFFFFF" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <Grid Margin="{TemplateBinding Padding}">
+                                    <Border x:Name="Accent" Width="3" Height="18" CornerRadius="2" Background="{StaticResource FocusBrush}"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-11,0,0,0" Opacity="0" />
+                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                </Grid>
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="1.5" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="NavIconStyle" TargetType="{x:Type Path}">
+                <Setter Property="Width" Value="20" />
+                <Setter Property="Height" Value="20" />
+                <Setter Property="Stretch" Value="Uniform" />
+                <Setter Property="Fill" Value="Transparent" />
+                <Setter Property="StrokeThickness" Value="1.65" />
+                <Setter Property="StrokeStartLineCap" Value="Round" />
+                <Setter Property="StrokeEndLineCap" Value="Round" />
+                <Setter Property="StrokeLineJoin" Value="Round" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type RadioButton}}}" />
+            </Style>
+
+            <Style x:Key="NavTextStyle" TargetType="{x:Type TextBlock}">
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="14.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type RadioButton}}}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Margin" Value="12,0,0,0" />
+            </Style>
+
+            <!-- Чипы выбора: вкладки источников, провайдеры, серии, фильтры -->
+            <Style x:Key="ChoiceChipStyle" TargetType="{x:Type RadioButton}">
+                <Setter Property="Height" Value="36" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="Margin" Value="0,0,8,8" />
+                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="Background" Value="#25272A" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type RadioButton}">
+                            <Grid Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="#25272A" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                        CornerRadius="7" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#0FFFFFFF" CornerRadius="7"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <Border x:Name="SelectedSurface" Background="{StaticResource MarkedBrush}" BorderBrush="{StaticResource ApricotBrush}"
+                                        BorderThickness="1.5" CornerRadius="7" Visibility="Collapsed"
+                                        IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <Grid Margin="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                    <Border x:Name="SelectedAccent" Height="3" CornerRadius="1.5" Background="{StaticResource ApricotBrush}"
+                                            VerticalAlignment="Bottom" Margin="8,0,8,3" Visibility="Collapsed" />
+                                </Grid>
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="7"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                    <Setter TargetName="SelectedSurface" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="SelectedAccent" Property="Visibility" Value="Visible" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.42" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="TabChipStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource ChoiceChipStyle}">
+                <Setter Property="Height" Value="40" />
+                <Setter Property="Padding" Value="18,0" />
+                <Setter Property="FontSize" Value="14.5" />
+            </Style>
+
+            <Style x:Key="EpisodeChipStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource ChoiceChipStyle}">
+                <Setter Property="Height" Value="34" />
+                <Setter Property="MinWidth" Value="46" />
+                <Setter Property="Padding" Value="11,0" />
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="Margin" Value="0,0,7,7" />
+            </Style>
+
+            <!-- Поля ввода -->
+            <Style x:Key="InputTextBoxStyle" TargetType="{x:Type TextBox}">
+                <Setter Property="Height" Value="46" />
+                <Setter Property="Padding" Value="14,0" />
+                <Setter Property="Background" Value="#151618" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="CaretBrush" Value="{StaticResource ApricotBrush}" />
+                <Setter Property="SelectionBrush" Value="#667FB4EB" />
+                <Setter Property="BorderBrush" Value="#2EFFFFFF" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="15.5" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type TextBox}">
+                            <Grid>
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
+                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                                              Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.5" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="SearchTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource InputTextBoxStyle}">
+                <Setter Property="Height" Value="48" />
+                <Setter Property="Padding" Value="42,0,84,0" />
+                <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+                <Setter Property="BorderBrush" Value="#2AFFFFFF" />
+                <Setter Property="FontSize" Value="15.5" />
+            </Style>
+
+            <Style x:Key="ManualNumberBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource InputTextBoxStyle}">
+                <Setter Property="Height" Value="34" />
+                <Setter Property="Width" Value="52" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Background" Value="#222428" />
+                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextAlignment" Value="Center" />
+            </Style>
+
+            <!-- Полосы прогресса -->
+            <Style x:Key="SlimProgressBarStyle" TargetType="{x:Type ProgressBar}">
+                <Setter Property="Height" Value="4" />
+                <Setter Property="Background" Value="#59000000" />
+                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="IsHitTestVisible" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type ProgressBar}">
+                            <Grid>
+                                <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="2" />
+                                <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="2" HorizontalAlignment="Left" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="ContinueProgressBarStyle" TargetType="{x:Type ProgressBar}" BasedOn="{StaticResource SlimProgressBarStyle}">
+                <Setter Property="Height" Value="5" />
+                <Setter Property="Background" Value="#3DFFFFFF" />
+            </Style>
+
+            <!-- Карточка постера -->
+            <Style x:Key="CardMainButtonStyle" TargetType="{x:Type Button}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Top" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Top" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="CardFavoriteButtonStyle" TargetType="{x:Type Button}">
+                <Setter Property="Width" Value="32" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Background" Value="#B3131415" />
+                <Setter Property="BorderBrush" Value="#38FFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#E6222529" BorderBrush="#66FFFFFF"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="16"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Строки вариантов и раздач -->
+            <Style x:Key="OptionRowButtonStyle" TargetType="{x:Type Button}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="12,10" />
+                <Setter Property="Margin" Value="0,0,0,8" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Cursor" Value="Hand" />
+                <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Button}">
+                            <Grid>
+                                <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" SnapsToDevicePixels="True" />
+                                <Border x:Name="MotionHover" Background="#23262A" BorderBrush="#3DFFFFFF"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                                <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9"
+                                        Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Root" Property="Background" Value="#1B1D21" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="#1B1D21" />
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.4" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Подсказки -->
+            <Style TargetType="{x:Type ToolTip}">
+                <Setter Property="Background" Value="#2A2C30" />
+                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="BorderBrush" Value="#3AFFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+                <Setter Property="FontSize" Value="12.5" />
+                <Setter Property="HasDropShadow" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type ToolTip}">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Тонкие тёмные полосы прокрутки -->
+            <Style x:Key="ScrollPageButtonStyle" TargetType="{x:Type RepeatButton}">
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type RepeatButton}">
+                            <Border Background="Transparent" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="ScrollThumbStyle" TargetType="{x:Type Thumb}">
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type Thumb}">
+                            <Border x:Name="ThumbBorder" Background="#3D4147" CornerRadius="4" Margin="2" />
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="ThumbBorder" Property="Background" Value="#5B6068" />
+                                </Trigger>
+                                <Trigger Property="IsDragging" Value="True">
+                                    <Setter TargetName="ThumbBorder" Property="Background" Value="#7B828C" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style TargetType="{x:Type ScrollBar}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Width" Value="10" />
+                <Setter Property="MinWidth" Value="10" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type ScrollBar}">
+                            <Grid Background="Transparent">
+                                <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                    <Track.DecreaseRepeatButton>
+                                        <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource ScrollPageButtonStyle}" />
+                                    </Track.DecreaseRepeatButton>
+                                    <Track.IncreaseRepeatButton>
+                                        <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}" Style="{StaticResource ScrollPageButtonStyle}" />
+                                    </Track.IncreaseRepeatButton>
+                                    <Track.Thumb>
+                                        <Thumb Style="{StaticResource ScrollThumbStyle}" />
+                                    </Track.Thumb>
+                                </Track>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+                <Style.Triggers>
+                    <Trigger Property="Orientation" Value="Horizontal">
+                        <Setter Property="Width" Value="Auto" />
+                        <Setter Property="MinWidth" Value="0" />
+                        <Setter Property="Height" Value="10" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="{x:Type ScrollBar}">
+                                    <Grid Background="Transparent">
+                                        <Track x:Name="PART_Track" IsDirectionReversed="False">
+                                            <Track.DecreaseRepeatButton>
+                                                <RepeatButton Command="{x:Static ScrollBar.PageLeftCommand}" Style="{StaticResource ScrollPageButtonStyle}" />
+                                            </Track.DecreaseRepeatButton>
+                                            <Track.IncreaseRepeatButton>
+                                                <RepeatButton Command="{x:Static ScrollBar.PageRightCommand}" Style="{StaticResource ScrollPageButtonStyle}" />
+                                            </Track.IncreaseRepeatButton>
+                                            <Track.Thumb>
+                                                <Thumb Style="{StaticResource ScrollThumbStyle}" />
+                                            </Track.Thumb>
+                                        </Track>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Vesper.Tests</RootNamespace>
+    <AssemblyName>TorrentsTests</AssemblyName>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="FakeEngine\**" />
+    <Compile Include="..\..\windows\Models.cs" Link="Models.cs" />
+    <Compile Include="..\..\windows\Torrents\*.cs" Link="Torrents\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="FakeEngine\FakeEngine.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyFakeEngine" AfterTargets="Build">
+    <ItemGroup>
+      <FakeEngineFiles Include="$(MSBuildThisFileDirectory)FakeEngine\bin\x64\$(Configuration)\net8.0\vesper-engine.*"
+                       Condition="Exists('$(MSBuildThisFileDirectory)FakeEngine\bin\x64\$(Configuration)\net8.0\vesper-engine.dll')" />
+      <FakeEngineFiles Include="$(MSBuildThisFileDirectory)FakeEngine\bin\$(Configuration)\net8.0\vesper-engine.*"
+                       Condition="!Exists('$(MSBuildThisFileDirectory)FakeEngine\bin\x64\$(Configuration)\net8.0\vesper-engine.dll')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FakeEngineFiles)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
