@@ -1,0 +1,1623 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Vesper;
+
+if (args.Length >= 2 && args[0] == "--probe-image")
+{
+    using HttpClient probe = new() { Timeout = TimeSpan.FromSeconds(12) };
+    using HttpResponseMessage r = await probe.GetAsync(args[1], HttpCompletionOption.ResponseHeadersRead);
+    Console.WriteLine($"status={(int)r.StatusCode}");
+    foreach (var h in r.Headers) Console.WriteLine("H " + h.Key + "=" + string.Join(",", h.Value));
+    foreach (var h in r.Content.Headers) Console.WriteLine("C " + h.Key + "=" + string.Join(",", h.Value));
+    return 0;
+}
+
+int failures = 0;
+bool live = args.Contains("--live");
+bool offline = args.Contains("--offline");
+foreach (string arg in args)
+{
+    if (arg.StartsWith("--cache=", StringComparison.Ordinal))
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", arg.Substring("--cache=".Length));
+}
+
+async Task Check(string name, Func<Task> test)
+{
+    try
+    {
+        await test();
+        Console.WriteLine("PASS " + name);
+    }
+    catch (Exception ex)
+    {
+        failures++;
+        Console.WriteLine("FAIL " + name + ": " + ex);
+    }
+}
+
+void Assert(bool condition, string message)
+{
+    if (!condition) throw new Exception(message);
+}
+
+if (args.Length >= 2 && args[0] == "--probe-search")
+{
+    Stopwatch sw = Stopwatch.StartNew();
+    IReadOnlyList<Film> rows = await CatalogService.LoadAsync("search", args[1], CancellationToken.None);
+    sw.Stop();
+    Console.WriteLine($"search '{args[1]}': {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
+    foreach (Film f in rows)
+        Console.WriteLine($"{f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} | P={(f.Poster.Length > 0)} B={(f.Backdrop.Length > 0)}");
+    return 0;
+}
+
+if (args.Length >= 2 && args[0] == "--probe-pages")
+{
+    string[] sections = args[1].Split(',', StringSplitOptions.RemoveEmptyEntries);
+    string query = args.Length >= 3 ? args[2] : "";
+    CatalogFilter filter = new();
+    bool withFilter = args.Contains("--filter");
+    bool withGenre = args.Contains("--genre");
+    if (withGenre) filter = filter with { Include = new[] { "Драма" } };
+    if (withFilter) filter = filter with { Start = 2024, End = 2024, Rating = 7 };
+    if (args.Contains("--country")) filter = filter with { Yes = new[] { "США" } };
+    if (args.Contains("--fresh-cache")) { }
+    bool allOk = true;
+    foreach (string section in sections)
+    {
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        int total = 0;
+        for (int page = 1; page <= 3; page++)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            try
+            {
+                CatalogPage result = await CatalogService.LoadPageAsync(section, query, page, filter, CancellationToken.None);
+                sw.Stop();
+                List<Film> dupList = new();
+                foreach (Film f in result.Items)
+                {
+                    if (!ids.Add(f.Id)) dupList.Add(f);
+                }
+                int dupes = dupList.Count;
+                if (dupes > 0)
+                {
+                    foreach (Film d in dupList.Take(3))
+                        Console.WriteLine($"  DUP {section} p{page}: {d.Id} | {d.Title} | {d.Year}");
+                }
+                total += result.Items.Count;
+                bool metadataOk = result.Items.All(f => (f.Genres?.Length ?? 0) > 0 &&
+                    (f.Anime ? (f.Countries?.Length ?? 0) == 0 : (f.Countries?.Length ?? 0) > 0));
+                if (!metadataOk)
+                {
+                    foreach (Film bad in result.Items.Where(f => (f.Genres?.Length ?? 0) == 0 ||
+                        (f.Anime ? (f.Countries?.Length ?? 0) != 0 : (f.Countries?.Length ?? 0) == 0)).Take(3))
+                        Console.WriteLine($"  NO-META {bad.Id} | {bad.Title} | g=[{string.Join("/", bad.Genres)}] c=[{string.Join("/", bad.Countries)}]");
+                }
+                bool filterOk = result.Items.All(f => filter.Count == 0 || (f.Rating >= filter.Rating &&
+                    (filter.Start == 0 || f.Year >= filter.Start) &&
+                    (filter.End == 0 || (f.Year > 0 && f.Year <= filter.End)) &&
+                    (filter.Include.Length == 0 || f.Genres.Any(g => filter.Include.Contains(g, StringComparer.Ordinal))) &&
+                    (filter.Yes.Length == 0 || f.Countries.Any(c => filter.Yes.Contains(c, StringComparer.Ordinal)))));
+                Console.WriteLine($"PAGE {section} p{page}: {result.Items.Count} items hasMore={result.HasMore} dupes={dupes} meta={metadataOk} filter={filterOk} {sw.ElapsedMilliseconds}ms");
+                if (result.Items.Count == 0 || dupes > 0 || !filterOk) allOk = false;
+                if (page == 1)
+                {
+                    foreach (Film f in result.Items.Take(3))
+                        Console.WriteLine($"  {f.Id} | {f.Title} | {f.Year} | {f.Rating:F1} | g={string.Join("/", f.Genres)} | c={string.Join("/", f.Countries)}");
+                }
+                else
+                {
+                    foreach (Film f in result.Items.Take(10))
+                        Console.WriteLine($"  p{page} {f.Id} | {f.Title} | {f.Year} | S={f.Series} A={f.Anime}");
+                }
+            }
+            catch (Exception ex)
+            {
+                sw.Stop();
+                Console.WriteLine($"PAGE {section} p{page}: ERROR {ex.Message} ({sw.ElapsedMilliseconds}ms)");
+                allOk = false;
+            }
+        }
+        Console.WriteLine($"SECTION {section}: total={total}");
+    }
+    return allOk ? 0 : 1;
+}
+
+if (args.Length >= 2 && args[0] == "--probe-seasons")
+{
+    Stopwatch sw = Stopwatch.StartNew();
+    IReadOnlyList<Film> rows = await CatalogService.LoadAsync("search", args[1], CancellationToken.None);
+    sw.Stop();
+    Film? film = rows.FirstOrDefault(f => f.Series && !f.Anime && f.Id.StartsWith("zona/tvseries/", StringComparison.Ordinal));
+    if (film == null)
+    {
+        Console.WriteLine($"no zona series for '{args[1]}' in {rows.Count} rows");
+        return 1;
+    }
+    Console.WriteLine($"probe '{args[1]}': {film.Id} | {film.Title} | {film.Year} loaded in {sw.ElapsedMilliseconds} ms");
+    sw.Restart();
+    IReadOnlyList<int> seasons = await SeasonService.SeasonsAsync(film, CancellationToken.None);
+    sw.Stop();
+    Console.WriteLine($"seasons [{string.Join(",", seasons)}] in {sw.ElapsedMilliseconds} ms");
+    bool ok = seasons.Count > 0;
+    int[] lastEpisodes = Array.Empty<int>();
+    foreach (int season in seasons)
+    {
+        sw.Restart();
+        IReadOnlyList<int> episodes = await SeasonService.EpisodesAsync(film, season, CancellationToken.None);
+        sw.Stop();
+        Console.WriteLine($"season {season}: {episodes.Count} episodes [{string.Join(",", episodes)}] in {sw.ElapsedMilliseconds} ms");
+        if (episodes.Count == 0 || !episodes.SequenceEqual(episodes.Distinct().OrderBy(n => n))) ok = false;
+        lastEpisodes = episodes.ToArray();
+    }
+    sw.Restart();
+    IReadOnlyList<int> cachedSeasons = await SeasonService.SeasonsAsync(film, CancellationToken.None);
+    sw.Stop();
+    Console.WriteLine($"cached seasons [{string.Join(",", cachedSeasons)}] in {sw.ElapsedMilliseconds} ms");
+    if (!cachedSeasons.SequenceEqual(seasons)) ok = false;
+    if (seasons.Count > 0)
+    {
+        int lastSeason = seasons[seasons.Count - 1];
+        sw.Restart();
+        IReadOnlyList<int> cachedEpisodes = await SeasonService.EpisodesAsync(film, lastSeason, CancellationToken.None);
+        sw.Stop();
+        Console.WriteLine($"cached season {lastSeason}: {cachedEpisodes.Count} episodes [{string.Join(",", cachedEpisodes)}] in {sw.ElapsedMilliseconds} ms");
+        if (!cachedEpisodes.SequenceEqual(lastEpisodes)) ok = false;
+    }
+    return ok ? 0 : 1;
+}
+
+await Check("query parser and text helpers", () =>
+{
+    Assert(CatalogText.TryParseQuery("Интерстеллар 2014", out string text, out int year) && text == "Интерстеллар" && year == 2014, "space year");
+    Assert(CatalogText.TryParseQuery("Тайный дневник Верити (2026)", out text, out year) && text == "Тайный дневник Верити" && year == 2026, "paren year");
+    Assert(CatalogText.TryParseQuery("1917 2019", out text, out year) && text == "1917" && year == 2019, "numeric title with year");
+    Assert(CatalogText.TryParseQuery("1917", out text, out year) && text == "1917" && year == 0, "1917 stays a title");
+    Assert(CatalogText.TryParseQuery("Бегущий по лезвию 2049", out text, out year) && text == "Бегущий по лезвию 2049" && year == 0, "2049 stays a title");
+    Assert(CatalogText.TryParseQuery("   ", out _, out _) == false, "empty query");
+    Assert(CatalogText.SeasonOf("Аниме 2 сезон") == 2, "season ru");
+    Assert(CatalogText.SeasonOf("Example 3rd Season") == 3, "season en");
+    Assert(CatalogText.SeasonOf("Обычный сериал") == 1, "season default");
+    Assert(CatalogText.IsZonaPoster("https://img4.zonapic.com/images/film_240/5927/5927239.jpg"), "zona poster");
+    Assert(!CatalogText.IsZonaPoster("https://evil.test/x.jpg"), "poster host");
+    Assert(CatalogText.IsZonaBackdrop("https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg"), "zona frame");
+    Assert(!CatalogText.IsZonaBackdrop("https://img-vibio.imgzona.video/3112/3112358/frame00005.png"), "zona frame ext");
+    Assert(CatalogText.UpgradeZonaBackdrop("https://img2.zonapic.com/images/backdrop_640/29/29603.jpg") ==
+           "https://img2.zonapic.com/images/backdrop_1280/29/29603.jpg", "backdrop upgrade");
+    Assert(CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/posters/10359/08mQev33s4SX705mMea1CXuyoY89rR8K.jpg"), "liberty poster");
+    Assert(CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/episodes/previews/10359/5/n5FD4m1y3rMX4pCI.jpg"), "liberty preview");
+    Assert(!CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/posters/10359/../../evil.jpg"), "liberty traversal");
+    Assert(CatalogText.IsAllowedImageUrl("https://shikimori.io/system/animes/original/1535.jpg"), "shiki poster");
+    Assert(!CatalogText.IsAllowedImageUrl("http://img1.zonapic.com/images/film_240/1/1.jpg"), "http image");
+    Assert(CatalogText.Overview("Текст https://spam.example/x дальше") == "Текст дальше", "overview strips links");
+    Assert(CatalogText.Normalized("Тетрадь смерти!") == "тетрадь смерти", "normalized");
+    return Task.CompletedTask;
+});
+
+await Check("release feed parser ignores torrent links and filters junk", () =>
+{
+    const string json = """
+    {"items":[
+      {"id":10,"media_type":"movie","release_date":"02.09.2026","vote_average":7.5,
+       "torrent":[{"name":"Натиск","date":"15.12.2026","magnet":"magnet:?xt=urn:btih:abc","link":"/torrent/1/natisk"}]},
+      {"id":11,"media_type":"tv","release_date":"23.04.2025","vote_average":20,
+       "torrent":[{"name":"Я, Джек Райт","date":"14.12.2026","magnet":"magnet:?xt=urn:btih:def"}]},
+      {"id":12,"media_type":"movie","release_date":"01.01.2025","torrent":[{"name":"magnet:?xt=urn:btih:zzz"}]},
+      {"id":13,"media_type":"movie","release_date":"","torrent":[{"name":"Без года"}]},
+      {"id":14,"media_type":"movie","release_date":"01.01.2025","torrent":[{"name":"http://bad.example/file"}]},
+      {"id":10,"media_type":"movie","release_date":"02.09.2026","torrent":[{"name":"Дубль"}]},
+      {"id":15,"media_type":"movie","release_date":"10.10.2024","torrent":[{"name":"Без оценки"}]}
+    ]}
+    """;
+    List<CatalogFeedItem> all = CatalogReleaseFeed.Parse(json, null);
+    Assert(all.Count == 3, "expected 3 valid feed rows, got " + all.Count);
+    Assert(all.All(i => i.Id != 12 && i.Id != 13 && i.Id != 14 && i.Id != 10 || i.Title == "Натиск"), "junk leaked");
+    Assert(all.Count(i => i.Id == 10) == 1, "duplicate id kept");
+    CatalogFeedItem movie = all.Single(i => i.Id == 10);
+    Assert(movie.Title == "Натиск" && movie.Year == 2026 && !movie.Series && movie.Rating == 7.5 && movie.FilmId == "num-movie-10", "movie fields");
+    CatalogFeedItem tv = all.Single(i => i.Id == 11);
+    Assert(tv.Series && tv.Year == 2025 && tv.Rating == 10 && tv.FilmId == "num-tv-11", "tv fields");
+    Assert(all[0].Id == 10, "newest torrent date first");
+    Assert(CatalogReleaseFeed.Parse(json, true).Single().Id == 11, "series filter");
+    Film film = CatalogReleaseFeed.ToFilm(movie, null);
+    Assert(film.Id == "num-movie-10" && film.Poster == "" && film.Backdrop == "" && film.Anime == false, "feed film without artwork");
+    string serialized = JsonSerializer.Serialize(all);
+    Assert(!serialized.Contains("magnet", StringComparison.OrdinalIgnoreCase) && !serialized.Contains("torrent/1", StringComparison.Ordinal), "torrent link leaked into model");
+    return Task.CompletedTask;
+});
+
+await Check("zona list and detail parser", () =>
+{
+    const string list = """
+    <ul class="results">
+      <li class="results-item-wrap" itemscope itemtype="http://schema.org/Movie">
+        <meta itemprop="image" content="https://img4.zonapic.com/images/film_240/5927/5927239.jpg">
+        <a class="results-item" itemprop="url" href="/movies/golodnye-igry-rassvet-zhatvy" title="Голодные игры: Рассвет Жатвы (2026)">
+          <div class="results-item-footer">
+            <div class="results-item-title" itemprop="name">Голодные игры: Рассвет Жатвы</div>
+            <span class="results-item-rating"><span>7.5</span></span>
+            <span class="results-item-year">2026</span>
+          </div>
+        </a>
+      </li>
+      <li class="results-item-wrap" itemscope itemtype="http://schema.org/Movie">
+        <meta itemprop="image" content="https://img1.zonapic.com/images/film_240/5512/5512084.jpg">
+        <a class="results-item" itemprop="url" href="/tvseries/gangsterlend" title="Гангстерленд (2025)">
+          <div class="results-item-title" itemprop="name">Гангстерленд</div>
+          <span class="results-item-rating"><span>8,3</span></span>
+          <span class="results-item-year">2025</span>
+        </a>
+      </li>
+      <li class="results-item-wrap">
+        <meta itemprop="image" content="https://img1.zonapic.com/img/nocover.png">
+        <a class="results-item" href="/movies/no-poster" title="Без постера (2025)">
+          <div class="results-item-title" itemprop="name">Без постера</div>
+          <span class="results-item-year">2025</span>
+        </a>
+      </li>
+      <li class="results-item-wrap">
+        <meta itemprop="image" content="http://evil.test/poster.jpg">
+        <a class="results-item" href="/movies/bad-host" title="Плохой хост (2025)">
+          <div class="results-item-title" itemprop="name">Плохой хост</div>
+          <span class="results-item-year">2025</span>
+        </a>
+      </li>
+      <li class="results-item-wrap">
+        <meta itemprop="image" content="https://img4.zonapic.com/images/film_240/5927/5927239.jpg">
+        <a class="results-item" href="/movies/golodnye-igry-rassvet-zhatvy" title="Дубль (2026)">
+          <div class="results-item-title" itemprop="name">Дубль</div>
+          <span class="results-item-year">2026</span>
+        </a>
+      </li>
+    </ul>
+    """;
+    List<ZonaCard> cards = ZonaCatalog.ParseList(list);
+    Assert(cards.Count == 2, "list count " + cards.Count);
+    Assert(cards[0].Path == "/movies/golodnye-igry-rassvet-zhatvy" && cards[0].Title == "Голодные игры: Рассвет Жатвы" && cards[0].Year == 2026 && !cards[0].Series && cards[0].Rating == 7.5, "movie card");
+    Assert(cards[1].Path == "/tvseries/gangsterlend" && cards[1].Series && cards[1].Year == 2025 && cards[1].Rating == 8.3, "series card");
+
+    const string detail = """
+    <h1 class="entity-title-text"><span class="js-title" itemprop="name">Гангстерленд 18+</span>
+      <meta itemprop="alternativeHeadline" content="MobLand"/></h1>
+    <div class="entity-desc-poster"><meta itemprop="image" content="https://img1.zonapic.com/images/film_240/5512/5512084.jpg"></div>
+    <meta itemprop="ratingValue" content="8.3" />
+    <video id="player" class="video-js" poster="https://img2.zonapic.com/images/backdrop_640/29/29603.jpg" x-webkit-airplay="allow">
+    <div class="entity-desc-description" itemprop="description">Лондон. Две семьи ведут войну.</div>
+    <span class="entity-episode-link" data-episode="1"></span>
+    <span class="entity-episode-link" data-episode="2"></span>
+    <span class="entity-episode-link" data-episode="2"></span>
+    <span class="entity-episode-link" data-episode="3"></span>
+    """;
+    ZonaDetail parsed = ZonaCatalog.ParseDetail(detail, cards[1]);
+    Assert(parsed.Title == "Гангстерленд", "title age stripped: " + parsed.Title);
+    Assert(parsed.Original == "MobLand", "original");
+    Assert(parsed.Poster == cards[1].Poster, "poster");
+    Assert(parsed.Backdrop == "https://img2.zonapic.com/images/backdrop_1280/29/29603.jpg", "backdrop upgraded: " + parsed.Backdrop);
+    Assert(parsed.Overview == "Лондон. Две семьи ведут войну." && parsed.Rating == 8.3, "overview/rating");
+    Assert(parsed.Episodes == 3, "episodes " + parsed.Episodes);
+    return Task.CompletedTask;
+});
+
+await Check("season service fixture seasons, episodes, binding and cache", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-season-fixture-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        const string slug = "/tvseries/vesper-season-fixture-a1";
+        Film series = new("zona" + slug, "Фикстурный сериал", "", 2025, true, false, "", "", "", 0, 7, 1, 0, 0);
+        string baseUrl = ZonaCatalog.Base + slug;
+        string season1Url = baseUrl + "/season-1";
+        string season2Url = baseUrl + "/season-2";
+        string season3Url = baseUrl + "/season-3";
+        const string seasonsHtml = """
+            <div class="entity-seasons-list">
+              <a class="entity-season js-entity-season is-selected" href="/tvseries/vesper-season-fixture-a1/season-1" title="Сезон 1">99</a>
+              <a href='/tvseries/vesper-season-fixture-a1/season-2' class='entity-season js-entity-season '>x</a>
+              <a class="entity-season" href="/tvseries/vesper-season-fixture-a1/season-2">2</a>
+              <a class='entity-season' href='https://w140.zona.plus/tvseries/vesper-season-fixture-a1/season-3'>3</a>
+              <a class="entity-season" href="https://w140.zona.plus/tvseries/vesper-season-fixture-a1/season-3">3</a>
+              <a class="entity-season" href="/tvseries/vesper-other/season-2">2</a>
+              <a class="entity-season" href="/tvseries/other-vesper-season-fixture-a1/season-4">4</a>
+              <a class="entity-season" href="/movies/vesper-season-fixture-a1/season-2">2</a>
+              <a class="entity-season" href="/tvseries/vesper-season-fixture-a1/season-0">0</a>
+              <a class="entity-season" href="/tvseries/vesper-season-fixture-a1/season-1000">1000</a>
+              <a class="entity-season" href="/tvseries/vesper-season-fixture-a1/season-1/extra">1</a>
+              <a class="entity-season" href="https://evil.example/tvseries/vesper-season-fixture-a1/season-2">2</a>
+              <a class="other" href="/tvseries/vesper-season-fixture-a1/season-7">7</a>
+            </div>
+            """;
+        const string episode1Html = """
+            <link itemprop="url" href="https://w140.zona.plus/tvseries/vesper-season-fixture-a1/season-1">
+            <a class="entity-season is-selected" href="/tvseries/vesper-season-fixture-a1/season-1">1</a>
+            <a class="entity-season" href="/tvseries/vesper-season-fixture-a1/season-2">2</a>
+            <span class="entity-episode-link" data-episode="2" data-id="1"></span>
+            <span data-episode="1" class="entity-episode-link is-something"></span>
+            <button class='entity-episode-link' data-episode='2'>dup</button>
+            <button class="entity-episode-link" data-episode="10"></button>
+            <span class="entity-episode-link" data-episode="3"></span>
+            <span class="entity-episode-link" data-episode="0"></span>
+            <span class="entity-episode-link" data-episode="01"></span>
+            <span class="entity-episode-link" data-episode="abc"></span>
+            <span class="entity-episode-link" data-episode="100000"></span>
+            <span class="not-entity-episode-link" data-episode="9"></span>
+            """;
+        const string episode2Html = """
+            <a class="entity-season" href="/tvseries/vesper-season-fixture-a1/season-1">1</a>
+            <a class="entity-season is-selected" href="https://w140.zona.plus/tvseries/vesper-season-fixture-a1/season-2">2</a>
+            <span class="entity-episode-link" data-episode="7"></span>
+            <span class="entity-episode-link" data-episode="4"></span>
+            """;
+        const string episode3Html = """
+            <a class='entity-season is-selected' href='/tvseries/vesper-season-fixture-a1/season-3'>3</a>
+            <a class='entity-season' href='/tvseries/vesper-season-fixture-a1/season-2'>2</a>
+            <span class="entity-episode-link extra" data-episode="7"></span>
+            <span class="entity-episode-link" data-episode="3"></span>
+            <span class="entity-episode-link" data-episode="7"></span>
+            <button class='entity-episode-link' data-episode='1'></button>
+            """;
+        List<string> calls = new();
+        CatalogHttp.NetworkOverride = (url, kind, _) =>
+        {
+            calls.Add(url + "|" + kind);
+            if (url == baseUrl) return Task.FromResult(seasonsHtml);
+            if (url == season1Url) return Task.FromResult(episode1Html);
+            if (url == season2Url) return Task.FromResult(episode2Html);
+            if (url == season3Url) return Task.FromResult(episode3Html);
+            throw new IOException("unexpected URL " + url);
+        };
+        IReadOnlyList<int> seasons = await SeasonService.SeasonsAsync(series, CancellationToken.None);
+        Assert(seasons.SequenceEqual(new[] { 1, 2, 3 }), "seasons: " + string.Join(",", seasons));
+        Assert(calls.Count == 1 && calls[0] == baseUrl + "|Detail", "season fetch " + string.Join(",", calls));
+        IReadOnlyList<int> episodes1 = await SeasonService.EpisodesAsync(series, 1, CancellationToken.None);
+        Assert(episodes1.SequenceEqual(new[] { 1, 2, 3, 10 }), "episodes 1: " + string.Join(",", episodes1));
+        IReadOnlyList<int> episodes2 = await SeasonService.EpisodesAsync(series, 2, CancellationToken.None);
+        Assert(episodes2.SequenceEqual(new[] { 4, 7 }), "episodes 2: " + string.Join(",", episodes2));
+        IReadOnlyList<int> episodes3 = await SeasonService.EpisodesAsync(series, 3, CancellationToken.None);
+        Assert(episodes3.SequenceEqual(new[] { 1, 3, 7 }), "episodes 3: " + string.Join(",", episodes3));
+        Assert(calls.Count == 4 && calls[1] == season1Url + "|Detail" && calls[2] == season2Url + "|Detail" && calls[3] == season3Url + "|Detail", "episode fetches " + string.Join(",", calls));
+        Assert((await SeasonService.SeasonsAsync(series, CancellationToken.None)).SequenceEqual(seasons), "cached seasons");
+        Assert((await SeasonService.EpisodesAsync(series, 1, CancellationToken.None)).SequenceEqual(episodes1), "cached episodes 1");
+        Assert((await SeasonService.EpisodesAsync(series, 2, CancellationToken.None)).SequenceEqual(episodes2), "cached episodes 2");
+        Assert((await SeasonService.EpisodesAsync(series, 3, CancellationToken.None)).SequenceEqual(episodes3), "cached episodes 3");
+        Assert(calls.Count == 4, "cache miss on repeat: " + calls.Count);
+
+        const string minimalSlug = "/tvseries/vesper-season-minimal-a1";
+        Film minimal = new("zona" + minimalSlug, "Минимальный", "", 2025, true, false, "", "", "", 0);
+        CatalogHttp.NetworkOverride = (url, _, _) =>
+        {
+            if (url == ZonaCatalog.Base + minimalSlug + "/season-5")
+                return Task.FromResult("""
+                    <span class='entity-episode-link' data-episode='5'></span><span class='entity-episode-link' data-episode='2'></span>
+                    <span class="entity-episode-link" data-episode="3"></span><span class="entity-episode-link" data-episode="1"></span>
+                    """);
+            throw new IOException("unexpected URL " + url);
+        };
+        IReadOnlyList<int> minimalEpisodes = await SeasonService.EpisodesAsync(minimal, 5, CancellationToken.None);
+        Assert(minimalEpisodes.SequenceEqual(new[] { 1, 2, 3, 5 }), "minimal fixture: " + string.Join(",", minimalEpisodes));
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("season service rejects unsupported input without network", async () =>
+{
+    int calls = 0;
+    CatalogHttp.NetworkOverride = (_, _, _) =>
+    {
+        calls++;
+        throw new IOException("network must not be used");
+    };
+    try
+    {
+        Film movie = new("zona/tvseries/vesper-guard-b2", "Фильм", "", 2025, false, false, "", "", "", 0);
+        Film anime = new("zona/tvseries/vesper-guard-b2", "Аниме", "", 2025, true, true, "", "", "", 0);
+        Film foreign = new("other/tvseries/vesper-guard-b2", "Чужой", "", 2025, true, false, "", "", "", 0);
+        Film unknown = new("other-1", "Other", "", 2020, true, false, "", "", "", 0);
+        Film badPath = new("zona/tvseries/../vesper-guard-b2", "Плохой", "", 2025, true, false, "", "", "", 0);
+        Film feedMovie = new("num-movie-1", "Movie", "", 2020, false, false, "", "", "", 0);
+        Film series = new("zona/tvseries/vesper-guard-b2", "Сериал", "", 2025, true, false, "", "", "", 0);
+        Assert((await SeasonService.SeasonsAsync(null!, CancellationToken.None)).Count == 0, "null film");
+        Assert((await SeasonService.SeasonsAsync(movie, CancellationToken.None)).Count == 0, "movie seasons");
+        Assert((await SeasonService.SeasonsAsync(anime, CancellationToken.None)).Count == 0, "anime seasons");
+        Assert((await SeasonService.SeasonsAsync(foreign, CancellationToken.None)).Count == 0, "foreign id");
+        Assert((await SeasonService.SeasonsAsync(unknown, CancellationToken.None)).Count == 0, "unknown id");
+        Assert((await SeasonService.SeasonsAsync(badPath, CancellationToken.None)).Count == 0, "bad path id");
+        Assert((await SeasonService.SeasonsAsync(feedMovie, CancellationToken.None)).Count == 0, "feed movie");
+        Assert((await SeasonService.EpisodesAsync(movie, 1, CancellationToken.None)).Count == 0, "movie episodes");
+        Assert((await SeasonService.EpisodesAsync(anime, 1, CancellationToken.None)).Count == 0, "anime episodes");
+        Assert((await SeasonService.EpisodesAsync(series, 0, CancellationToken.None)).Count == 0, "season zero");
+        Assert((await SeasonService.EpisodesAsync(series, -1, CancellationToken.None)).Count == 0, "negative season");
+        Assert((await SeasonService.EpisodesAsync(series, 1000, CancellationToken.None)).Count == 0, "season too large");
+        Assert(calls == 0, "invalid input reached network: " + calls);
+
+        using CancellationTokenSource pre = new();
+        pre.Cancel();
+        bool seasonsCanceled = false, episodesCanceled = false;
+        try { await SeasonService.SeasonsAsync(series, pre.Token); } catch (OperationCanceledException) { seasonsCanceled = true; }
+        try { await SeasonService.EpisodesAsync(series, 1, pre.Token); } catch (OperationCanceledException) { episodesCanceled = true; }
+        Assert(seasonsCanceled && episodesCanceled, "pre-cancelled token was not propagated");
+        Assert(calls == 0, "cancellation must not call network: " + calls);
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+    }
+});
+
+await Check("season service binds season pages and recovers from failures", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-season-guard-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        const string wrongSlug = "/tvseries/vesper-wrong-b2";
+        Film wrongFilm = new("zona" + wrongSlug, "Не тот сезон", "", 2025, true, false, "", "", "", 0);
+        const string wrongPage = """
+            <a class="entity-season is-selected" href="/tvseries/vesper-wrong-b2/season-1">1</a>
+            <span class="entity-episode-link" data-episode="1"></span>
+            <span class="entity-episode-link" data-episode="2"></span>
+            """;
+        CatalogHttp.NetworkOverride = (_, _, _) => Task.FromResult(wrongPage);
+        Assert((await SeasonService.EpisodesAsync(wrongFilm, 2, CancellationToken.None)).Count == 0, "wrong selected season accepted");
+        Assert((await SeasonService.EpisodesAsync(wrongFilm, 1, CancellationToken.None)).SequenceEqual(new[] { 1, 2 }), "matching season page");
+
+        const string offlineSlug = "/tvseries/vesper-offline-b2";
+        Film offlineFilm = new("zona" + offlineSlug, "Оффлайн", "", 2025, true, false, "", "", "", 0);
+        CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline simulation");
+        Assert((await SeasonService.SeasonsAsync(offlineFilm, CancellationToken.None)).Count == 0, "offline seasons");
+        Assert((await SeasonService.EpisodesAsync(offlineFilm, 1, CancellationToken.None)).Count == 0, "offline episodes");
+        CatalogHttp.NetworkOverride = (url, _, _) => Task.FromResult(url == ZonaCatalog.Base + offlineSlug
+            ? "<a class='entity-season' href='/tvseries/vesper-offline-b2/season-1'>1</a>"
+            : "<a class='entity-season is-selected' href='/tvseries/vesper-offline-b2/season-1'>1</a><span class='entity-episode-link' data-episode='1'></span>");
+        Assert((await SeasonService.SeasonsAsync(offlineFilm, CancellationToken.None)).SequenceEqual(new[] { 1 }), "recovery seasons");
+        Assert((await SeasonService.EpisodesAsync(offlineFilm, 1, CancellationToken.None)).SequenceEqual(new[] { 1 }), "recovery episodes");
+
+        const string cancelSlug = "/tvseries/vesper-cancel-b2";
+        Film cancelFilm = new("zona" + cancelSlug, "Отмена", "", 2025, true, false, "", "", "", 0);
+        CatalogHttp.NetworkOverride = async (_, _, ct) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20), ct);
+            return "never";
+        };
+        using CancellationTokenSource cts = new();
+        cts.CancelAfter(150);
+        Stopwatch sw = Stopwatch.StartNew();
+        bool underwayCanceled = false;
+        try { await SeasonService.SeasonsAsync(cancelFilm, cts.Token); } catch (OperationCanceledException) { underwayCanceled = true; }
+        sw.Stop();
+        Assert(underwayCanceled, "cancellation was not thrown");
+        Assert(sw.ElapsedMilliseconds < 3000, "cancellation took too long: " + sw.ElapsedMilliseconds);
+        using CancellationTokenSource cts2 = new();
+        cts2.CancelAfter(150);
+        sw.Restart();
+        underwayCanceled = false;
+        try { await SeasonService.EpisodesAsync(cancelFilm, 1, cts2.Token); } catch (OperationCanceledException) { underwayCanceled = true; }
+        sw.Stop();
+        Assert(underwayCanceled, "episode cancellation was not thrown");
+        Assert(sw.ElapsedMilliseconds < 3000, "episode cancellation took too long: " + sw.ElapsedMilliseconds);
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("season service resolves feed series by exact match", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-season-feed-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        const string slug = "/tvseries/vesper-feed-c3";
+        const string title = "Фикстурный сериал";
+        Film feed = new("num-tv-424242", title, "", 2025, true, false, "", "", "", 0);
+        string baseUrl = ZonaCatalog.Base + slug;
+        string season2Url = baseUrl + "/season-2";
+        const string searchHtml = """
+            <ul class="results">
+              <li class="results-item-wrap">
+                <meta itemprop="image" content="https://img4.zonapic.com/images/film_240/7777/7777777.jpg">
+                <a class="results-item" href="/tvseries/vesper-feed-c3" title="Фикстурный сериал (2025)">
+                  <div class="results-item-title">Фикстурный сериал</div>
+                  <span class="results-item-rating"><span>7.1</span></span>
+                  <span class="results-item-year">2025</span>
+                </a>
+              </li>
+              <li class="results-item-wrap">
+                <meta itemprop="image" content="https://img4.zonapic.com/images/film_240/7777/7777778.jpg">
+                <a class="results-item" href="/tvseries/vesper-feed-other" title="Другой (2025)">
+                  <div class="results-item-title">Другой</div>
+                  <span class="results-item-year">2025</span>
+                </a>
+              </li>
+              <li class="results-item-wrap">
+                <meta itemprop="image" content="https://img4.zonapic.com/images/film_240/5927/5927240.jpg">
+                <a class="results-item" href="/tvseries/vesper-feed-older" title="Фикстурный сериал (2024)">
+                  <div class="results-item-title">Фикстурный сериал</div>
+                  <span class="results-item-year">2024</span>
+                </a>
+              </li>
+            </ul>
+            """;
+        const string seasonsHtml = """
+            <a class="entity-season is-selected" href="/tvseries/vesper-feed-c3/season-1">1</a>
+            <a class="entity-season" href="/tvseries/vesper-feed-c3/season-2">2</a>
+            """;
+        const string season2Html = """
+            <a class="entity-season is-selected" href="/tvseries/vesper-feed-c3/season-2">2</a>
+            <span class="entity-episode-link" data-episode="2"></span>
+            <span class="entity-episode-link" data-episode="1"></span>
+            """;
+        List<string> calls = new();
+        CatalogHttp.NetworkOverride = (url, _, _) =>
+        {
+            calls.Add(url);
+            if (url.StartsWith(ZonaCatalog.Base + "/search/", StringComparison.Ordinal)) return Task.FromResult(searchHtml);
+            if (url == baseUrl) return Task.FromResult(seasonsHtml);
+            if (url == season2Url) return Task.FromResult(season2Html);
+            throw new IOException("unexpected URL " + url);
+        };
+        IReadOnlyList<int> seasons = await SeasonService.SeasonsAsync(feed, CancellationToken.None);
+        Assert(seasons.SequenceEqual(new[] { 1, 2 }), "feed seasons: " + string.Join(",", seasons));
+        Assert(calls.Count == 2, "search + title calls: " + calls.Count + " [" + string.Join(",", calls) + "]");
+        IReadOnlyList<int> episodes = await SeasonService.EpisodesAsync(feed, 2, CancellationToken.None);
+        Assert(episodes.SequenceEqual(new[] { 1, 2 }), "feed episodes: " + string.Join(",", episodes));
+        Assert(calls.Count == 3, "feed calls: " + calls.Count + " [" + string.Join(",", calls) + "]");
+        Assert((await SeasonService.SeasonsAsync(feed, CancellationToken.None)).SequenceEqual(seasons), "feed cached seasons");
+        Assert((await SeasonService.EpisodesAsync(feed, 2, CancellationToken.None)).SequenceEqual(episodes), "feed cached episodes");
+        Assert(calls.Count == 3, "feed cache missed: " + calls.Count);
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("aniliberty safety checks", () =>
+{
+    using JsonDocument ok = JsonDocument.Parse("""{"is_blocked_by_geo":false,"is_blocked_by_copyrights":false,"age_rating":{"is_adult":false}}""");
+    using JsonDocument geo = JsonDocument.Parse("""{"is_blocked_by_geo":true,"is_blocked_by_copyrights":false}""");
+    using JsonDocument cp = JsonDocument.Parse("""{"is_blocked_by_geo":false,"is_blocked_by_copyrights":true}""");
+    using JsonDocument adult = JsonDocument.Parse("""{"is_blocked_by_geo":false,"is_blocked_by_copyrights":false,"age_rating":{"is_adult":true}}""");
+    using JsonDocument missing = JsonDocument.Parse("""{"is_blocked_by_geo":false}""");
+    Assert(AniLibertyCatalog.Allowed(ok.RootElement), "allowed row");
+    Assert(!AniLibertyCatalog.Allowed(geo.RootElement) && !AniLibertyCatalog.Allowed(cp.RootElement) &&
+           !AniLibertyCatalog.Allowed(adult.RootElement) && !AniLibertyCatalog.Allowed(missing.RootElement), "blocked rows");
+    Assert(AniLibertyCatalog.VideoAllowed("https://cache.libria.fun/videos/media/ts/10359/5/720/a.m3u8?countryIso=DE&isAuthorized=0"), "trusted hls");
+    Assert(!AniLibertyCatalog.VideoAllowed("http://cache.libria.fun/x.m3u8"), "http hls");
+    Assert(!AniLibertyCatalog.VideoAllowed("https://cache.libria.fun.example.org/x.m3u8"), "lookalike host");
+    Assert(!AniLibertyCatalog.VideoAllowed("https://cache.libria.fun@evil.test/x.m3u8"), "userinfo host");
+    Assert(!AniLibertyCatalog.VideoAllowed("https://cache.libria.fun/x.mp4"), "non hls");
+    Assert(!AniLibertyCatalog.VideoAllowed("https://cache.libria.fun/x/../a.m3u8"), "traversal");
+    return Task.CompletedTask;
+});
+
+await Check("shikimori russian voiceover confirmation (fixtures)", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-catalog-unit-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        int local = 0;
+        string seriesFixture = "";
+        string translationsFixture = "";
+        int calls = 0;
+        CatalogHttp.NetworkOverride = (url, _, _) =>
+        {
+            calls++;
+            string body = url.Contains("/api/series?") ? seriesFixture : translationsFixture;
+            return Task.FromResult(body.Length > 0 ? body : throw new IOException("no fixture"));
+        };
+        async Task<bool> Confirm(long mal, string kind, bool isSeries, int episodes, string tr)
+        {
+            local++;
+            int localId = 2000 + local;
+            string seriesBody = $$"""{"id":{{localId}},"myAnimeListId":{{mal}},"year":2006,"type":"{{kind}}","isActive":1,"isHentai":0}""";
+            seriesFixture = $$"""{"data":[{{seriesBody}}]}""";
+            translationsFixture = tr.Replace("{SID}", localId.ToString()).Replace("{MAL}", mal.ToString());
+            ShikiCandidate candidate = new((int)mal, kind, "Тетрадь смерти", "Death Note", 2006, isSeries, episodes, "", "", 8.6);
+            return await ShikimoriCatalog.ConfirmRussianAsync(candidate, CancellationToken.None);
+        }
+        string Track(int n, int currentlyActive = 1, string lang = "ru", string episodeType = "tv", string intValue = "1")
+        {
+            string ep = $$"""{"seriesId":{SID},"episodeType":"{{episodeType}}","isActive":1,"id":"{{100 + n}}","episodeInt":{{n}}}""";
+            if (n == 1 && intValue != "1") ep = ep.Replace("\"episodeInt\":1", "\"episodeInt\":" + intValue);
+            return $$"""{"seriesId":{SID},"type":"voiceRu","typeLang":"{{lang}}","typeKind":"voice","isActive":{{currentlyActive}},"episodeId":"{{100 + n}}","series":{"id":{SID},"myAnimeListId":{MAL},"year":2006,"type":"{{episodeType}}","isActive":1,"isHentai":0},"episode":{{ep}}}""";
+        }
+        string Tr(params string[] tracks) => """{"data":[""" + string.Join(",", tracks) + "]}";
+        Assert(!await Confirm(1535, "tv", true, 37, Tr(Track(1), Track(2, 0))), "single active episode is not enough for a series");
+        Assert(await Confirm(1536, "tv", true, 37, Tr(Track(1), Track(3))), "two distinct active episodes confirm series");
+        Assert(await Confirm(1537, "tv", true, 37, Tr(Track(2), Track(1), Track(1, episodeType: "preview"))), "trailer entry is ignored");
+        Assert(!await Confirm(1538, "tv", true, 37, Tr(Track(2), Track(1, lang: "uk"))), "uk track is not russian");
+        Assert(!await Confirm(1539, "tv", true, 37, Tr(Track(2), Track(1, intValue: "1.5"))), "fractional episode ignored");
+        Assert(await Confirm(1540, "movie", false, 1, Tr(Track(1, episodeType: "movie"))), "movie single episode confirms");
+        Assert(calls >= 8, "fixtures were not used");
+        CatalogHttp.NetworkOverride = null;
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("aniliberty anime leaves unknown country empty and keeps ordinary output", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-anime-country-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    const string catalogFixture = """
+        {"data":[{
+          "id":90001,
+          "type":{"value":"TV"},
+          "year":2024,
+          "name":{"main":"Фикстурное аниме","english":"Fixture Anime","alternative":null},
+          "shikimori":{"id":9001,"rating":8.1},
+          "poster":{"preview":"/storage/releases/posters/90001/poster.jpg"},
+          "description":"Описание",
+          "episodes_total":2,
+          "is_blocked_by_geo":false,
+          "is_blocked_by_copyrights":false,
+          "age_rating":{"is_adult":false},
+          "genres":[{"name":"Драма"}]
+        }],"meta":{"pagination":{"current_page":1,"total_pages":1}}}
+        """;
+    const string releaseFixture = """
+        {"data":[{
+          "id":90001,
+          "genres":[{"name":"Драма"}],
+          "members":[{"role":{"value":"voicing"}}],
+          "episodes":[
+            {"release_id":90001,"ordinal":1,"hls_1080":"https://cache.libria.fun/videos/media/ts/90001/1/1080/a.m3u8"},
+            {"release_id":90001,"ordinal":2,"hls_1080":"https://cache.libria.fun/videos/media/ts/90001/2/1080/b.m3u8"}
+          ]
+        }]}
+        """;
+    List<string> calls = new();
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        calls.Add(url);
+        if (url.StartsWith("https://aniliberty.top/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
+            return Task.FromResult(catalogFixture);
+        if (url.StartsWith("https://aniliberty.top/api/v1/anime/releases/list?ids=90001", StringComparison.Ordinal))
+            return Task.FromResult(releaseFixture);
+        throw new IOException("unexpected URL " + url);
+    };
+    try
+    {
+        CatalogPage regular = await CatalogService.LoadPageAsync("anime-series", "", 1, new CatalogFilter(), CancellationToken.None);
+        Assert(regular.Items.Count == 1, "regular anime output lost unknown-country card: " + regular.Items.Count);
+        Film anime = regular.Items[0];
+        Assert(anime.Id == "anime-9001" && anime.Anime && anime.Genres.Contains("Драма"), "fixture card fields");
+        Assert(anime.Countries.Length == 0, "aniliberty guessed country: " + string.Join("/", anime.Countries));
+        Assert(calls.Count >= 2, "aniliberty fixture was not used: " + calls.Count);
+
+        CatalogPage japan = await CatalogService.LoadPageAsync("anime-series", "", 1,
+            new CatalogFilter { Yes = new[] { "Япония" } }, CancellationToken.None);
+        Assert(japan.Items.Count == 0, "unknown-country anime matched Japan filter");
+
+        Film confirmedJapan = new("confirmed-jp", "Подтверждённая Япония", "", 2024, true, true,
+            "https://aniliberty.top/storage/releases/posters/90001/poster.jpg", "", "", 8.1, 2, 1, 9001, 0)
+        {
+            Genres = new[] { "Драма" },
+            Countries = new[] { "Япония" }
+        };
+        Film confirmedUsa = new("confirmed-us", "Подтверждённые США", "", 2024, true, true,
+            "https://aniliberty.top/storage/releases/posters/90001/poster.jpg", "", "", 8.1, 2, 1, 9001, 0)
+        {
+            Genres = new[] { "Драма" },
+            Countries = new[] { "США" }
+        };
+        Film[] mixed = { anime, confirmedJapan, confirmedUsa };
+        Assert(new CatalogFilter().Apply(mixed, _ => false).Count == 3, "ordinary filter dropped unknown-country anime");
+        Assert(new CatalogFilter { Include = new[] { "Драма" } }.Apply(mixed, _ => false).Count == 3,
+            "genre filter dropped unknown-country anime");
+        IReadOnlyList<Film> onlyJapan = new CatalogFilter { Yes = new[] { "Япония" } }.Apply(mixed, _ => false);
+        Assert(onlyJapan.Count == 1 && onlyJapan[0].Id == "confirmed-jp", "country filter must use confirmed countries only");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("shikimori anime leaves unknown country empty", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-shiki-country-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    ShikimoriCatalog.ClearMemory();
+    CatalogHttp.ClearMemory();
+    const string listFixture = """
+        [{"id":9002,"name":"Fixture Anime","russian":"Фикстурное аниме",
+          "image":{"original":"/system/animes/original/9002.jpg"},"kind":"tv","score":"8.2",
+          "status":"released","aired_on":"2024-01-01","released_on":"2024-03-31",
+          "episodes":12,"episodes_aired":12,"description":"Описание"}]
+        """;
+    const string translationsFixture = """
+        {"data":[
+          {"seriesId":7002,"type":"voiceRu","typeLang":"ru","typeKind":"voice","isActive":1,"episodeId":101,
+           "series":{"id":7002,"myAnimeListId":9002,"year":2024,"type":"tv","isActive":1,"isHentai":0},
+           "episode":{"id":101,"seriesId":7002,"isActive":1,"episodeType":"tv","episodeInt":1}},
+          {"seriesId":7002,"type":"voiceRu","typeLang":"ru","typeKind":"voice","isActive":1,"episodeId":102,
+           "series":{"id":7002,"myAnimeListId":9002,"year":2024,"type":"tv","isActive":1,"isHentai":0},
+           "episode":{"id":102,"seriesId":7002,"isActive":1,"episodeType":"tv","episodeInt":2}}
+        ]}
+        """;
+    List<string> calls = new();
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        calls.Add(url);
+        if (url.StartsWith("https://shikimori.io/api/animes?search=", StringComparison.Ordinal))
+            return Task.FromResult(listFixture);
+        if (url == "https://smotret-anime.org/api/series?myAnimeListId=9002&isHentai=0&limit=2")
+            return Task.FromResult("""{"data":[{"id":7002,"myAnimeListId":9002,"year":2024,"type":"tv","isActive":1,"isHentai":0}]}""");
+        if (url == "https://smotret-anime.org/api/translations?type=voiceRu&seriesId=7002&limit=20")
+            return Task.FromResult(translationsFixture);
+        if (url == "https://shikimori.io/api/animes/9002")
+            return Task.FromResult("""{"id":9002,"genres":[{"russian":"Драма","name":"Drama"}]}""");
+        throw new IOException("unexpected URL " + url);
+    };
+    try
+    {
+        (List<Film> films, bool ok) = await ShikimoriCatalog.SearchVerifiedAsync("Фикстурное аниме", 2024, 5, CancellationToken.None);
+        Assert(ok && films.Count == 1, "shikimori fixture count: " + films.Count);
+        Film anime = films[0];
+        Assert(anime.Id == "anime-9002" && anime.Anime && anime.Genres.Contains("Драма"), "shikimori fixture fields");
+        Assert(anime.Countries.Length == 0, "shikimori guessed country: " + string.Join("/", anime.Countries));
+        Assert(calls.Any(url => url == "https://shikimori.io/api/animes/9002"), "genre request fixture missing");
+        IReadOnlyList<Film> onlyJapan = new CatalogFilter { Yes = new[] { "Япония" } }.Apply(new[] { anime }, _ => false);
+        Assert(onlyJapan.Count == 0, "shikimori anime matched Japan filter without confirmation");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        ShikimoriCatalog.ClearMemory();
+        CatalogHttp.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("catalog cache invalidates legacy guessed-country results", () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-cache-country-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        Directory.CreateDirectory(CatalogHttp.ResultsDir);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string legacy = $$"""
+            {"Version":2,"Section":"anime","Query":"legacy","Saved":{{now}},"HasMore":false,
+             "Items":[{"Id":"anime-9001","Title":"Фикстура","Original":"Fixture","Year":2024,
+               "Series":true,"Anime":true,"Poster":"https://aniliberty.top/storage/releases/posters/90001/poster.jpg",
+               "Backdrop":"","Overview":"","Rating":8.1,"Episodes":2,"Season":1,"Shiki":9001,"Liberty":90001,
+               "Genres":["Драма"],"Countries":["Япония"]}]}
+            """;
+        File.WriteAllText(CatalogCache.PathFor("anime", "legacy"), legacy, new UTF8Encoding(false));
+        Assert(!CatalogCache.TryLoad("anime", "legacy", TimeSpan.FromMinutes(10), out _, out _),
+            "legacy result cache with guessed country must be rejected");
+        Film fresh = new("anime-9001", "Фикстура", "Fixture", 2024, true, true,
+            "https://aniliberty.top/storage/releases/posters/90001/poster.jpg", "", "", 8.1, 2, 1, 9001, 90001)
+        {
+            Genres = new[] { "Драма" }
+        };
+        CatalogCache.Save("anime", "legacy", new[] { fresh });
+        Assert(CatalogCache.TryLoad("anime", "legacy", TimeSpan.FromMinutes(10), out IReadOnlyList<Film> loaded, out _),
+            "fresh cache load failed");
+        Assert(loaded.Count == 1 && loaded[0].Countries.Length == 0, "fresh cache must keep empty countries");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+    return Task.CompletedTask;
+});
+
+await Check("unknown section is empty", async () =>
+{
+    IReadOnlyList<Film> rows = await CatalogService.LoadAsync("unknown", "", CancellationToken.None);
+    Assert(rows.Count == 0, "unknown section");
+});
+
+await Check("search empty query is empty", async () =>
+{
+    IReadOnlyList<Film> rows = await CatalogService.LoadAsync("search", "   ", CancellationToken.None);
+    Assert(rows.Count == 0, "empty search");
+});
+
+await Check("pre-cancelled token throws", async () =>
+{
+    using CancellationTokenSource cts = new();
+    cts.Cancel();
+    try
+    {
+        await CatalogService.LoadAsync("home", "", cts.Token);
+        throw new Exception("cancellation was not propagated");
+    }
+    catch (OperationCanceledException)
+    {
+    }
+});
+
+await Check("cancellation during network is prompt", async () =>
+{
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", Path.Combine(Path.GetTempPath(), "vesper-catalog-cancel-" + Guid.NewGuid().ToString("N")));
+    CatalogHttp.NetworkOverride = async (_, _, ct) =>
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20), ct);
+        return "{}";
+    };
+    try
+    {
+        using CancellationTokenSource cts = new();
+        cts.CancelAfter(150);
+        Stopwatch sw = Stopwatch.StartNew();
+        try
+        {
+            await CatalogService.LoadAsync("search", "cancel-probe-" + Guid.NewGuid().ToString("N"), cts.Token);
+            throw new Exception("cancellation was not thrown");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        sw.Stop();
+        Assert(sw.ElapsedMilliseconds < 3000, "cancellation took too long: " + sw.ElapsedMilliseconds);
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+    }
+});
+
+await Check("catalog cache keeps genres, countries and hasMore", () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-cache-meta-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        Film film = new("test-1", "Тестовый фильм", "Test Film", 2024, false, false,
+            "https://img4.zonapic.com/images/film_240/5927/5927239.jpg", "", "Описание", 7.5)
+        {
+            Genres = new[] { "Драма", "Триллер" },
+            Countries = new[] { "США", "Канада" }
+        };
+        CatalogCache.Save("movies", "scope-a", new[] { film }, true);
+        Assert(CatalogCache.TryLoad("movies", "scope-a", TimeSpan.FromMinutes(10), out IReadOnlyList<Film> loaded, out bool hasMore), "cache load");
+        Assert(loaded.Count == 1 && hasMore, "cache count/hasMore");
+        Assert(loaded[0].Genres.SequenceEqual(film.Genres), "genres lost: " + string.Join(",", loaded[0].Genres));
+        Assert(loaded[0].Countries.SequenceEqual(film.Countries), "countries lost: " + string.Join(",", loaded[0].Countries));
+        Assert(!CatalogCache.TryLoad("movies", "scope-b", TimeSpan.FromMinutes(10), out _, out _), "other scope must miss");
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+    return Task.CompletedTask;
+});
+
+await Check("zona detail metadata and server filter path", () =>
+{
+    ZonaCatalog.ClearMemory();
+    const string listing = """
+        <select name="genre">
+          <option value="0" label="Жанры">Жанры</option>
+          <option value="genre-drama" label="драма">драма</option>
+          <option value="genre-komediia" label="комедия">комедия</option>
+        </select>
+        <select name="country">
+          <option value="country-ssha" label="США">США</option>
+        </select>
+        """;
+    ZonaCatalog.CaptureFilters(listing);
+    CatalogFilter filter = new()
+    {
+        Include = new[] { "Драма" },
+        Start = 2024,
+        End = 2024,
+        Rating = 7,
+        Yes = new[] { "США" }
+    };
+    Assert(ZonaCatalog.FilterPath(filter) == "/filter/genre-drama/year-2024/country-ssha/rating-7",
+        "filter path: " + ZonaCatalog.FilterPath(filter));
+    Assert(ZonaCatalog.FilterPath(new CatalogFilter { Include = new[] { "Драма", "Комедия" } }) == "",
+        "multiple genres must not build an AND server rule");
+    ZonaCard card = new("/tvseries/fixture", "Сериал", 2024, true,
+        "https://img4.zonapic.com/images/film_240/5927/5927239.jpg", 7.5);
+    const string detail = """
+        <span class="js-title" itemprop="name">Сериал 18+</span>
+        <meta itemprop="alternativeHeadline" content="Fixture Show"/>
+        <meta itemprop="image" content="https://img4.zonapic.com/images/film_240/5927/5927239.jpg"/>
+        <meta itemprop="ratingValue" content="7.5"/>
+        <video poster="https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg"></video>
+        <dd class="entity-desc-value js-genres" itemprop="genre">
+          <a class="entity-desc-link" href="/tvseries/filter/genre-boevik"><span class="entity-desc-link-u">боевик</span></a>,
+          <a class="entity-desc-link" href="/tvseries/filter/genre-kriminal"><span class="entity-desc-link-u">криминал</span></a>,
+        </dd>
+        <dd class="entity-desc-value js-countries">
+          <a class="entity-desc-link" href="/tvseries/filter/country-ssha"><span class="entity-desc-link-u">США</span></a>
+          <a class="entity-desc-link" href="/tvseries/filter/country-velikobritaniia"><span class="entity-desc-link-u">Великобритания</span></a>
+        </dd>
+        """;
+    ZonaDetail parsed = ZonaCatalog.ParseDetail(detail, card);
+    Assert(parsed.Genres.SequenceEqual(new[] { "Боевик", "Криминал" }), "genres: " + string.Join("|", parsed.Genres));
+    Assert(parsed.Countries.SequenceEqual(new[] { "США", "Великобритания" }), "countries: " + string.Join("|", parsed.Countries));
+    return Task.CompletedTask;
+});
+
+await Check("paged catalog loads real pages, filters, dedups and caches by params", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-paged-fixture-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    CatalogReleaseFeed.ClearMemory();
+    ZonaCatalog.ClearMemory();
+    CatalogHttp.ImageCheckOverride = (_, _) => Task.FromResult(true);
+    List<string> calls = new();
+    const string poster = "https://img4.zonapic.com/images/film_240/5927/5927239.jpg";
+    const string backdrop = "https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg";
+    string DetailHtml(string path)
+    {
+        string tail = path.Substring(path.LastIndexOf('/') + 1);
+        string genre = tail.StartsWith("comedy", StringComparison.Ordinal) ? "комедия" : "драма";
+        string genreSlug = tail.StartsWith("comedy", StringComparison.Ordinal) ? "komediia" : "drama";
+        string title = "Фильм " + tail;
+        return $"""
+            <span class="js-title" itemprop="name">{title}</span>
+            <meta itemprop="alternativeHeadline" content="Original {tail}"/>
+            <meta itemprop="image" content="{poster}"/>
+            <meta itemprop="ratingValue" content="7.5"/>
+            <video poster="{backdrop}"></video>
+            <dd class="entity-desc-value js-genres" itemprop="genre">
+              <a class="entity-desc-link" href="/movies/filter/genre-{genreSlug}"><span class="entity-desc-link-u">{genre}</span></a>,
+            </dd>
+            <dd class="entity-desc-value js-countries">
+              <a class="entity-desc-link" href="/movies/filter/country-ssha"><span class="entity-desc-link-u">США</span></a>
+            </dd>
+            """;
+    }
+    string Card(string tail, string title) => $"""
+        <li class="results-item-wrap">
+          <meta itemprop="image" content="{poster}">
+          <a class="results-item" href="/movies/{tail}" title="{title} (2024)">
+            <div class="results-item-title" itemprop="name">{title}</div>
+            <span class="results-item-rating"><span>7.5</span></span>
+            <span class="results-item-year">2024</span>
+          </a>
+        </li>
+        """;
+    string ListingHtml(int page, string kind)
+    {
+        string prefix = kind == "comedy" ? "comedy" : "fixture";
+        string cards = Card($"{prefix}-{page}-1", $"Фильм {prefix} {page} один") +
+                       Card($"{prefix}-{page}-2", $"Фильм {prefix} {page} два");
+        string nav = page < 3
+            ? $"""<link rel="next" href="/movies/filter/genre-{(kind == "comedy" ? "komediia" : "drama")}?page={page + 1}">"""
+            : """<div class="pagination"></div>""";
+        return $"<ul class=\"results\">{cards}</ul>{nav}";
+    }
+    string Selects = """
+        <select name="genre">
+          <option value="0" label="Жанры">Жанры</option>
+          <option value="genre-drama" label="драма">драма</option>
+          <option value="genre-komediia" label="комедия">комедия</option>
+        </select>
+        <select name="country">
+          <option value="country-ssha" label="США">США</option>
+        </select>
+        """;
+    CatalogHttp.NetworkOverride = (url, kind, _) =>
+    {
+        calls.Add(url);
+        if (url.EndsWith("/movies", StringComparison.Ordinal))
+            return Task.FromResult(Selects + ListingHtml(1, "drama"));
+        if (url.Contains("/movies/filter/genre-drama", StringComparison.Ordinal))
+        {
+            int page = url.Contains("page=2", StringComparison.Ordinal) ? 2 : url.Contains("page=3", StringComparison.Ordinal) ? 3 : 1;
+            return Task.FromResult(ListingHtml(page, "drama"));
+        }
+        if (url.Contains("/movies/filter/genre-komediia", StringComparison.Ordinal))
+            return Task.FromResult(Selects + ListingHtml(1, "comedy"));
+        if (url.StartsWith(ZonaCatalog.Base + "/movies/", StringComparison.Ordinal) && !url.Contains("/filter/", StringComparison.Ordinal))
+            return Task.FromResult(DetailHtml(url));
+        if (url.StartsWith("https://releases.yourok.ru/releases/", StringComparison.Ordinal))
+            return Task.FromResult("""{"items":[]}""");
+        throw new IOException("unexpected URL " + url);
+    };
+    try
+    {
+        CatalogFilter drama = new()
+        {
+            Include = new[] { "Драма" },
+            Start = 2024,
+            End = 2024,
+            Rating = 7
+        };
+        CatalogPage p1 = await CatalogService.LoadPageAsync("movies", "", 1, drama, CancellationToken.None);
+        CatalogPage p2 = await CatalogService.LoadPageAsync("movies", "", 2, drama, CancellationToken.None);
+        CatalogPage p3 = await CatalogService.LoadPageAsync("movies", "", 3, drama, CancellationToken.None);
+        Assert(p1.Items.Count == 2 && p2.Items.Count == 2 && p3.Items.Count == 2, "page sizes");
+        Assert(p1.HasMore && p2.HasMore && !p3.HasMore, "hasMore flags");
+        HashSet<string> ids = p1.Items.Concat(p2.Items).Concat(p3.Items).Select(f => f.Id).ToHashSet();
+        Assert(ids.Count == 6, "duplicate ids across pages");
+        string[] genreNames = p1.Items.Concat(p2.Items).Concat(p3.Items).SelectMany(f => f.Genres).Distinct().ToArray();
+        Assert(genreNames.SequenceEqual(new[] { "Драма" }), "genres missing: " + string.Join("|", genreNames));
+        Assert(p1.Items.All(f => f.Countries.Contains("США")), "countries missing");
+        Assert(calls.Any(u => u.Contains("/movies/filter/genre-drama/year-2024", StringComparison.Ordinal) &&
+                              u.Contains("?page=2", StringComparison.Ordinal)),
+            "page 2 must be a real provider page: " + string.Join(" ; ", calls));
+        Assert(calls.Any(u => u.Contains("/movies/filter/genre-drama/year-2024", StringComparison.Ordinal) &&
+                              u.Contains("?page=3", StringComparison.Ordinal)),
+            "page 3 must be a real provider page");
+        Assert(p1.Items.All(f => drama.Apply(new[] { f }, _ => false).Count == 1), "filter mismatch");
+
+        int callsBeforeCache = calls.Count;
+        CatalogPage again = await CatalogService.LoadPageAsync("movies", "", 1, drama, CancellationToken.None);
+        Assert(again.Items.Select(f => f.Id).SequenceEqual(p1.Items.Select(f => f.Id)), "memory cache content");
+        Assert(calls.Count == callsBeforeCache, "memory cache should avoid network");
+
+        CatalogPage comedy = await CatalogService.LoadPageAsync("movies", "", 1, new CatalogFilter { Include = new[] { "Комедия" } }, CancellationToken.None);
+        Assert(comedy.Items.Count == 2 && comedy.Items.All(f => f.Genres.Contains("Комедия")), "filter-specific cache page");
+        Assert(calls.Any(u => u.Contains("/movies/filter/genre-komediia", StringComparison.Ordinal)), "comedy filter not sent");
+
+        CatalogService.ClearMemory();
+        int callsBeforeDisk = calls.Count;
+        CatalogPage disk = await CatalogService.LoadPageAsync("movies", "", 1, drama, CancellationToken.None);
+        Assert(disk.Items.Count == 2 && disk.HasMore, "disk cache page");
+        Assert(disk.Items[0].Genres.SequenceEqual(p1.Items[0].Genres), "disk cache metadata");
+        Assert(calls.Count == callsBeforeDisk, "disk cache should avoid network");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogHttp.ImageCheckOverride = null;
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        ZonaCatalog.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("paged catalog skips invalid candidates without holes and never treats failure as end", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-hole-fixture-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    CatalogReleaseFeed.ClearMemory();
+    ZonaCatalog.ClearMemory();
+    CatalogHttp.ImageCheckOverride = (_, _) => Task.FromResult(true);
+    const string poster = "https://img4.zonapic.com/images/film_240/5927/5927239.jpg";
+    const string backdrop = "https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg";
+    string DetailHtml(string title, bool withBackdrop) => $"""
+        <span class="js-title" itemprop="name">{title}</span>
+        <meta itemprop="alternativeHeadline" content="Original"/>
+        <meta itemprop="image" content="{poster}"/>
+        <meta itemprop="ratingValue" content="7.1"/>
+        {(withBackdrop ? $"<video poster=\"{backdrop}\"></video>" : "")}
+        <dd itemprop="genre"><a href="/movies/filter/genre-drama"><span>драма</span></a></dd>
+        <dd><a href="/movies/filter/country-ssha"><span>США</span></a></dd>
+        """;
+    string Card(string tail, string title) => $"""
+        <li class="results-item-wrap">
+          <meta itemprop="image" content="{poster}">
+          <a class="results-item" href="/movies/{tail}" title="{title} (2024)">
+            <div class="results-item-title">{title}</div>
+            <span class="results-item-rating"><span>7.1</span></span>
+            <span class="results-item-year">2024</span>
+          </a>
+        </li>
+        """;
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        if (url == ZonaCatalog.Base + "/movies")
+            return Task.FromResult("<div class=\"pagination\"></div>" +
+                Card("fixture-nobackdrop", "Без кадра") + Card("fixture-good", "С кадром"));
+        if (url == ZonaCatalog.Base + "/movies/fixture-nobackdrop")
+            return Task.FromResult(DetailHtml("Без кадра", false));
+        if (url == ZonaCatalog.Base + "/movies/fixture-good")
+            return Task.FromResult(DetailHtml("С кадром", true));
+        if (url == "https://releases.yourok.ru/releases/movies_id.json")
+            return Task.FromResult("""
+                {"items":[
+                  {"id":1,"media_type":"movie","release_date":"01.01.2024","vote_average":7.0,
+                   "torrent":[{"name":"Нет в зоне","date":"10.12.2026"}]},
+                  {"id":2,"media_type":"movie","release_date":"01.01.2024","vote_average":7.0,
+                   "torrent":[{"name":"Есть в зоне","date":"09.12.2026"}]}
+                ]}
+                """);
+        if (url.StartsWith(ZonaCatalog.Base + "/search/", StringComparison.Ordinal))
+        {
+            if (url.Contains("%D0%95%D1%81%D1%82%D1%8C", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult("<ul class=\"results\">" +
+                    Card("fixture-found", "Есть в зоне") + "</ul>");
+            }
+            return Task.FromResult("<div class=\"results-not-found\">Ничего не найдено</div>");
+        }
+        if (url == ZonaCatalog.Base + "/movies/fixture-found")
+            return Task.FromResult(DetailHtml("Есть в зоне", true));
+        if (url == "https://releases.yourok.ru/releases/tv_id.json")
+            return Task.FromResult("""{"items":[]}""");
+        throw new IOException("unexpected URL " + url);
+    };
+    try
+    {
+        CatalogPage page = await CatalogService.LoadPageAsync("movies", "", 1, new CatalogFilter(), CancellationToken.None);
+        Assert(page.Items.Any(f => f.Id == "zona/movies/fixture-good"), "valid item after skipped candidate missing");
+        Assert(page.Items.All(f => !string.IsNullOrEmpty(f.Backdrop)), "item without backdrop leaked");
+        Assert(page.Items.Any(f => f.Id == "num-movie-2" && f.Genres.Contains("Драма") && f.Countries.Contains("США")),
+            "feed candidate after miss missing: " + string.Join(",", page.Items.Select(f => f.Id)));
+
+        CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("down");
+        bool failed = false;
+        try { await CatalogService.LoadPageAsync("anime-series", "", 1, new CatalogFilter(), CancellationToken.None); }
+        catch (IOException) { failed = true; }
+        Assert(failed, "total network failure must not look like an empty end page");
+
+        string cancelRoot = Path.Combine(Path.GetTempPath(), "vesper-cancel-page-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", cancelRoot);
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        CatalogHttp.NetworkOverride = async (_, _, ct) =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20), ct);
+            return "{}";
+        };
+        using CancellationTokenSource cts = new();
+        cts.CancelAfter(150);
+        Stopwatch sw = Stopwatch.StartNew();
+        bool canceled = false;
+        try { await CatalogService.LoadPageAsync("movies", "", 1, new CatalogFilter(), cts.Token); }
+        catch (OperationCanceledException) { canceled = true; }
+        sw.Stop();
+        Assert(canceled && sw.ElapsedMilliseconds < 3000, "LoadPageAsync cancellation was not prompt");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogHttp.ImageCheckOverride = null;
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        ZonaCatalog.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("cold home keeps verified Shikimori fallback when AniLiberty verify and Zona fail", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-home-fallback-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    CatalogReleaseFeed.ClearMemory();
+    ZonaCatalog.ClearMemory();
+    ShikimoriCatalog.ClearMemory();
+    AniLibertyCatalog.ClearMemory();
+
+    static string FeedFixture(string media, int offset, int count)
+    {
+        string rows = string.Join(",", Enumerable.Range(1, count).Select(i =>
+            $"{{\"id\":{offset + i},\"media_type\":\"{media}\",\"release_date\":\"01.01.2024\",\"vote_average\":7.0," +
+            $"\"torrent\":[{{\"name\":\"Feed {media} {i}\",\"date\":\"10.12.2026\"}}]}}"));
+        return "{\"items\":[" + rows + "]}";
+    }
+
+    const string libertyCatalog = """
+        {"data":[{
+          "id":90001,
+          "type":{"value":"TV"},
+          "year":2024,
+          "name":{"main":"Проверяемый тайтл","english":"Verify Candidate","alternative":null},
+          "shikimori":{"id":9001,"rating":8.1},
+          "poster":{"preview":"/storage/releases/posters/90001/poster.jpg"},
+          "description":"Описание",
+          "episodes_total":2,
+          "is_blocked_by_geo":false,
+          "is_blocked_by_copyrights":false,
+          "age_rating":{"is_adult":false},
+          "genres":[{"name":"Драма"}]
+        }],"meta":{"pagination":{"current_page":1,"total_pages":1}}}
+        """;
+    const string shikiList = """
+        [
+          {"id":9101,"name":"Verified Fallback","russian":"Проверенный резерв",
+           "image":{"original":"/system/animes/original/9101.jpg"},"kind":"tv","score":"8.4",
+           "status":"released","aired_on":"2024-01-01","released_on":"2024-03-31",
+           "episodes":2,"episodes_aired":2,"description":"Описание"},
+          {"id":9102,"name":"Unvoiced Fallback","russian":"Без озвучки",
+           "image":{"original":"/system/animes/original/9102.jpg"},"kind":"tv","score":"7.1",
+           "status":"released","aired_on":"2024-01-01","released_on":"2024-03-31",
+           "episodes":2,"episodes_aired":2,"description":"Описание"}
+        ]
+        """;
+    const string shikiSeriesVerified = """{"data":[{"id":7101,"myAnimeListId":9101,"year":2024,"type":"tv","isActive":1,"isHentai":0}]}""";
+    const string shikiSeriesEmpty = """{"data":[]}""";
+    const string shikiTranslationsVerified = """
+        {"data":[
+          {"seriesId":7101,"type":"voiceRu","typeLang":"ru","typeKind":"voice","isActive":1,"episodeId":101,
+           "series":{"id":7101,"myAnimeListId":9101,"year":2024,"type":"tv","isActive":1,"isHentai":0},
+           "episode":{"id":101,"seriesId":7101,"isActive":1,"episodeType":"tv","episodeInt":1}},
+          {"seriesId":7101,"type":"voiceRu","typeLang":"ru","typeKind":"voice","isActive":1,"episodeId":102,
+           "series":{"id":7101,"myAnimeListId":9101,"year":2024,"type":"tv","isActive":1,"isHentai":0},
+           "episode":{"id":102,"seriesId":7101,"isActive":1,"episodeType":"tv","episodeInt":2}}
+        ]}
+        """;
+    List<string> calls = new();
+    int zonaSearchCalls = 0;
+    int libertyVerifyCalls = 0;
+    int shikiListCalls = 0;
+    int shikiTranslationCalls = 0;
+    CatalogHttp.NetworkOverride = async (url, _, ct) =>
+    {
+        calls.Add(url);
+        if (url.StartsWith(ZonaCatalog.Base, StringComparison.Ordinal))
+        {
+            if (url.StartsWith(ZonaCatalog.Base + "/search/", StringComparison.Ordinal))
+                Interlocked.Increment(ref zonaSearchCalls);
+            await Task.Delay(250, ct).ConfigureAwait(false);
+            throw new IOException("zona unavailable");
+        }
+        if (url == "https://releases.yourok.ru/releases/movies_id.json") return FeedFixture("movie", 0, 24);
+        if (url == "https://releases.yourok.ru/releases/tv_id.json") return FeedFixture("tv", 10000, 24);
+        if (url.StartsWith("https://aniliberty.top/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
+            return libertyCatalog;
+        if (url.StartsWith("https://aniliberty.top/api/v1/anime/releases/list?ids=", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref libertyVerifyCalls);
+            throw new IOException("liberty verification response missing");
+        }
+        if (url.StartsWith("https://shikimori.io/api/animes?order=popularity&kind=tv&", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref shikiListCalls);
+            return shikiList;
+        }
+        if (url == "https://smotret-anime.org/api/series?myAnimeListId=9101&isHentai=0&limit=2")
+            return shikiSeriesVerified;
+        if (url == "https://smotret-anime.org/api/series?myAnimeListId=9102&isHentai=0&limit=2")
+            return shikiSeriesEmpty;
+        if (url == "https://smotret-anime.org/api/translations?type=voiceRu&seriesId=7101&limit=20")
+        {
+            Interlocked.Increment(ref shikiTranslationCalls);
+            return shikiTranslationsVerified;
+        }
+        if (url == "https://shikimori.io/api/animes/9101")
+            return """{"id":9101,"genres":[{"russian":"Драма","name":"Drama"}]}""";
+        throw new IOException("unexpected URL " + url);
+    };
+    try
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        CatalogPage home = await CatalogService.LoadPageAsync("home", "", 1, new CatalogFilter(), CancellationToken.None);
+        sw.Stop();
+        Assert(home.Items.Count == 1, "home fallback count: " + home.Items.Count + " in " + sw.ElapsedMilliseconds + "ms");
+        Film film = home.Items[0];
+        Assert(film.Id == "anime-9101" && film.Anime && film.Liberty == 0 && film.Shiki == 9101,
+            "home fallback binding: " + film.Id);
+        Assert(film.Title == "Проверенный резерв" &&
+               film.Poster == "https://shikimori.io/system/animes/original/9101.jpg",
+            "home fallback metadata: " + film.Title + " / " + film.Poster);
+        Assert(film.Genres.Contains("Драма") && (film.Countries?.Length ?? 0) == 0,
+            "home fallback metadata or unknown country leaked");
+        Assert(libertyVerifyCalls == 1, "AniLiberty verification was not attempted: " + libertyVerifyCalls);
+        Assert(shikiListCalls == 1 && shikiTranslationCalls == 1,
+            "Shikimori Russian voice check calls: list=" + shikiListCalls + ", voice=" + shikiTranslationCalls);
+        Assert(zonaSearchCalls <= 12, "feed retried dead Zona host: " + zonaSearchCalls);
+        Assert(sw.ElapsedMilliseconds < 1500, "cold home fallback took too long: " + sw.ElapsedMilliseconds + "ms");
+        Assert(home.HasMore, "partial home page must stay retryable");
+
+        sw.Restart();
+        CatalogPage page2 = await CatalogService.LoadPageAsync("home", "", 2, new CatalogFilter(), CancellationToken.None);
+        sw.Stop();
+        Assert(page2.Items.Count == 1 && page2.Items[0].Id == "anime-9101",
+            "home fallback page 2 count: " + page2.Items.Count);
+        Assert(calls.Any(url => url.StartsWith("https://shikimori.io/api/animes?order=popularity&kind=tv&", StringComparison.Ordinal) &&
+                                url.Contains("page=2", StringComparison.Ordinal)),
+            "home fallback page 2 did not request provider page 2");
+        Assert(sw.ElapsedMilliseconds < 1500, "home fallback page 2 took too long: " + sw.ElapsedMilliseconds + "ms");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        ZonaCatalog.ClearMemory();
+        ShikimoriCatalog.ClearMemory();
+        AniLibertyCatalog.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("home uses AniLiberty without fallback and keeps empty filter empty", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-home-primary-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    CatalogReleaseFeed.ClearMemory();
+    ZonaCatalog.ClearMemory();
+    ShikimoriCatalog.ClearMemory();
+    AniLibertyCatalog.ClearMemory();
+
+    const string libertyCatalog = """
+        {"data":[{
+          "id":90001,
+          "type":{"value":"TV"},
+          "year":2024,
+          "name":{"main":"Проверяемый тайтл","english":"Verify Candidate","alternative":null},
+          "shikimori":{"id":9001,"rating":8.1},
+          "poster":{"preview":"/storage/releases/posters/90001/poster.jpg"},
+          "description":"Описание",
+          "episodes_total":2,
+          "is_blocked_by_geo":false,
+          "is_blocked_by_copyrights":false,
+          "age_rating":{"is_adult":false},
+          "genres":[{"name":"Драма"}]
+        }],"meta":{"pagination":{"current_page":1,"total_pages":1}}}
+        """;
+    const string libertyRelease = """
+        {"data":[{
+          "id":90001,
+          "genres":[{"name":"Драма"}],
+          "members":[{"role":{"value":"voicing"}}],
+          "episodes":[
+            {"release_id":90001,"ordinal":1,"hls_1080":"https://cache.libria.fun/videos/media/ts/90001/1/1080/a.m3u8"},
+            {"release_id":90001,"ordinal":2,"hls_1080":"https://cache.libria.fun/videos/media/ts/90001/2/1080/b.m3u8"}
+          ]
+        }]}
+        """;
+    int shikiCalls = 0;
+    bool zonaListEmpty = false;
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        if (url.StartsWith("https://shikimori.io", StringComparison.Ordinal) ||
+            url.StartsWith("https://smotret-anime.org", StringComparison.Ordinal))
+        {
+            Interlocked.Increment(ref shikiCalls);
+            throw new IOException("fallback must not run");
+        }
+        if (url.StartsWith(ZonaCatalog.Base, StringComparison.Ordinal))
+        {
+            if (zonaListEmpty)
+                return Task.FromResult("<div class=\"pagination\"></div>");
+            throw new IOException("zona unavailable");
+        }
+        if (url == "https://releases.yourok.ru/releases/movies_id.json" ||
+            url == "https://releases.yourok.ru/releases/tv_id.json")
+            return Task.FromResult("""{"items":[]}""");
+        if (url.StartsWith("https://aniliberty.top/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
+            return Task.FromResult(libertyCatalog);
+        if (url.StartsWith("https://aniliberty.top/api/v1/anime/releases/list?ids=", StringComparison.Ordinal))
+            return Task.FromResult(libertyRelease);
+        throw new IOException("unexpected URL " + url);
+    };
+    try
+    {
+        CatalogPage home = await CatalogService.LoadPageAsync("home", "", 1, new CatalogFilter(), CancellationToken.None);
+        Assert(home.Items.Count == 1 && home.Items[0].Id == "anime-9001" &&
+               home.Items[0].Liberty == 90001 && home.Items[0].Shiki == 9001,
+            "primary AniLiberty home item missing: " + home.Items.Count);
+        Assert(shikiCalls == 0, "Shikimori fallback called on healthy AniLiberty: " + shikiCalls);
+
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        ZonaCatalog.ClearMemory();
+        zonaListEmpty = true;
+        CatalogPage filtered = await CatalogService.LoadPageAsync(
+            "home", "", 1, new CatalogFilter { Rating = 10 }, CancellationToken.None);
+        Assert(filtered.Items.Count == 0, "empty home filter returned items: " + filtered.Items.Count);
+        Assert(!filtered.HasMore, "empty confirmed home filter must not claim more pages");
+        Assert(shikiCalls == 0, "Shikimori fallback called for empty primary filter result: " + shikiCalls);
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        ZonaCatalog.ClearMemory();
+        ShikimoriCatalog.ClearMemory();
+        AniLibertyCatalog.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+await Check("total home outage still throws instead of returning empty", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-home-outage-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    CatalogReleaseFeed.ClearMemory();
+    ZonaCatalog.ClearMemory();
+    ShikimoriCatalog.ClearMemory();
+    AniLibertyCatalog.ClearMemory();
+    CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline simulation");
+    try
+    {
+        bool failed = false;
+        try { await CatalogService.LoadPageAsync("home", "", 1, new CatalogFilter(), CancellationToken.None); }
+        catch (IOException) { failed = true; }
+        Assert(failed, "total home network failure must throw");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogService.ClearMemory();
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        ZonaCatalog.ClearMemory();
+        ShikimoriCatalog.ClearMemory();
+        AniLibertyCatalog.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
+    }
+});
+
+if (offline)
+{
+    CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline simulation");
+    foreach (string section in new[] { "home", "movies", "series", "anime" })
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        IReadOnlyList<Film> rows = await CatalogService.LoadAsync(section, "", CancellationToken.None);
+        sw.Stop();
+        Console.WriteLine($"OFFLINE {section}: {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
+        Assert(rows.Count > 0, "offline section is empty: " + section);
+        Assert(rows.All(f => !string.IsNullOrEmpty(f.Poster)), "offline rows lost posters");
+    }
+    IReadOnlyList<Film> searchOffline = await CatalogService.LoadAsync("search", "MobLand", CancellationToken.None);
+    Console.WriteLine($"OFFLINE search 'MobLand': {searchOffline.Count} rows");
+    Assert(searchOffline.Count > 0 && searchOffline[0].Original == "MobLand", "offline search failed");
+    CatalogHttp.NetworkOverride = null;
+    return failures == 0 ? 0 : 1;
+}
+
+if (live)
+{
+    DateTime started = DateTime.UtcNow;
+    HashSet<string> imageUrls = new(StringComparer.Ordinal);
+    foreach (string section in new[] { "home", "movies", "series", "anime" })
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        IReadOnlyList<Film> rows = await CatalogService.LoadAsync(section, "", CancellationToken.None);
+        sw.Stop();
+        Console.WriteLine($"LIVE {section}: {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
+        Assert(rows.Count >= 12, "too few rows in " + section);
+        Assert(rows.All(f => !string.IsNullOrEmpty(f.Poster) && CatalogText.IsAllowedImageUrl(f.Poster)), "bad poster in " + section);
+        Assert(rows.All(f => !string.IsNullOrEmpty(f.Backdrop) && CatalogText.IsAllowedImageUrl(f.Backdrop)), "bad backdrop in " + section);
+        Assert(rows.Select(f => f.Id).Distinct().Count() == rows.Count, "duplicate ids in " + section);
+        Assert(rows.Select(f => (f.Series ? "s:" : "m:") + f.Year + ":" + CatalogText.Normalized(f.Title)).Distinct().Count() == rows.Count, "duplicate title keys in " + section);
+        Assert(rows.All(f => f.Year is >= 1900 and <= 2100 && f.Title.Length > 0 && f.Rating is >= 0 and <= 10), "bad fields in " + section);
+        Assert(rows.All(f => !(f.Id + f.Title + f.Original + f.Overview + f.Poster + f.Backdrop).Contains("m3u8", StringComparison.OrdinalIgnoreCase)), "playback url leaked in " + section);
+        if (section == "anime")
+        {
+            Assert(rows.All(f => f.Anime && f.Liberty > 0 && f.Episodes > 0 && f.Shiki >= 0), "anime bindings incomplete");
+            Assert(rows.All(f => f.Series
+                ? f.Season >= 1 && f.Episodes >= 2 && (f.Shiki > 0 ? f.Id == "anime-" + f.Shiki : f.Id == "anime-lib-" + f.Liberty)
+                : f.Season == 0 && f.Episodes == 1 && f.Id == "anime-lib-" + f.Liberty), "anime type/season/episodes/id shape");
+            Assert(rows.All(f => (f.Countries?.Length ?? 0) == 0), "anime live rows invented a country");
+        }
+        else if (section is "movies" or "series")
+        {
+            Assert(rows.All(f => !f.Anime && f.Liberty == 0 && f.Shiki == 0), "non-anime ids leaked into " + section);
+        }
+        else
+        {
+            Assert(rows.All(f => f.Anime ? f.Liberty > 0 && f.Poster.Length > 0 : !f.Anime && f.Liberty == 0 && f.Shiki == 0), "mixed home bindings");
+        }
+        if (section == "anime")
+        {
+            Assert(rows.All(f => f.Original.Length > 0), "missing anime original title");
+        }
+        else if (section is "home" or "movies")
+        {
+            Assert(rows.Count(f => f.Original.Length > 0) >= rows.Count / 2, "missing original titles in " + section);
+        }
+        if (section == "series")
+        {
+            Assert(rows.Where(f => f.Id.StartsWith("zona/", StringComparison.Ordinal)).All(f => f.Episodes > 0), "series episodes missing");
+        }
+        foreach (Film f in rows) { imageUrls.Add(f.Poster); imageUrls.Add(f.Backdrop); }
+        foreach (Film f in rows.Take(5))
+            Console.WriteLine($"  {f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} r={f.Rating:F1}");
+        Stopwatch sw2 = Stopwatch.StartNew();
+        IReadOnlyList<Film> again = await CatalogService.LoadAsync(section, "", CancellationToken.None);
+        sw2.Stop();
+        Assert(again.Count == rows.Count && sw2.ElapsedMilliseconds < 1000, "memory cache miss in " + section);
+        Console.WriteLine($"  cached re-load: {again.Count} rows in {sw2.ElapsedMilliseconds} ms");
+    }
+    foreach (string query in new[] { "Тетрадь смерти", "Натиск", "MobLand", "1917", "Человек-паук 2026", "Атака титанов", "Fool Night", "Тайный дневник Верити 2026" })
+    {
+        Stopwatch sw = Stopwatch.StartNew();
+        IReadOnlyList<Film> rows = await CatalogService.LoadAsync("search", query, CancellationToken.None);
+        sw.Stop();
+        Console.WriteLine($"LIVE search '{query}': {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
+        Assert(rows.Count > 0, "search returned nothing for " + query);
+        Assert(rows.Select(f => f.Id).Distinct().Count() == rows.Count, "duplicate ids in search " + query);
+        Assert(rows.All(f => CatalogText.IsAllowedImageUrl(f.Poster) || f.Poster.Length == 0), "bad poster in search " + query);
+        Assert(rows.All(f => CatalogText.IsAllowedImageUrl(f.Backdrop) || f.Backdrop.Length == 0), "bad backdrop in search " + query);
+        Assert(rows.Where(f => f.Anime).All(f => (f.Countries?.Length ?? 0) == 0), "anime search invented a country for " + query);
+        foreach (Film f in rows.Take(5))
+            Console.WriteLine($"  {f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} | P={(f.Poster.Length > 0)} B={(f.Backdrop.Length > 0)}");
+        foreach (Film f in rows) { if (f.Poster.Length > 0) imageUrls.Add(f.Poster); if (f.Backdrop.Length > 0) imageUrls.Add(f.Backdrop); }
+    }
+    // Verify every unique artwork URL really resolves to an image.
+    using HttpClient images = new() { Timeout = TimeSpan.FromSeconds(12) };
+    images.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36");
+    int badImages = 0, checkedImages = 0;
+    using SemaphoreSlim gate = new(12, 12);
+    await Task.WhenAll(imageUrls.Select(async url =>
+    {
+        await gate.WaitAsync();
+        try
+        {
+            using HttpRequestMessage request = new(HttpMethod.Head, url);
+            using HttpResponseMessage response = await images.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            string type = response.Content.Headers.ContentType?.MediaType ?? "";
+            long? length = response.Content.Headers.ContentLength;
+            bool okType = type.Length == 0 || type.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+            if (!response.IsSuccessStatusCode || !okType || (length.HasValue && length.Value <= 200))
+            {
+                Interlocked.Increment(ref badImages);
+                Console.WriteLine($"  BAD IMAGE {(int)response.StatusCode} type='{type}' len={length} {url}");
+            }
+            Interlocked.Increment(ref checkedImages);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Increment(ref badImages);
+            Console.WriteLine($"  BAD IMAGE ERROR {ex.Message} {url}");
+        }
+        finally { gate.Release(); }
+    }));
+    Console.WriteLine($"LIVE images checked: {checkedImages}, bad: {badImages}");
+    Assert(badImages == 0, "some artwork URLs are broken");
+    Console.WriteLine($"total live time {(DateTime.UtcNow - started).TotalSeconds:F1} s");
+    return failures == 0 ? 0 : 1;
+}
+
+return failures == 0 ? 0 : 1;

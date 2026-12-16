@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"errors"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,38 +20,22 @@ type episodeRange struct{ first, last, start, end int }
 
 var (
 	episodeChars = strings.NewReplacer("_", " ", ":", " ", ".", " ", "(", " ", ")", " ", "[", " ", "]", " ", "/", " ", "\\", " ", "–", "-", "—", "-")
-	seasonFirst  = regexp.MustCompile(`(?:сезон[ыа]?|seasons?)\s*([0-9]+)`)
-	seasonAfter  = regexp.MustCompile(`(^|[ ,])(\d{1,3})\s+(?:сезон(?:а|ов)?|seasons?)`)
-	episodeAfter = regexp.MustCompile(`(^|[ ,])(\d+)\s+(?:сери[ияй]|эпизод[ыа]?)`)
 	episodeFirst = regexp.MustCompile(`(?:сери[ияй]|эпизод[ыа]?|episodes?)\s*(\d+)`)
-	pair         = regexp.MustCompile(`(^|[ ,])(\d{1,2})[xх](\d{1,3})(?:$|[ ,])`)
-	sequence     = regexp.MustCompile(`(?:^|[\s,-])s\s*(\d+)(?:\s*-\s*s?(\d+))?(?:[\s,-]*e\s*(\d+)(?:\s*-\s*e?(\d+))?)?(?:$|[^0-9a-z])`)
-	episodeOnly  = regexp.MustCompile(`(?:^|[ ,])e\s*(\d+)(?:$|[ ,\-])`)
 	episodeSpan  = regexp.MustCompile(`(?:^|[ ,])e\s*(\d+)(?:\s*-\s*e?(\d+))?(?:$|[ ,])`)
 	yearPattern  = regexp.MustCompile(`(?:18|19|20)\d{2}`)
 	partBreak    = regexp.MustCompile(`[/|]`)
-	titleTail    = regexp.MustCompile(`^(?:s\d+(?:e\d+)?|e\d+|(?:18|19|20)\d{2}|сезон[ыа]?|seasons?|\d{1,2}[xх]\d+|\d{1,3} сезон)(?:$| )`)
-	serialLabel  = regexp.MustCompile(`(?:^| )(?:сезон[ыа]?|сериал|серии|серия|e\d+|season)(?:$| )`)
+	titleTail    = regexp.MustCompile(`^(?:s\d+(?:e\d+)?|e\d+|ep\s*\d+(?:v\d+)?|episode\s*\d+|(?:18|19|20)\d{2}|сезон[ыа]?|seasons?|\d{1,2}[xх]\d+|\d{1,3} сезон)(?:$| )`)
+	serialLabel  = regexp.MustCompile(`(?:^| )(?:сезон[ыа]?|сериал|серии|серия|e\d+|ep\s*\d+|episode\s*\d+|season)(?:$| )`)
 )
 
 func parseRange(s string) episodeRange {
-	s = episodeChars.Replace(strings.ToLower(s))
-	s = seasonAfter.ReplaceAllString(s, "${1}s$2")
-	s = seasonFirst.ReplaceAllString(s, "s$1")
-	s = episodeAfter.ReplaceAllString(s, "${1}e$2")
-	s = episodeFirst.ReplaceAllString(s, "e$1")
-	s = pair.ReplaceAllString(s, "${1}s${2}e$3 ")
-	m := sequence.FindStringSubmatch(s)
-	if m == nil {
+	all := parseTextMarks(s)
+	if all.conflict || !all.seasonKnown {
 		return episodeRange{}
 	}
-	n := func(i int) int { v, _ := strconv.Atoi(m[i]); return v }
-	out := episodeRange{n(1), n(2), n(3), n(4)}
-	if out.last == 0 {
-		out.last = out.first
-	}
-	if out.end == 0 {
-		out.end = out.start
+	out := episodeRange{first: all.seasonFirst, last: all.seasonLast}
+	if all.episodeKnown {
+		out.start, out.end = all.episodeFirst, all.episodeLast
 	}
 	return out
 }
@@ -109,7 +92,14 @@ func (r release) matchesTitle(q Query) (episodeRange, bool) {
 			return episodeRange{}, false
 		}
 	}
-	pack := parseRange(r.Title)
+	all := parseTextMarks(r.Title)
+	pack := episodeRange{}
+	if all.seasonKnown {
+		pack.first, pack.last = all.seasonFirst, all.seasonLast
+	}
+	if all.episodeKnown {
+		pack.start, pack.end = all.episodeFirst, all.episodeLast
+	}
 	if q.Season == 0 {
 		return pack, pack.first == 0 && len(r.Info.Seasons) == 0 && !serialLabel.MatchString(words(r.Title))
 	}
@@ -121,12 +111,14 @@ func (r release) matchesTitle(q Query) (episodeRange, bool) {
 			pack.first = slices.Min(r.Info.Seasons)
 			pack.last = slices.Max(r.Info.Seasons)
 			// A season supplied by the catalog must not mask a conflicting episode in the title.
-			title := episodeChars.Replace(strings.ToLower(r.Title))
-			if span := episodeSpan.FindStringSubmatch(episodeFirst.ReplaceAllString(title, "e$1")); span != nil {
-				pack.start, _ = strconv.Atoi(span[1])
-				pack.end = pack.start
-				if span[2] != "" {
-					pack.end, _ = strconv.Atoi(span[2])
+			if pack.start == 0 {
+				title := episodeChars.Replace(strings.ToLower(r.Title))
+				if span := episodeSpan.FindStringSubmatch(episodeFirst.ReplaceAllString(title, "e$1")); span != nil {
+					pack.start, _ = strconv.Atoi(span[1])
+					pack.end = pack.start
+					if span[2] != "" {
+						pack.end, _ = strconv.Atoi(span[2])
+					}
 				}
 			}
 		}
@@ -148,44 +140,7 @@ func (r release) matchesTitle(q Query) (episodeRange, bool) {
 var (
 	errSelection = errors.New("нет однозначного видеофайла")
 	videoExt     = regexp.MustCompile(`(?i)\.(?:mkv|mp4|avi|m4v|webm|mov|ts|m2ts|mpg|mpeg)$`)
-	extra        = regexp.MustCompile(`(?:^| )(?:трейлер|sample|сэмпл|trailer|extras?|бонус|образец)(?: |$)`)
-	numberPrefix = regexp.MustCompile(`^(?:(?:e|серия|эпизод|episode)\s*)?(\d{1,3})(?:$| )`)
 )
-
-func fileEpisode(name string, q Query, pack episodeRange, single bool) bool {
-	base := strings.TrimSuffix(path.Base(name), path.Ext(name))
-	if q.Anime && animeExtra.MatchString(words(name)) {
-		return false
-	}
-	folder := parseRange(path.Dir(name))
-	if folder.first != 0 && !folder.includes(q) {
-		return false
-	}
-	if own := parseRange(base); own.first != 0 {
-		return own.first == q.Season && own.first == own.last && own.start == q.Episode && own.start == own.end
-	}
-	if folder.first != 0 {
-		pack = folder
-	}
-	if pack.first != q.Season || pack.last != q.Season {
-		return false
-	}
-	if q.Anime {
-		if n := animeNumber(base, q); n != 0 {
-			return n == q.Episode
-		}
-	}
-	normalized := words(base)
-	m := numberPrefix.FindStringSubmatch(normalized)
-	if m == nil {
-		m = episodeOnly.FindStringSubmatch(normalized)
-	}
-	if m != nil {
-		n, _ := strconv.Atoi(m[1])
-		return n == q.Episode
-	}
-	return single && pack.start == q.Episode && pack.end == q.Episode
-}
 
 // Select returns a zero-based file index. Never guess from file order.
 func Select(paths []string, sizes []int64, q Query, row Result) (int, error) {
@@ -194,27 +149,58 @@ func Select(paths []string, sizes []int64, q Query, row Result) (int, error) {
 	}
 	var files []int
 	for i, name := range paths {
-		if sizes[i] > 0 && videoExt.MatchString(name) && !extra.MatchString(words(name)) {
+		if validVideoFile(name, sizes[i], q) {
 			files = append(files, i)
 		}
 	}
 	chosen := -1
-	pack := episodeRange{row.FirstSeason, row.LastSeason, row.FirstEpisode, row.LastEpisode}
 	for _, i := range files {
 		name := strings.ReplaceAll(paths[i], "\\", "/")
-		if q.Season == 0 && parseRange(name).first != 0 {
-			return -1, errSelection
-		}
-		if q.Season > 0 && !fileEpisode(name, q, pack, len(files) == 1) {
+		decision := classifyVideo(name, q, row)
+		if decision.state == videoReject {
 			continue
 		}
-		if chosen >= 0 {
-			return -1, errSelection
+		matched := false
+		if q.Season == 0 {
+			matched = true
+		} else if decision.state == videoMatch {
+			matched = true
+		} else if decision.state == videoUnrecognized && len(files) == 1 && !decision.marked &&
+			row.FirstSeason == q.Season && row.LastSeason == q.Season &&
+			row.FirstEpisode == q.Episode && row.LastEpisode == q.Episode {
+			matched = true
 		}
-		chosen = i
+		if matched {
+			if chosen >= 0 {
+				return -1, errSelection
+			}
+			chosen = i
+		}
 	}
 	if chosen < 0 {
 		return -1, errSelection
 	}
 	return chosen, nil
+}
+
+// VideoCandidates returns zero-based indices of safe, non-bonus video files
+// that may be offered for manual selection when Select finds no unique match.
+// Unrecognized files stay available, while explicit foreign seasons/episodes
+// and conflicting markers are excluded.
+func VideoCandidates(paths []string, sizes []int64, q Query, row Result) []int {
+	if len(paths) != len(sizes) || !q.valid() {
+		return nil
+	}
+	var out []int
+	for i, name := range paths {
+		if !validVideoFile(name, sizes[i], q) {
+			continue
+		}
+		normalized := strings.ReplaceAll(name, "\\", "/")
+		if classifyVideo(normalized, q, row).state == videoReject {
+			continue
+		}
+		out = append(out, i)
+	}
+	return out
 }

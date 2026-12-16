@@ -1,0 +1,405 @@
+<Window x:Class="Vesper.DownloadsWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Vesper"
+        Title="Vesper — Загрузки"
+        Width="600"
+        Height="520"
+        WindowStartupLocation="CenterOwner"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        FontFamily="{DynamicResource OnestFont}"
+        FontSize="14.5"
+        Foreground="#E8E9EB"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        PreviewKeyDown="Window_PreviewKeyDown">
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="PanelDeepBrush" Color="#161719" />
+        <SolidColorBrush x:Key="PanelBrush" Color="#1D1E20" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#C1C4CB" />
+        <SolidColorBrush x:Key="CaptionBrush" Color="#989DA6" />
+        <SolidColorBrush x:Key="MilkBrush" Color="#E8E9EB" />
+        <SolidColorBrush x:Key="PaperBrush" Color="#F9F8F5" />
+        <SolidColorBrush x:Key="FocusBrush" Color="#BCDCFF" />
+        <SolidColorBrush x:Key="ApricotBrush" Color="#FFBD76" />
+
+        <LinearGradientBrush x:Key="WarmButtonBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#FFD6A0" Offset="0" />
+            <GradientStop Color="#FFB367" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="WarmButtonHoverBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#FFE3BC" Offset="0" />
+            <GradientStop Color="#FFC486" Offset="1" />
+        </LinearGradientBrush>
+        <LinearGradientBrush x:Key="WarmButtonPressedBrush" StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#F5C48A" Offset="0" />
+            <GradientStop Color="#F2A75B" Offset="1" />
+        </LinearGradientBrush>
+
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <local:DownloadProgressWidthConverter x:Key="ProgressWidth" />
+
+        <Style x:Key="WindowCloseButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+            <Setter Property="Background" Value="#222428" />
+            <Setter Property="BorderBrush" Value="#26FFFFFF" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="18"
+                                Width="{TemplateBinding Width}" Height="{TemplateBinding Height}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#33363B" />
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#55FFFFFF" />
+                                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#1F2124" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource FocusBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RowActionButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+            <Setter Property="Background" Value="#2B2C30" />
+            <Setter Property="BorderBrush" Value="#33FFFFFF" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
+                                Padding="{TemplateBinding Padding}" Height="{TemplateBinding Height}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#373A3F" />
+                                <Setter TargetName="Root" Property="BorderBrush" Value="#55FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#232529" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource FocusBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RowPrimaryButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Foreground" Value="#1B150F" />
+            <Setter Property="Background" Value="{StaticResource WarmButtonBrush}" />
+            <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="Transparent"
+                                BorderThickness="2" CornerRadius="7" Padding="{TemplateBinding Padding}"
+                                Height="{TemplateBinding Height}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource WarmButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource WarmButtonPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource FocusBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type ToolTip}">
+            <Setter Property="Background" Value="#2A2C30" />
+            <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="#3AFFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="HasDropShadow" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToolTip}">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ScrollPageButtonStyle" TargetType="{x:Type RepeatButton}">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type RepeatButton}">
+                        <Border Background="Transparent" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ScrollThumbStyle" TargetType="{x:Type Thumb}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Thumb}">
+                        <Border x:Name="ThumbBorder" Background="#3D4147" CornerRadius="4" Margin="2" />
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ThumbBorder" Property="Background" Value="#5B6068" />
+                            </Trigger>
+                            <Trigger Property="IsDragging" Value="True">
+                                <Setter TargetName="ThumbBorder" Property="Background" Value="#7B828C" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Width" Value="10" />
+            <Setter Property="MinWidth" Value="10" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                        <Grid Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource ScrollPageButtonStyle}" />
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}" Style="{StaticResource ScrollPageButtonStyle}" />
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Style="{StaticResource ScrollThumbStyle}" />
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Border Background="{StaticResource PanelBrush}" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="18">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity="0.55" Color="#000000" />
+            </Border.Effect>
+            <Grid Margin="22,20,22,18">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Background="Transparent" MouseLeftButtonDown="Header_MouseLeftButtonDown">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Background="Transparent">
+                        <TextBlock Text="ЗАГРУЗКИ" Foreground="{StaticResource ApricotBrush}"
+                                   FontSize="12.5" FontWeight="SemiBold" />
+                        <TextBlock Text="Сохранённые видео" Foreground="{StaticResource PaperBrush}"
+                                   FontSize="22" FontWeight="Bold" Margin="0,5,0,0" />
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="CloseButton" Style="{StaticResource WindowCloseButtonStyle}"
+                            Click="Close_Click" ToolTip="Скрыть окно (Esc)"
+                            AutomationProperties.Name="Скрыть окно загрузок"
+                            VerticalAlignment="Top" Margin="14,0,0,0">
+                        <Path Data="M6 6 L18 18 M18 6 L6 18"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                              StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Width="13" Height="13" Stretch="Uniform" />
+                    </Button>
+                </Grid>
+
+                <StackPanel Grid.Row="1" Margin="0,14,0,14">
+                    <Border Height="1" Background="#1FFFFFFF" Margin="0,0,0,12" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                            <TextBlock Text="Папка для новых загрузок" FontSize="12.5"
+                                       Foreground="{StaticResource CaptionBrush}" />
+                            <TextBlock x:Name="DirectoryPath" FontSize="14" FontWeight="Medium" Margin="0,3,0,0"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                        </StackPanel>
+                        <Button x:Name="ResetDirectoryButton" Grid.Column="1" Content="По умолчанию"
+                                Style="{StaticResource RowActionButtonStyle}" Margin="0,0,8,0"
+                                AutomationProperties.Name="Вернуть стандартную папку загрузок"
+                                Click="ResetDirectory_Click" />
+                        <Button x:Name="ChooseDirectoryButton" Grid.Column="2" Content="Изменить…"
+                                Style="{StaticResource RowPrimaryButtonStyle}"
+                                AutomationProperties.Name="Изменить папку загрузок"
+                                Click="ChooseDirectory_Click" />
+                    </Grid>
+                    <TextBlock x:Name="DirectoryError" Foreground="#FF8E84" FontSize="12.5"
+                               Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+
+                <Border Grid.Row="2" Background="{StaticResource PanelDeepBrush}" BorderBrush="#1FFFFFFF"
+                        BorderThickness="1" CornerRadius="12" Padding="4">
+                    <Grid>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Padding="0,0,2,0" Focusable="False">
+                            <ItemsControl x:Name="DownloadsList" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#1A1C1F" BorderBrush="#1FFFFFFF" BorderThickness="1"
+                                                CornerRadius="10" Padding="14,12" Margin="4,4,4,4"
+                                                ToolTip="{Binding ToolTipText}">
+                                            <StackPanel>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Title}" Foreground="{StaticResource PaperBrush}"
+                                                               FontSize="15" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding Subtitle}" Foreground="{StaticResource CaptionBrush}"
+                                                               FontSize="12.5" FontWeight="Medium" Margin="0,3,0,0"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+
+                                                <Grid x:Name="TrackBar" Height="4" Margin="0,10,0,0" ClipToBounds="True"
+                                                      Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}">
+                                                    <Border Background="#2B2C30" CornerRadius="2" />
+                                                    <Border HorizontalAlignment="Left" Background="{StaticResource WarmButtonBrush}"
+                                                            CornerRadius="2">
+                                                        <Border.Width>
+                                                            <MultiBinding Converter="{StaticResource ProgressWidth}">
+                                                                <Binding Path="ProgressPercent" />
+                                                                <Binding ElementName="TrackBar" Path="ActualWidth" />
+                                                            </MultiBinding>
+                                                        </Border.Width>
+                                                    </Border>
+                                                    <Border x:Name="IndeterminateBar" Width="72" HorizontalAlignment="Left"
+                                                            Background="{StaticResource ApricotBrush}" CornerRadius="2" Margin="-90,0,0,0"
+                                                            Visibility="{Binding IsIndeterminate, Converter={StaticResource BoolToVis}}">
+                                                        <Border.Style>
+                                                            <Style TargetType="{x:Type Border}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsIndeterminate}" Value="True">
+                                                                        <DataTrigger.EnterActions>
+                                                                            <BeginStoryboard x:Name="SlideBar">
+                                                                                <Storyboard RepeatBehavior="Forever">
+                                                                                    <ThicknessAnimation
+                                                                                        Storyboard.TargetProperty="Margin"
+                                                                                        From="-90,0,0,0" To="560,0,0,0" Duration="0:0:1.15" />
+                                                                                </Storyboard>
+                                                                            </BeginStoryboard>
+                                                                        </DataTrigger.EnterActions>
+                                                                        <DataTrigger.ExitActions>
+                                                                            <StopStoryboard BeginStoryboardName="SlideBar" />
+                                                                        </DataTrigger.ExitActions>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                    </Border>
+                                                </Grid>
+
+                                                <Grid Margin="0,10,0,0">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="{Binding StatusText}"
+                                                               FontSize="12.5" FontWeight="Medium"
+                                                               TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="{x:Type TextBlock}">
+                                                                <Setter Property="Foreground" Value="{StaticResource CaptionBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                        <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#9CD8AB" />
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                                                        <Setter Property="Foreground" Value="#FF8E84" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Content="Отмена" Style="{StaticResource RowActionButtonStyle}"
+                                                                Click="Cancel_Click"
+                                                                Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" />
+                                                        <Button Content="Показать в папке" Style="{StaticResource RowPrimaryButtonStyle}"
+                                                                Click="Reveal_Click" Margin="8,0,0,0"
+                                                                Visibility="{Binding CanReveal, Converter={StaticResource BoolToVis}}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock x:Name="EmptyText" Text="Пока нет загрузок" Visibility="Collapsed"
+                                   Foreground="{StaticResource CaptionBrush}" FontSize="14"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20"
+                                   TextAlignment="Center" TextWrapping="Wrap" />
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
