@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Vesper</RootNamespace>
+    <AssemblyName>Vesper</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Vesper.ico</ApplicationIcon>
+    <Version>1.8.4</Version>
+    <Product>Vesper</Product>
+    <AssemblyTitle>Vesper</AssemblyTitle>
+    <Company>Vesper</Company>
+    <Description>Vesper — кинотеатр для Windows</Description>
+    <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <DebugType>embedded</DebugType>
+    <!-- Windows-сборка только x64: не копируем x86 и arm64 библиотеки LibVLC. -->
+    <VlcWindowsX64Enabled>true</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
+    <Compile Remove="Cinema/CinemaPlayerView.cs;Cinema/CinemaOptionDiscovery.cs" />
+    <InternalsVisibleTo Include="DirectTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="Onest.ttf" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Unbounded.ttf" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="LICENSE-ONEST.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="LICENSE-UNBOUNDED.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="LICENSE-LIBVLC.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="LICENSE-ENGINE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

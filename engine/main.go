@@ -25,12 +25,21 @@ type choice struct {
 	Span [4]int `json:"span"`
 }
 type request struct {
-	Op        string
-	Origin    string
-	Query     catalog.Query
-	ID        string
-	Selection *choice
+	Op              string
+	Origin          string
+	Query           catalog.Query
+	ID              string
+	Selection       *choice
+	AllowFileChoice bool `json:"allowFileChoice,omitempty"`
 }
+
+const (
+	metadataTimeout   = 47 * time.Second
+	fileChoiceTimeout = 3 * time.Minute
+	maxChoiceFiles    = 2048
+	maxChoiceReply    = 256 << 10
+	maxChoiceName     = 512
+)
 
 func selectRelease(ctx context.Context, in request) (catalog.Result, error) {
 	if cached := in.Selection; cached != nil && cached.ID == in.ID && len(cached.Key) == 40 && catalog.ReleaseID(cached.Key, in.Query) == in.ID {
@@ -77,7 +86,7 @@ func run(input io.Reader, out io.Writer) {
 		}
 		_ = reply.Encode(map[string]any{"results": results, "sources": report})
 	case "play":
-		reads := commands(ctx, scanner, cancel)
+		lines := inputLines(ctx, scanner, cancel)
 		row, err := selectRelease(ctx, in)
 		if err != nil {
 			fail(err.Error())
@@ -92,18 +101,14 @@ func run(input io.Reader, out io.Writer) {
 			return
 		}
 		defer client.Close()
-		wait, stop := context.WithTimeout(ctx, 47*time.Second)
-		reader, length, err := openMovie(wait, client, in.Query, row)
+		wait, stop := context.WithTimeout(ctx, metadataTimeout)
+		files, names, sizes, err := loadTorrent(wait, client, row)
 		stop()
 		if err != nil {
 			fail(err.Error())
 			return
 		}
-		defer reader.Close()
-		if reply.Encode(map[string]int64{"length": length}) != nil {
-			return
-		}
-		serve(ctx, reads, out, reader, length)
+		playSession(ctx, cancel, in, row, out, lines, torrentFileSource(files, names, sizes), fileChoiceTimeout)
 	default:
 		fail("generic")
 	}

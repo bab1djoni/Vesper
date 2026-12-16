@@ -1,0 +1,1259 @@
+﻿<Window x:Class="Vesper.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Vesper"
+        Title="Vesper"
+        Width="1440" Height="900" MinWidth="900" MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource InkBrush}"
+        Foreground="{StaticResource MilkBrush}"
+        FontFamily="{DynamicResource OnestFont}"
+        FontSize="14.5"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing"
+        SizeChanged="Window_SizeChanged"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewTextInput="Window_PreviewTextInput">
+
+    <Window.Resources>
+        <!-- Ячейка сетки постеров: ширина пересчитывается из ширины окна. -->
+        <Style x:Key="PosterItemContainerStyle" TargetType="{x:Type ContentPresenter}">
+            <Setter Property="Width" Value="{Binding CardWidth, RelativeSource={RelativeSource AncestorType={x:Type Window}}}" />
+        </Style>
+
+        <Style x:Key="FadeCardButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource CardMainButtonStyle}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <ContentPresenter x:Name="Content" HorizontalAlignment="Stretch" VerticalAlignment="Top" />
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Content" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Content" Property="Opacity" Value="0.82" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SeasonTabStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource TabChipStyle}">
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Padding" Value="16,0" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+        </Style>
+
+        <Style x:Key="EpisodeRangeStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource ChoiceChipStyle}">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Margin" Value="0,0,7,7" />
+        </Style>
+
+        <Style x:Key="EpisodeNumberStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource ChoiceChipStyle}">
+            <Setter Property="Width" Value="52" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+        </Style>
+
+        <Style x:Key="ManualJumpToggleStyle" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Foreground" Value="{StaticResource CaptionBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
+                                Padding="{TemplateBinding Padding}" Height="{TemplateBinding Height}" SnapsToDevicePixels="True">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path x:Name="Arrow" Data="M 5 2 L 11 8 L 5 14" Stroke="{TemplateBinding Foreground}"
+                                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" Width="10" Height="10" Stretch="Uniform"
+                                      VerticalAlignment="Center" Margin="0,0,7,0" />
+                                <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="False" />
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#12FFFFFF" />
+                                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="#12FFFFFF" />
+                                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                                <Setter TargetName="Arrow" Property="Data" Value="M 2 5 L 8 11 L 14 5" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{StaticResource FocusBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <DataTemplate x:Key="PosterCardTemplate">
+            <Grid Margin="0,0,18,26" SnapsToDevicePixels="True">
+                <Button x:Name="CardButton" Style="{StaticResource CardMainButtonStyle}"
+                        Click="PosterCard_Click" MouseEnter="PosterCard_MouseEnter"
+                        GotKeyboardFocus="PosterCard_GotKeyboardFocus" AutomationProperties.Name="{Binding Title}">
+                    <StackPanel>
+                        <Grid x:Name="PosterBox"
+                              Height="{Binding ActualWidth, RelativeSource={RelativeSource Self}, Converter={StaticResource PosterHeight}}">
+                            <local:VesperPoster local:PosterGate.Url="{Binding Poster}" Title="{Binding Title}"
+                                                DecodeWidth="360" CornerRadius="8" />
+                            <Border x:Name="HoverShade" Background="#14000000" CornerRadius="8"
+                                    Visibility="Collapsed" IsHitTestVisible="False" />
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8"
+                                    Background="#C2131415" CornerRadius="6" Padding="8,4"
+                                    Visibility="{Binding HasRating, Converter={StaticResource BoolToVis}}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M12 2 C12.7 7.6 15 9.9 20.5 10.6 C15 11.3 12.7 13.6 12 19.2 C11.3 13.6 9 11.3 3.5 10.6 C9 9.9 11.3 7.6 12 2 Z"
+                                          Fill="{StaticResource ApricotBrush}" Width="11" Height="11" Stretch="Uniform"
+                                          VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding RatingText}" Foreground="{StaticResource PaperBrush}"
+                                               FontSize="12.5" FontWeight="SemiBold" Margin="5,0,0,0" />
+                                </StackPanel>
+                            </Border>
+                            <Grid VerticalAlignment="Bottom" Margin="10,0,10,9" Height="5"
+                                  Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}">
+                                <Border Background="#73000000" CornerRadius="2.5" />
+                                <ProgressBar Style="{StaticResource ContinueProgressBarStyle}" Background="Transparent"
+                                             Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" />
+                            </Grid>
+                            <Border x:Name="FocusRing" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2.5"
+                                    CornerRadius="9" Visibility="Collapsed" IsHitTestVisible="False" />
+                        </Grid>
+                        <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold"
+                                   Foreground="{StaticResource PaperBrush}" TextWrapping="Wrap"
+                                   TextTrimming="CharacterEllipsis" Height="41" LineHeight="20"
+                                   LineStackingStrategy="BlockLineHeight" Margin="1,10,1,0" />
+                        <TextBlock Text="{Binding Subtitle}" Style="{StaticResource CaptionStyle}"
+                                   Margin="1,3,1,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Button>
+
+                <Button x:Name="FavButton" Style="{StaticResource CardFavoriteButtonStyle}"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0"
+                        Click="PosterFavorite_Click" ToolTip="{Binding FavoriteTooltip}"
+                        AutomationProperties.Name="{Binding FavoriteTooltip}">
+                    <Grid Width="16" Height="16">
+                        <Path Data="M4 1.8 H12 V14.2 L8 11.3 L4 14.2 Z" Stretch="Uniform" Width="13" Height="15"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                              StrokeThickness="1.6" StrokeLineJoin="Round" Fill="Transparent"
+                              Visibility="{Binding IsFavorite, Converter={StaticResource InverseBoolToVis}}" />
+                        <Path Data="M4 1.8 H12 V14.2 L8 11.3 L4 14.2 Z" Stretch="Uniform" Width="13" Height="15"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                              Visibility="{Binding IsFavorite, Converter={StaticResource BoolToVis}}" />
+                    </Grid>
+                </Button>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                    <Setter TargetName="FavButton" Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardButton}" Value="True">
+                    <Setter TargetName="HoverShade" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyboardFocused, ElementName=CardButton}" Value="True">
+                    <Setter TargetName="FocusRing" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <!-- Большая кнопка запуска поверх кадра превью: кликабельна вся площадь превью. -->
+        <Style x:Key="DetailPreviewButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{StaticResource WarmButtonBrush}" />
+            <Setter Property="Foreground" Value="#1B150F" />
+            <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Grid Background="Transparent" SnapsToDevicePixels="True">
+                            <Border x:Name="MotionHover" Background="#12FFFFFF" CornerRadius="12"
+                                    Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                            <Border x:Name="Pill" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    MinWidth="196" Height="56" Padding="26,0" CornerRadius="10"
+                                    Background="{TemplateBinding Background}" SnapsToDevicePixels="True">
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="22" ShadowDepth="6" Direction="270" Opacity="0.38" Color="#000000" />
+                                </Border.Effect>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                            </Border>
+                            <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2.5"
+                                    CornerRadius="12" Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource WarmButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="{StaticResource WarmButtonPressedBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FilterCheckBoxStyle" TargetType="{x:Type CheckBox}">
+            <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+            <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type CheckBox}">
+                        <Grid Background="Transparent" MinHeight="32" SnapsToDevicePixels="True">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="Box" Grid.Column="0" Width="18" Height="18" CornerRadius="4"
+                                    Background="#222428" BorderBrush="#3DFFFFFF" BorderThickness="1.5"
+                                    VerticalAlignment="Center" SnapsToDevicePixels="True">
+                                <Path x:Name="CheckMark" Data="M4 9.2 L7.6 12.8 L14 5.8" Stroke="#1B150F" StrokeThickness="2.1"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      Width="12" Height="9" Stretch="Uniform" Visibility="Collapsed"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="FocusRing" Grid.Column="0" Width="22" Height="22" CornerRadius="6" Margin="-2"
+                                    BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" Opacity="0" IsHitTestVisible="False" />
+                            <ContentPresenter Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{StaticResource ApricotBrush}" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource ApricotBrush}" />
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource ApricotBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="FocusRing" Property="Opacity" Value="1" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="RootLayout">
+        <!-- Основная оболочка: сайдбар + контент. Блокируется, пока открыт оверлей. -->
+        <Grid x:Name="ShellGrid">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="216" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Боковая навигация -->
+            <Border x:Name="Sidebar" Grid.Column="0" Background="{StaticResource DrawerBrush}"
+                    BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0" Padding="16,22,16,18">
+                <DockPanel LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Top">
+                        <Grid Margin="6,2,6,24" Height="38">
+                            <Viewbox x:Name="LogoFull" Width="150" Height="38" HorizontalAlignment="Left"
+                                     VerticalAlignment="Center" Stretch="Uniform">
+                                <Canvas Width="270" Height="66">
+                                    <Path Fill="#BDE1FF" Data="M3 11 Q1 7 5.5 7 H16 Q20 7 22 11 L44 55 Q45.5 59 41 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#678FC3" Data="M21 43 L37 41 L44 55 Q46 59 41 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#FFB367" Data="M27 55 C31 55 34 47 37 41 L52 11 Q54 7 58 7 H68.5 Q73 7 71 11 L49 55 Q47 59 43 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#FFDA9D" Data="M37 3 C38.3 10.1 40 12.3 47 14 C40 15.7 38.3 18 37 25 C35.4 18 34 15.7 27 14 C34 12.3 35.4 10 37 3 Z" />
+                                    <Path Canvas.Left="82" Fill="#F9F8F5" Data="M0 13 H9.8 L20.1 42.1 L30.6 13 H40 L24.9 52 H15.2 Z" />
+                                    <Path Canvas.Left="118" Fill="#F9F8F5" Data="M29.5 40 H8.3 C9.15 44.6 12 46.5 16.4 46.5 Q21.3 46.5 24.9 43 L29 47.8 C25.7 51.1 21.3 52.9 15.6 52.9 C6.2 52.9 0 46.6 0 37.5 C0 28.7 6.4 22.1 15.1 22.1 C24.3 22.1 30 28.2 30 37.2 Q30 38.8 29.5 40 Z M8.1 34.6 H22 Q21.1 28.45 15.15 28.45 Q9.35 28.45 8.1 34.6 Z" />
+                                    <Path Canvas.Left="150" Fill="#F9F8F5" Data="M0 48.8 L3.2 42.9 Q8.1 46.7 14.3 46.7 C17.4 46.7 19 45.7 19 44.1 C19 39.05 1.4 43.2 1.4 31.7 C1.4 25.9 6.8 22.1 14.5 22.1 C19.4 22.1 23.7 23.35 26.4 25.2 L23.3 30.9 Q18.95 28.2 14.05 28.2 C11.1 28.2 9.4 29.2 9.4 30.85 C9.4 35.55 27.1 32.2 27.1 43.15 C27.1 49.05 21.8 52.9 13.8 52.9 Q5.85 52.9 0 48.8 Z" />
+                                    <Path Canvas.Left="181" Fill="#F9F8F5" Data="M0 23 H8.2 V26.8 Q12.1 22.1 18.4 22.1 C26.4 22.1 32.3 28.5 32.3 37.5 C32.3 46.6 26.4 52.9 18.4 52.9 Q12 52.9 8.5 48.7 V63 H0 Z M8.3 37.5 C8.3 42.5 11.6 45.8 16.1 45.8 C20.7 45.8 23.7 42.5 23.7 37.5 C23.7 32.5 20.7 29.2 16.1 29.2 C11.6 29.2 8.3 32.5 8.3 37.5 Z" />
+                                    <Path Canvas.Left="216" Fill="#F9F8F5" Data="M29.5 40 H8.3 C9.15 44.6 12 46.5 16.4 46.5 Q21.3 46.5 24.9 43 L29 47.8 C25.7 51.1 21.3 52.9 15.6 52.9 C6.2 52.9 0 46.6 0 37.5 C0 28.7 6.4 22.1 15.1 22.1 C24.3 22.1 30 28.2 30 37.2 Q30 38.8 29.5 40 Z M8.1 34.6 H22 Q21.1 28.45 15.15 28.45 Q9.35 28.45 8.1 34.6 Z" />
+                                    <Path Canvas.Left="250" Fill="#F9F8F5" Data="M0 23 H8.2 V28 Q11.2 22.25 19.5 22.25 V30.6 C12 30.1 8.55 33.65 8.55 40.1 V52 H0 Z" />
+                                </Canvas>
+                            </Viewbox>
+                            <Viewbox x:Name="LogoMark" Width="38" Height="36" HorizontalAlignment="Center"
+                                     VerticalAlignment="Center" Stretch="Uniform" Visibility="Collapsed">
+                                <Canvas Width="78" Height="66">
+                                    <Path Fill="#BDE1FF" Data="M3 11 Q1 7 5.5 7 H16 Q20 7 22 11 L44 55 Q45.5 59 41 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#678FC3" Data="M21 43 L37 41 L44 55 Q46 59 41 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#FFB367" Data="M27 55 C31 55 34 47 37 41 L52 11 Q54 7 58 7 H68.5 Q73 7 71 11 L49 55 Q47 59 43 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#FFDA9D" Data="M37 3 C38.3 10.1 40 12.3 47 14 C40 15.7 38.3 18 37 25 C35.4 18 34 15.7 27 14 C34 12.3 35.4 10 37 3 Z" />
+                                </Canvas>
+                            </Viewbox>
+                        </Grid>
+
+                        <RadioButton x:Name="NavHome" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
+                                     Tag="home" Checked="Nav_Checked" ToolTip="Главная">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource NavIconStyle}"
+                                      Data="M3.5 10.8 L12 3.8 L20.5 10.8 V19.5 A1.2 1.2 0 0 1 19.3 20.7 H14.7 V14.4 H9.3 V20.7 H4.7 A1.2 1.2 0 0 1 3.5 19.5 Z" />
+                                <TextBlock x:Name="NavHomeText" Text="Главная" Style="{StaticResource NavTextStyle}" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="NavMovies" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
+                                     Tag="movies" Checked="Nav_Checked" ToolTip="Фильмы">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource NavIconStyle}"
+                                      Data="M4 6.8 A1.3 1.3 0 0 1 5.3 5.5 H18.7 A1.3 1.3 0 0 1 20 6.8 V17.2 A1.3 1.3 0 0 1 18.7 18.5 H5.3 A1.3 1.3 0 0 1 4 17.2 Z M8.2 5.5 V18.5 M15.8 5.5 V18.5 M4 9.8 H8.2 M4 14.2 H8.2 M15.8 9.8 H20 M15.8 14.2 H20" />
+                                <TextBlock x:Name="NavMoviesText" Text="Фильмы" Style="{StaticResource NavTextStyle}" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="NavSeries" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
+                                     Tag="series" Checked="Nav_Checked" ToolTip="Сериалы">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource NavIconStyle}"
+                                      Data="M3.5 5.5 H20.5 V17 H3.5 Z M8.5 20.5 H15.5 M12 17 V20.5 M10 8.7 L14.8 11.2 L10 13.7 Z" />
+                                <TextBlock x:Name="NavSeriesText" Text="Сериалы" Style="{StaticResource NavTextStyle}" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="NavAnime" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
+                                     Tag="anime" Checked="Nav_Checked" ToolTip="Аниме">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource NavIconStyle}"
+                                      Data="M12 3.2 C12.7 7.7 14.7 9.7 19.2 10.4 C14.7 11.1 12.7 13.1 12 17.6 C11.3 13.1 9.3 11.1 4.8 10.4 C9.3 9.7 11.3 7.7 12 3.2 Z M18.8 15.5 C19.1 17.3 20.2 18.4 22 18.7 C20.2 19 19.1 20.1 18.8 21.9 C18.5 20.1 17.4 19 15.6 18.7 C17.4 18.4 18.5 17.3 18.8 15.5 Z" />
+                                <TextBlock x:Name="NavAnimeText" Text="Аниме" Style="{StaticResource NavTextStyle}" />
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="NavFavorites" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
+                                     Tag="favorites" Checked="Nav_Checked" ToolTip="Избранное">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource NavIconStyle}"
+                                      Data="M6.2 4.8 A1.4 1.4 0 0 1 7.6 3.5 H16.4 A1.4 1.4 0 0 1 17.8 4.8 V20.5 L12 16.7 L6.2 20.5 Z" />
+                                <TextBlock x:Name="NavFavoritesText" Text="Избранное" Style="{StaticResource NavTextStyle}" />
+                            </StackPanel>
+                        </RadioButton>
+                    </StackPanel>
+
+                    <StackPanel DockPanel.Dock="Bottom">
+                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 1.8.4" Style="{StaticResource CaptionStyle}"
+                                   FontSize="11.5" Margin="3,0,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Правая часть: поиск и контент -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid x:Name="TopBar" Grid.Row="0" Margin="34,22,34,18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid Grid.Column="0" MaxWidth="640" Height="48" HorizontalAlignment="Stretch">
+                        <TextBox x:Name="SearchBox" Style="{StaticResource SearchTextBoxStyle}"
+                                 TextChanged="SearchBox_TextChanged" KeyDown="SearchBox_KeyDown"
+                                 AutomationProperties.Name="Поиск по каталогу"
+                                 ToolTip="Поиск по каталогу (Ctrl+K)" />
+                        <Path Data="M10.5 4 A6.5 6.5 0 1 0 10.5 17 A6.5 6.5 0 1 0 10.5 4 Z M15.3 15.3 L20.5 20.5"
+                              Stroke="{StaticResource CaptionBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round" StrokeLineJoin="Round" Fill="Transparent"
+                              Width="18" Height="18" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Center"
+                              Margin="15,0,0,0" IsHitTestVisible="False" />
+                        <TextBlock x:Name="SearchPlaceholder" Text="Поиск фильмов, сериалов и аниме…"
+                                   Foreground="{StaticResource CaptionBrush}" FontSize="15.5" VerticalAlignment="Center"
+                                   Margin="43,0,88,0" IsHitTestVisible="False" TextTrimming="CharacterEllipsis" />
+                        <Border x:Name="SearchShortcutBadge" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Margin="0,0,10,0" Background="#14FFFFFF" CornerRadius="5" Padding="7,3" IsHitTestVisible="False">
+                            <TextBlock Text="Ctrl K" Style="{StaticResource CaptionStyle}" FontSize="11.5" />
+                        </Border>
+                        <Button x:Name="SearchClearButton" Style="{StaticResource IconButton}" Width="30" Height="30" AutomationProperties.Name="Очистить поиск"
+                                Background="Transparent" BorderThickness="0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Margin="0,0,8,0" Visibility="Collapsed" Click="SearchClear_Click" ToolTip="Очистить поиск (Esc)">
+                            <Path Data="M6 6 L18 18 M18 6 L6 18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="11" Height="11" Stretch="Uniform" />
+                        </Button>
+                    </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="TopDownloadsButton" Style="{StaticResource SecondaryButton}"
+                                Height="42" Padding="13,0" FontSize="13.5" Margin="12,0,0,0"
+                                Click="DownloadsButton_Click" ToolTip="Открыть загрузки"
+                                AutomationProperties.Name="Загрузки">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Data="M12 3 V14.5 M7 10.5 L12 15.5 L17 10.5 M4.5 19.5 H19.5"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" Width="15" Height="15" Stretch="Uniform"
+                                      VerticalAlignment="Center" Margin="0,0,7,0" />
+                                <TextBlock Text="Загрузки" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="TopRefreshButton" Style="{StaticResource IconButton}"
+                                Margin="8,0,0,0" Click="RefreshButton_Click" ToolTip="Обновить (F5)"
+                                AutomationProperties.Name="Обновить">
+                            <Path Data="M20 12 A8 8 0 1 1 17.2 6.1 M20 4 V9.5 H14.5"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Width="17" Height="17" Stretch="Uniform" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Grid.Row="1">
+                    <ScrollViewer x:Name="MainScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Focusable="False">
+                        <Grid x:Name="ContentRoot" Margin="34,0,34,40">
+                            <!-- ГЛАВНАЯ -->
+                            <StackPanel x:Name="HomeView" Visibility="Collapsed">
+                                <Grid x:Name="HeroCard" Height="424" Margin="0,0,0,28" local:ViewHelpers.RoundedClip="16">
+                                    <local:VesperPoster x:Name="HeroBackdrop" DecodeWidth="1600" Stretch="UniformToFill" />
+                                    <Rectangle>
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                                <GradientStop Color="#F2131415" Offset="0" />
+                                                <GradientStop Color="#E6131415" Offset="0.33" />
+                                                <GradientStop Color="#8C131415" Offset="0.62" />
+                                                <GradientStop Color="#00131415" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Rectangle>
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#00131415" Offset="0.32" />
+                                                <GradientStop Color="#B3131415" Offset="0.72" />
+                                                <GradientStop Color="#FF131415" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Rectangle Height="104" VerticalAlignment="Top">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#99131415" Offset="0" />
+                                                <GradientStop Color="#00131415" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+
+                                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="26,22,0,0"
+                                            Background="#B3131415" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="6" Padding="10,5">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse Width="6" Height="6" Fill="{StaticResource ApricotBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
+                                            <TextBlock x:Name="HeroBadgeText" Text="В центре внимания" Foreground="{StaticResource SandBrush}"
+                                                       FontSize="12.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="HeroRatingBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,22,24,0"
+                                            Background="#B3131415" BorderBrush="#33FFFFFF" BorderThickness="1" CornerRadius="6" Padding="10,5">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M12 2 C12.7 7.6 15 9.9 20.5 10.6 C15 11.3 12.7 13.6 12 19.2 C11.3 13.6 9 11.3 3.5 10.6 C9 9.9 11.3 7.6 12 2 Z"
+                                                  Fill="{StaticResource ApricotBrush}" Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="HeroRatingText" Foreground="{StaticResource PaperBrush}" FontSize="13"
+                                                       FontWeight="SemiBold" Margin="6,0,0,0" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <StackPanel x:Name="HeroContent" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="38,0,38,32" MaxWidth="660">
+                                        <StackPanel x:Name="HeroKindRow" Orientation="Horizontal" Margin="0,0,0,12">
+                                            <Border x:Name="HeroKindBadge" Background="{StaticResource MarkedBrush}" CornerRadius="5" Padding="9,4" Margin="0,0,9,0">
+                                                <TextBlock x:Name="HeroKindText" Foreground="{StaticResource FocusBrush}" FontSize="12" FontWeight="SemiBold" />
+                                            </Border>
+                                            <TextBlock x:Name="HeroYearText" VerticalAlignment="Center" Foreground="{StaticResource SandBrush}"
+                                                       FontSize="13.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="HeroTitle" FontFamily="{DynamicResource UnboundedFont}" FontSize="40" FontWeight="Bold"
+                                                   Foreground="{StaticResource PaperBrush}" LineHeight="46" LineStackingStrategy="BlockLineHeight"
+                                                   TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="94" Margin="0,0,0,6" />
+                                        <TextBlock x:Name="HeroOriginal" FontSize="14.5" Foreground="#D9C1C4CB" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,0,0,10" />
+                                        <TextBlock x:Name="HeroOverview" Style="{StaticResource BodyStyle}" Foreground="#F2E8E9EB"
+                                                   TextTrimming="CharacterEllipsis" MaxHeight="66" LineHeight="22" Margin="0,0,0,20" />
+                                        <StackPanel x:Name="HeroActions" Orientation="Horizontal">
+                                            <Button x:Name="HeroWatchButton" Style="{StaticResource PrimaryButton}" MinWidth="152" AutomationProperties.Name="Смотреть"
+                                                    Click="HeroWatch_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M7 4.8 L19.5 12 L7 19.2 Z" Fill="#1B150F" Width="13" Height="13"
+                                                          Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0" />
+                                                    <TextBlock x:Name="HeroWatchLabel" Text="Смотреть" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="HeroFavoriteButton" Style="{StaticResource SecondaryButton}" Margin="10,0,0,0"
+                                                    Click="HeroFavorite_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Grid Width="16" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                        <Path x:Name="HeroFavOutline" Data="M4 1.8 H12 V14.2 L8 11.3 L4 14.2 Z" Stretch="Uniform" Width="13" Height="15"
+                                                              Stroke="{StaticResource PaperBrush}" StrokeThickness="1.6" StrokeLineJoin="Round" Fill="Transparent" />
+                                                        <Path x:Name="HeroFavFill" Data="M4 1.8 H12 V14.2 L8 11.3 L4 14.2 Z" Stretch="Uniform" Width="13" Height="15"
+                                                              Fill="{StaticResource ApricotBrush}" Visibility="Collapsed" />
+                                                    </Grid>
+                                                    <TextBlock x:Name="HeroFavoriteLabel" Text="В избранное" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="HeroDetailsButton" Style="{StaticResource GhostButton}" Margin="4,0,0,0"
+                                                    Content="Подробнее" Click="HeroDetails_Click" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Продолжить просмотр -->
+                                <StackPanel x:Name="ContinueShelf" Visibility="Collapsed" Margin="0,0,0,26">
+                                    <Grid x:Name="ContinueShelfHeader" Margin="2,0,0,14">
+                                        <TextBlock x:Name="ContinueShelfTitle" Text="Продолжить просмотр" Style="{StaticResource ShelfTitleStyle}" />
+                                        <TextBlock x:Name="ContinueCountText" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                   Style="{StaticResource CaptionStyle}" />
+                                    </Grid>
+                                    <ItemsControl x:Name="ContinueList">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel Orientation="Horizontal" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource FadeCardButtonStyle}" Width="272" Margin="0,0,16,16"
+                                                        Click="ContinueCard_Click" ToolTip="Открыть карточку и продолжить"
+                                                        AutomationProperties.Name="{Binding Title}">
+                                                    <StackPanel>
+                                                        <Grid Height="150">
+                                                            <local:VesperPoster SourceUrl="{Binding ImageUrl}" Title="{Binding Title}"
+                                                                                DecodeWidth="560" CornerRadius="10" />
+                                                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10"
+                                                                    Background="#B3131415" CornerRadius="6" Padding="8,4">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <Path Data="M7 4.8 L19.5 12 L7 19.2 Z" Fill="{StaticResource ApricotBrush}"
+                                                                          Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center" />
+                                                                    <TextBlock Text="Продолжить" Foreground="{StaticResource PaperBrush}" FontSize="12"
+                                                                               FontWeight="SemiBold" Margin="6,0,0,0" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                            <Grid VerticalAlignment="Bottom" Margin="10,0,10,10" Height="5">
+                                                                <Border Background="#80000000" CornerRadius="2.5" />
+                                                                <ProgressBar Style="{StaticResource ContinueProgressBarStyle}"
+                                                                             Background="Transparent" Value="{Binding ProgressPercent, Mode=OneWay}" Maximum="100" />
+                                                            </Grid>
+                                                        </Grid>
+                                                        <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource PaperBrush}" TextWrapping="NoWrap"
+                                                                   TextTrimming="CharacterEllipsis" Margin="2,10,2,2" />
+                                                        <TextBlock Text="{Binding SubtitleDisplay}" Style="{StaticResource CaptionStyle}"
+                                                                   Margin="2,0,2,0" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <Grid x:Name="HomeCatalogHeader" Margin="2,0,0,16">
+                                    <TextBlock x:Name="HomeCatalogTitle" Text="В каталоге" Style="{StaticResource ShelfTitleStyle}" />
+                                    <TextBlock x:Name="HomeCountText" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                               Style="{StaticResource CaptionStyle}" />
+                                </Grid>
+                                <Grid x:Name="HomeToolbarHost" />
+                                <ItemsControl x:Name="HomeGrid" ItemContainerStyle="{StaticResource PosterItemContainerStyle}"
+                                              ItemTemplate="{StaticResource PosterCardTemplate}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                                <Grid x:Name="HomeEmptyHost" />
+                                <Grid x:Name="HomeFooterHost" Height="52" />
+                            </StackPanel>
+
+                            <!-- КАТАЛОГ / ПОИСК / ИЗБРАННОЕ -->
+                            <StackPanel x:Name="SectionView" Visibility="Collapsed">
+                                <Grid Margin="2,0,0,20">
+                                    <TextBlock x:Name="SectionTitle" Style="{StaticResource DisplayTitleStyle}" />
+                                    <TextBlock x:Name="SectionCount" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                               Style="{StaticResource CaptionStyle}" FontSize="13" />
+                                </Grid>
+                                <Grid x:Name="SectionToolbarHost">
+                                    <local:CatalogToolbar x:Name="BrowseToolbar" Margin="0,0,0,20" />
+                                </Grid>
+                                <ItemsControl x:Name="CatalogGrid" ItemContainerStyle="{StaticResource PosterItemContainerStyle}"
+                                              ItemTemplate="{StaticResource PosterCardTemplate}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+
+                                <Grid x:Name="SectionEmptyHost">
+                                    <StackPanel x:Name="BrowseEmptyPanel" Visibility="Collapsed" HorizontalAlignment="Center"
+                                                MaxWidth="460" Margin="0,34,0,26">
+                                        <Border Width="56" Height="56" CornerRadius="28" Background="#1FFFBD76" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                            <Path Data="M12 2 C12.7 7.6 15 9.9 20.5 10.6 C15 11.3 12.7 13.6 12 19.2 C11.3 13.6 9 11.3 3.5 10.6 C9 9.9 11.3 7.6 12 2 Z"
+                                                  Fill="{StaticResource ApricotLightBrush}" Width="26" Height="26" Stretch="Uniform"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock x:Name="BrowseEmptyTitle" Style="{StaticResource ShelfTitleStyle}" FontSize="21"
+                                                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                        <TextBlock x:Name="BrowseEmptyDetail" Style="{StaticResource CaptionStyle}" FontSize="14"
+                                                   TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,18" />
+                                        <Button x:Name="BrowseEmptyActionButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center"
+                                                MinWidth="150" Click="BrowseEmptyAction_Click" Content="Обновить" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid x:Name="SectionFooterHost" Height="52">
+                                    <StackPanel x:Name="BrowseFooter" Orientation="Horizontal" Visibility="Collapsed"
+                                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <local:VesperSpinner x:Name="BrowseSpinner" Width="22" Height="22" Margin="0,0,10,0"
+                                                             VerticalAlignment="Center" />
+                                        <TextBlock x:Name="BrowseFooterText" Foreground="{StaticResource MutedBrush}" FontSize="13.5"
+                                                   VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="520" />
+                                        <Button x:Name="BrowseRetryButton" Style="{StaticResource SecondaryButton}"
+                                                Margin="12,0,0,0" VerticalAlignment="Center" Content="Повторить"
+                                                Visibility="Collapsed" Click="BrowseRetry_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <!-- Загрузка -->
+                    <Grid x:Name="LoadingPanel" Visibility="Collapsed" Background="{StaticResource InkBrush}">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Viewbox Width="86" Height="40" HorizontalAlignment="Center" Stretch="Uniform" Opacity="0.9">
+                                <Canvas Width="78" Height="66">
+                                    <Path Fill="#BDE1FF" Data="M3 11 Q1 7 5.5 7 H16 Q20 7 22 11 L44 55 Q45.5 59 41 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#678FC3" Data="M21 43 L37 41 L44 55 Q46 59 41 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#FFB367" Data="M27 55 C31 55 34 47 37 41 L52 11 Q54 7 58 7 H68.5 Q73 7 71 11 L49 55 Q47 59 43 59 H33 Q29 59 27 55 Z" />
+                                    <Path Fill="#FFDA9D" Data="M37 3 C38.3 10.1 40 12.3 47 14 C40 15.7 38.3 18 37 25 C35.4 18 34 15.7 27 14 C34 12.3 35.4 10 37 3 Z" />
+                                </Canvas>
+                            </Viewbox>
+                            <local:VesperSpinner Width="34" Height="34" Margin="0,20,0,12" />
+                            <TextBlock x:Name="LoadingText" Text="Загружаем подборку…" Foreground="{StaticResource MutedBrush}"
+                                       FontSize="14" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Ошибка загрузки -->
+                    <Grid x:Name="ErrorPanel" Visibility="Collapsed" Background="{StaticResource InkBrush}">
+                        <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="480"
+                                Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource HairlineBrush}"
+                                BorderThickness="1" CornerRadius="16" Padding="32,30" local:ViewHelpers.RoundedClip="16">
+                            <StackPanel>
+                                <Border Width="54" Height="54" CornerRadius="27" Background="#24FF8E84" HorizontalAlignment="Center" Margin="0,0,0,16">
+                                    <Path Data="M12 3.5 L22 20 H2 Z M12 9.5 V14.5 M12 17.2 V17.4" Stroke="{StaticResource DangerBrush}"
+                                          StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Fill="Transparent" Width="26" Height="26" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock x:Name="ErrorTitle" Text="Не удалось загрузить каталог" Style="{StaticResource DisplayTitleStyle}"
+                                           FontSize="23" LineHeight="30" TextAlignment="Center" Margin="0,0,0,10" />
+                                <TextBlock x:Name="ErrorDetail" Style="{StaticResource BodyStyle}" Foreground="{StaticResource MutedBrush}"
+                                           TextAlignment="Center" Margin="0,0,0,22"
+                                           Text="Проверьте подключение к интернету и попробуйте ещё раз." />
+                                <Button x:Name="RetryButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center" AutomationProperties.Name="Повторить"
+                                        MinWidth="152" Click="RetryButton_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="M20 12 A8 8 0 1 1 17.2 6.1 M20 4 V9.5 H14.5" Stroke="#1B150F" StrokeThickness="2"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                              Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock Text="Повторить" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- Пусто -->
+                    <Grid x:Name="EmptyPanel" Visibility="Collapsed" Background="{StaticResource InkBrush}">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+                            <Border Width="64" Height="64" CornerRadius="32" Background="#1FFFBD76" HorizontalAlignment="Center" Margin="0,0,0,18">
+                                <Path Data="M12 2 C12.7 7.6 15 9.9 20.5 10.6 C15 11.3 12.7 13.6 12 19.2 C11.3 13.6 9 11.3 3.5 10.6 C9 9.9 11.3 7.6 12 2 Z"
+                                      Fill="{StaticResource ApricotLightBrush}" Width="28" Height="28" Stretch="Uniform"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="EmptyTitle" Style="{StaticResource ShelfTitleStyle}" FontSize="22" TextAlignment="Center"
+                                       TextWrapping="Wrap" Margin="0,0,0,8" />
+                            <TextBlock x:Name="EmptyDetail" Style="{StaticResource CaptionStyle}" FontSize="14" TextAlignment="Center"
+                                       Margin="0,0,0,20" />
+                            <Button x:Name="EmptyActionButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Center"
+                                    MinWidth="150" Click="EmptyActionButton_Click" Content="Обновить" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Карточка фильма: полноценная страница внутри главного окна -->
+        <Grid x:Name="DetailOverlay" Grid.ColumnSpan="2" Panel.ZIndex="10" Visibility="Collapsed"
+              Background="{StaticResource InkBrush}">
+            <Border x:Name="DetailCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    Background="{StaticResource InkBrush}" BorderThickness="0" SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="DetailTopBar" Grid.Row="0" Background="{StaticResource InkBrush}"
+                            BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1" Height="58">
+                        <Button x:Name="DetailCloseButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
+                                VerticalAlignment="Center" Height="38" Padding="16,0" MinWidth="112" Margin="28,0,0,0"
+                                Click="DetailClose_Click" ToolTip="Назад (Esc)"
+                                AutomationProperties.Name="Назад к каталогу" Content="← Назад" />
+                    </Border>
+
+                    <ScrollViewer x:Name="DetailScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Focusable="False" PanningMode="None" ScrollChanged="DetailScroll_ScrollChanged">
+                        <StackPanel>
+                            <StackPanel x:Name="DetailContent" Margin="0,24,0,0" HorizontalAlignment="Center" Width="1180">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="148" Height="222" Margin="0,0,24,0" VerticalAlignment="Top" CornerRadius="8">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.38" Color="#000000" />
+                                        </Border.Effect>
+                                        <local:VesperPoster x:Name="DetailPoster" Width="148" Height="222" CornerRadius="8" DecodeWidth="420" />
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" Margin="0,2,0,0">
+                                        <TextBlock x:Name="DetailTitle" FontFamily="{DynamicResource UnboundedFont}" FontSize="30" FontWeight="Bold"
+                                                   Foreground="{StaticResource PaperBrush}" TextWrapping="Wrap" LineHeight="37"
+                                                   LineStackingStrategy="BlockLineHeight" Margin="0,0,0,6" />
+                                        <TextBlock x:Name="DetailOriginal" Foreground="{StaticResource CaptionBrush}" FontSize="13.5"
+                                                   TextWrapping="Wrap" Margin="0,0,0,8" />
+                                        <Grid x:Name="DetailMetaRow" Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border x:Name="DetailRatingBadge" Grid.Column="0" Background="#24FFBD76" CornerRadius="5"
+                                                    Padding="9,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Data="M12 2 C12.7 7.6 15 9.9 20.5 10.6 C15 11.3 12.7 13.6 12 19.2 C11.3 13.6 9 11.3 3.5 10.6 C9 9.9 11.3 7.6 12 2 Z"
+                                                          Fill="{StaticResource ApricotBrush}" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="DetailRatingText" Foreground="{StaticResource ApricotLightBrush}" FontSize="12.5"
+                                                               FontWeight="SemiBold" Margin="5,0,0,0" />
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock x:Name="DetailFacts" Grid.Column="1" Foreground="{StaticResource MutedBrush}" FontSize="14"
+                                                       FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                            <!-- Тип не дублируется в карточке; контролы оставлены скрытыми для совместимости. -->
+                                            <Border x:Name="DetailKindBadge" Grid.Column="0" Visibility="Collapsed" Background="{StaticResource MarkedBrush}"
+                                                    CornerRadius="5" Padding="9,4" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="DetailKindText" Foreground="{StaticResource FocusBrush}" FontSize="12" FontWeight="SemiBold" Text="Фильм" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock x:Name="DetailOverview" Style="{StaticResource BodyStyle}" Foreground="{StaticResource MilkBrush}"
+                                                   TextTrimming="CharacterEllipsis" MaxHeight="69" />
+                                        <Button x:Name="DetailOverviewToggle" Style="{StaticResource LinkButton}" HorizontalAlignment="Left"
+                                                Height="32" Padding="0,0" FontSize="13.5" Margin="0,4,0,0" Click="DetailOverviewToggle_Click"
+                                                Content="Развернуть" Visibility="Collapsed" AutomationProperties.Name="Развернуть описание" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                            <Button x:Name="DetailJumpToPlayerButton" Style="{StaticResource SecondaryButton}" Height="40" Padding="16,0" FontSize="14"
+                                                    Click="DetailJumpToPlayerButton_Click" ToolTip="Перейти к выбору способа просмотра и плееру"
+                                                    AutomationProperties.Name="К просмотру" Content="К просмотру ↓" />
+                                            <Button x:Name="DetailFavoriteButton" Style="{StaticResource SecondaryButton}" Height="40" Padding="16,0" FontSize="14"
+                                                    Margin="10,0,0,0" Click="DetailFavorite_Click">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Grid Width="16" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                        <Path x:Name="DetailFavOutline" Data="M4 1.8 H12 V14.2 L8 11.3 L4 14.2 Z" Stretch="Uniform" Width="13" Height="15"
+                                                              Stroke="{StaticResource PaperBrush}" StrokeThickness="1.6" StrokeLineJoin="Round" Fill="Transparent" />
+                                                        <Path x:Name="DetailFavFill" Data="M4 1.8 H12 V14.2 L8 11.3 L4 14.2 Z" Stretch="Uniform" Width="13" Height="15"
+                                                              Fill="{StaticResource ApricotBrush}" Visibility="Collapsed" />
+                                                    </Grid>
+                                                    <TextBlock x:Name="DetailFavoriteLabel" Text="В избранное" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Кадры: под основными сведениями, до выбора серии и плеера -->
+                                <local:DetailGallery x:Name="DetailGallery" Margin="0,24,0,0" Visibility="Collapsed" />
+
+                                <!-- Серии -->
+                                <Border x:Name="DetailEpisodeSection" Visibility="Collapsed" Margin="0,24,0,0"
+                                        Background="{StaticResource PanelDeepBrush}" CornerRadius="10" Padding="18,14,18,12"
+                                        BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1"
+                                        local:ViewHelpers.RoundedClip="10">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <TextBlock Text="Серия" Style="{StaticResource LabelStyle}" FontSize="14.5" />
+                                            <TextBlock x:Name="DetailEpisodeSummary" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                       Style="{StaticResource CaptionStyle}" />
+                                        </Grid>
+
+                                        <Grid x:Name="SeasonTabsRegion" Visibility="Collapsed" Margin="0,0,0,10"
+                                              SizeChanged="SeasonTabsRegion_SizeChanged">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="SeasonScrollPrevButton" Grid.Column="0" Style="{StaticResource IconButton}"
+                                                    Width="32" Height="38" Margin="0,0,6,0" Visibility="Collapsed"
+                                                    Click="SeasonScrollPrev_Click" ToolTip="Предыдущие сезоны"
+                                                    AutomationProperties.Name="Предыдущие сезоны">
+                                                <Path Data="M11 4 L5 10 L11 16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform" />
+                                            </Button>
+                                            <ScrollViewer x:Name="SeasonScrollViewer" Grid.Column="1" Focusable="False"
+                                                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                                                          CanContentScroll="False" ScrollChanged="SeasonScroll_ScrollChanged"
+                                                          PreviewMouseWheel="SeasonScroll_PreviewMouseWheel">
+                                                <StackPanel x:Name="SeasonTabsPanel" Orientation="Horizontal" />
+                                            </ScrollViewer>
+                                            <Button x:Name="SeasonScrollNextButton" Grid.Column="2" Style="{StaticResource IconButton}"
+                                                    Width="32" Height="38" Margin="6,0,0,0" Visibility="Collapsed"
+                                                    Click="SeasonScrollNext_Click" ToolTip="Следующие сезоны"
+                                                    AutomationProperties.Name="Следующие сезоны">
+                                                <Path Data="M5 4 L11 10 L5 16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}"
+                                                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform" />
+                                            </Button>
+                                        </Grid>
+
+                                        <StackPanel x:Name="EpisodeLoadingPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,2,0,8">
+                                            <local:VesperSpinner Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="EpisodeLoadingText" Text="Загружаем серии…" Foreground="{StaticResource CaptionBrush}"
+                                                       FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <ScrollViewer x:Name="EpisodeRangeScroll" Visibility="Collapsed" MaxHeight="78"
+                                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                      Focusable="False" Margin="0,0,0,4">
+                                            <WrapPanel x:Name="EpisodeRangePanel" Orientation="Horizontal" />
+                                        </ScrollViewer>
+
+                                        <ScrollViewer x:Name="DetailEpisodeScroll" Visibility="Collapsed" MaxHeight="230"
+                                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                      Focusable="False" Margin="0,0,0,2">
+                                            <WrapPanel x:Name="DetailEpisodePanel" Orientation="Horizontal" />
+                                        </ScrollViewer>
+
+                                        <TextBlock x:Name="DetailEpisodeNote" Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                                   Margin="0,2,0,0" Visibility="Collapsed" TextWrapping="Wrap" />
+
+                                        <StackPanel x:Name="ManualJumpSection" Visibility="Collapsed" Margin="0,10,0,0">
+                                            <ToggleButton x:Name="ManualJumpToggle" Style="{StaticResource ManualJumpToggleStyle}"
+                                                          Content="Указать сезон и серию вручную"
+                                                          Checked="ManualJumpToggle_Changed" Unchecked="ManualJumpToggle_Changed"
+                                                          ToolTip="Ручной переход к сезону и серии"
+                                                          AutomationProperties.Name="Ручной переход" />
+                                            <Border x:Name="ManualJumpBody" Visibility="Collapsed" Margin="0,8,0,0"
+                                                    Background="#101113" BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1"
+                                                    CornerRadius="8" Padding="12,10,12,8">
+                                                <StackPanel>
+                                                    <WrapPanel x:Name="ManualEpisodePanel" Visibility="Collapsed" Margin="0,0,0,2">
+                                                        <TextBlock Text="Сезон" Style="{StaticResource LabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                        <TextBox x:Name="ManualSeasonBox" Style="{StaticResource ManualNumberBoxStyle}" Width="58" Margin="0,0,14,0"
+                                                                 MaxLength="3" PreviewTextInput="ManualNumeric_PreviewTextInput"
+                                                                 GotKeyboardFocus="ManualNumberBox_GotKeyboardFocus" KeyDown="ManualBox_KeyDown"
+                                                                 ToolTip="Сезон: от 1 до 999" AutomationProperties.Name="Номер сезона" />
+                                                        <TextBlock Text="Серия" Style="{StaticResource LabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                        <TextBox x:Name="ManualEpisodeBox" Style="{StaticResource ManualNumberBoxStyle}" Width="64" Margin="0,0,12,0"
+                                                                 MaxLength="5" PreviewTextInput="ManualNumeric_PreviewTextInput"
+                                                                 GotKeyboardFocus="ManualNumberBox_GotKeyboardFocus" KeyDown="ManualBox_KeyDown"
+                                                                 ToolTip="Серия: от 1 до 99999" AutomationProperties.Name="Номер серии" />
+                                                        <Button x:Name="ManualSeriesGoButton" Style="{StaticResource SecondaryButton}" Height="34"
+                                                                Padding="14,0" FontSize="13" Content="Перейти" Click="ManualGo_Click"
+                                                                ToolTip="Перейти к сезону и серии (Enter)" AutomationProperties.Name="Перейти к сезону и серии" />
+                                                    </WrapPanel>
+
+                                                    <WrapPanel x:Name="AnimeManualPanel" Visibility="Collapsed" Margin="0,0,0,2">
+                                                        <TextBlock Text="Серия" Style="{StaticResource LabelStyle}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                        <TextBox x:Name="AnimeEpisodeBox" Style="{StaticResource ManualNumberBoxStyle}" Width="64" Margin="0,0,12,0"
+                                                                 MaxLength="5" PreviewTextInput="ManualNumeric_PreviewTextInput"
+                                                                 GotKeyboardFocus="ManualNumberBox_GotKeyboardFocus" KeyDown="ManualBox_KeyDown"
+                                                                 ToolTip="Серия: от 1 до числа серий релиза" AutomationProperties.Name="Номер серии вручную" />
+                                                        <Button x:Name="AnimeManualGoButton" Style="{StaticResource SecondaryButton}" Height="34"
+                                                                Padding="14,0" FontSize="13" Content="Перейти" Click="ManualGo_Click"
+                                                                ToolTip="Перейти к серии (Enter)" AutomationProperties.Name="Перейти к серии" />
+                                                    </WrapPanel>
+
+                                                    <TextBlock x:Name="AnimeManualHint" Style="{StaticResource CaptionStyle}" FontSize="12.5"
+                                                               VerticalAlignment="Center" Margin="0,4,0,0" Text="" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="ManualEpisodeError" Foreground="{StaticResource DangerBrush}" FontSize="12.5"
+                                                               FontWeight="Medium" Margin="0,6,0,0" Visibility="Collapsed" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Способ просмотра: прямо перед плеером -->
+                                <StackPanel x:Name="DetailSourcesSection" Margin="0,24,0,0">
+                                    <TextBlock x:Name="DetailSourcesTitle" Text="Способ просмотра" Style="{StaticResource ShelfTitleStyle}" Margin="0,0,0,4" />
+
+                                    <WrapPanel x:Name="SourceTabsPanel" Margin="0,0,0,4">
+                                        <RadioButton x:Name="TabOnline" Content="Прямой поток" GroupName="SourceTabs" Style="{StaticResource TabChipStyle}"
+                                                     Tag="online" Checked="SourceTab_Checked" />
+                                        <RadioButton x:Name="TabTorrents" Content="Торренты" GroupName="SourceTabs" Style="{StaticResource TabChipStyle}"
+                                                     Tag="torrents" Checked="SourceTab_Checked" />
+                                    </WrapPanel>
+
+                                    <Border x:Name="DetailSourceOptionsCard" Visibility="Collapsed" Background="{StaticResource PanelDeepBrush}" CornerRadius="10" Padding="18" Margin="0,6,0,0"
+                                            local:ViewHelpers.RoundedClip="10">
+                                        <Grid>
+                                            <!-- Онлайн -->
+                                            <StackPanel x:Name="OnlinePanel" Visibility="Collapsed">
+                                                <StackPanel x:Name="ProviderSection" Margin="0,0,0,14">
+                                                    <TextBlock Text="Источник" Style="{StaticResource LabelStyle}" Margin="0,0,0,8" />
+                                                    <WrapPanel x:Name="ProviderPanel">
+                                                        <RadioButton x:Name="ProviderAniLiberty" Content="AniLiberty" Tag="aniliberty" GroupName="Providers"
+                                                                     Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
+                                                        <RadioButton x:Name="ProviderAnimeVost" Content="AnimeVost" Tag="animevost" GroupName="Providers"
+                                                                     Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
+                                                        <RadioButton x:Name="ProviderTsm" Content="TSM" Tag="tsm" GroupName="Providers"
+                                                                     Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked"
+                                                                     ToolTip="StudioMir (TSM) — только для сериалов" />
+                                                    </WrapPanel>
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="CinemaOnlineSection" Visibility="Collapsed" Margin="0,0,0,12">
+                                                    <TextBlock Text="Онлайн-просмотр" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
+                                                    <Button x:Name="QualityVoiceButton" Style="{StaticResource SecondaryButton}"
+                                                            Height="40" Padding="16,0" FontSize="13.5" HorizontalAlignment="Left"
+                                                            Content="Качество и озвучка" Click="QualityVoice_Click"
+                                                            ToolTip="Выбрать озвучку и качество онлайн-просмотра"
+                                                            AutomationProperties.Name="Качество и озвучка" />
+                                                    <TextBlock Style="{StaticResource CaptionStyle}" Margin="0,7,0,0" TextWrapping="Wrap"
+                                                               Text="«Смотреть» запустит лучшее доступное качество с учётом фильтров. Озвучка указана, если её сообщил источник." />
+                                                </StackPanel>
+
+                                                <Grid x:Name="OnlineLoadingPanel" Visibility="Collapsed" Margin="0,4,0,8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <local:VesperSpinner Grid.Column="0" Width="24" Height="24" HorizontalAlignment="Left" Margin="0,0,12,0" />
+                                                    <TextBlock Grid.Column="1" Text="Ищем доступные озвучки и качество…" Foreground="{StaticResource MutedBrush}"
+                                                               FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                                </Grid>
+
+                                                <StackPanel x:Name="OnlineErrorPanel" Visibility="Collapsed" Margin="0,4,0,4">
+                                                    <TextBlock x:Name="OnlineErrorTitle" Text="Не удалось получить онлайн-варианты." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="OnlineErrorHint" Style="{StaticResource CaptionStyle}" Margin="0,4,0,10"
+                                                               Text="Проверьте подключение или выберите другого провайдера." TextWrapping="Wrap" />
+                                                    <Button x:Name="OnlineRetryButton" Content="Повторить" Style="{StaticResource SecondaryButton}"
+                                                            HorizontalAlignment="Left" Click="OnlineRetry_Click" />
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="OnlineEmptyPanel" Visibility="Collapsed" Margin="0,4,0,4">
+                                                    <TextBlock x:Name="OnlineEmptyTitle" Text="У выбранного провайдера нет вариантов для этой серии." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="OnlineEmptyHint" Style="{StaticResource CaptionStyle}" Margin="0,4,0,10"
+                                                               Text="Попробуйте другого провайдера, другую серию или иной источник." TextWrapping="Wrap" />
+                                                    <Button x:Name="OnlineEmptyRetryButton" Content="Повторить" Style="{StaticResource SecondaryButton}"
+                                                            HorizontalAlignment="Left" Click="OnlineRetry_Click" />
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="OnlineContentPanel" Visibility="Collapsed">
+                                                    <StackPanel x:Name="VoiceFilterSection" Margin="0,0,0,10">
+                                                        <TextBlock Text="Озвучка" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
+                                                        <WrapPanel x:Name="VoiceFilterPanel" />
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="QualityFilterSection" Margin="0,0,0,10">
+                                                        <TextBlock Text="Качество" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
+                                                        <WrapPanel x:Name="QualityFilterPanel" />
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="OnlineNoMatchPanel" Visibility="Collapsed" Margin="0,2,0,2">
+                                                        <TextBlock Text="С такой озвучкой и качеством вариантов нет." Style="{StaticResource BodyStyle}" />
+                                                        <Button Content="Сбросить фильтры" Style="{StaticResource LinkButton}"
+                                                                HorizontalAlignment="Left" Margin="0,4,0,0" Click="ResetOnlineFilters_Click" />
+                                                    </StackPanel>
+                                                    <ScrollViewer x:Name="OnlineOptionsScroll" MaxHeight="252" VerticalScrollBarVisibility="Auto"
+                                                                  HorizontalScrollBarVisibility="Disabled" Focusable="False"
+                                                                  PreviewMouseWheel="NestedList_PreviewMouseWheel" Margin="0,2,0,0">
+                                                    <ItemsControl x:Name="OnlineOptionsList">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Grid Margin="0,0,0,8">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Button Grid.Column="0" Style="{StaticResource OptionRowButtonStyle}" Margin="0"
+                                                                            Click="OnlineOption_Click"
+                                                                            AutomationProperties.Name="{Binding AutomationName}">
+                                                                        <Grid>
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <Border Grid.Column="0" Width="34" Height="34" CornerRadius="17" Background="#26FFBD76"
+                                                                                    VerticalAlignment="Center" Margin="0,0,12,0">
+                                                                                <Path Data="M7 4.8 L19.5 12 L7 19.2 Z" Fill="{StaticResource ApricotBrush}"
+                                                                                      Width="12" Height="12" Stretch="Uniform"
+                                                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                            </Border>
+                                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                                                <TextBlock Text="{Binding Label}" Foreground="{StaticResource PaperBrush}"
+                                                                                           FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                                                <TextBlock Text="{Binding Secondary}" Style="{StaticResource CaptionStyle}" Margin="0,3,0,0" TextWrapping="Wrap" />
+                                                                            </StackPanel>
+                                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                                <TextBlock Text="Смотреть" Foreground="{StaticResource ApricotBrush}"
+                                                                                           FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                                                <Path Data="M9 5 L16 12 L9 19" Stroke="{StaticResource ApricotBrush}"
+                                                                                      StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                                      StrokeLineJoin="Round" Width="12" Height="12" Stretch="Uniform"
+                                                                                      Margin="5,0,0,0" VerticalAlignment="Center" />
+                                                                            </StackPanel>
+                                                                        </Grid>
+                                                                    </Button>
+                                                                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                                                            Height="42" Padding="12,0" FontSize="13" Margin="8,0,0,0"
+                                                                            VerticalAlignment="Center" Content="Скачать"
+                                                                            Click="OnlineDownload_Click"
+                                                                            AutomationProperties.Name="{Binding DownloadAutomationName}" />
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    </ScrollViewer>
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <!-- Торренты -->
+                                            <StackPanel x:Name="TorrentsPanel" Visibility="Collapsed">
+                                                <StackPanel x:Name="TorrentLoadingPanel" Visibility="Collapsed">
+                                                    <Grid Margin="0,4,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <local:VesperSpinner Grid.Column="0" Width="24" Height="24" HorizontalAlignment="Left" Margin="0,0,12,0" />
+                                                        <TextBlock Grid.Column="1" Text="Ищем раздачи…" Foreground="{StaticResource MilkBrush}"
+                                                                   FontSize="14" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                    <Button x:Name="CancelTorrentSearchButton" Content="Отмена" Style="{StaticResource GhostButton}"
+                                                            HorizontalAlignment="Left" Click="CancelTorrentSearch_Click"
+                                                            AutomationProperties.Name="Отменить поиск раздач" />
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="TorrentCancelledPanel" Visibility="Collapsed">
+                                                    <TextBlock Text="Поиск раздач отменён." Style="{StaticResource BodyStyle}" Margin="0,0,0,10" />
+                                                    <Button x:Name="TorrentCancelledRetryButton" Content="Повторить поиск" Style="{StaticResource SecondaryButton}"
+                                                            HorizontalAlignment="Left" Click="TorrentSearch_Click" />
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="TorrentErrorPanel" Visibility="Collapsed">
+                                                    <TextBlock Text="Не удалось получить список раздач." Style="{StaticResource BodyStyle}" Margin="0,0,0,10" />
+                                                    <Button x:Name="TorrentRetryButton" Content="Повторить поиск" Style="{StaticResource SecondaryButton}"
+                                                            HorizontalAlignment="Left" Click="TorrentSearch_Click" />
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="TorrentEmptyPanel" Visibility="Collapsed">
+                                                    <TextBlock Text="Подходящих раздач не найдено." Style="{StaticResource BodyStyle}" Margin="0,0,0,10" />
+                                                    <Button x:Name="TorrentEmptyRetryButton" Content="Искать снова" Style="{StaticResource SecondaryButton}"
+                                                            HorizontalAlignment="Left" Click="TorrentSearch_Click" />
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="TorrentResultsPanel" Visibility="Collapsed">
+                                                    <CheckBox x:Name="HideZeroSeedersCheckBox" Content="Скрыть без сидов"
+                                                              IsChecked="True" Style="{StaticResource FilterCheckBoxStyle}"
+                                                              Checked="HideZeroSeeders_Changed" Unchecked="HideZeroSeeders_Changed"
+                                                              ToolTip="Скрывать раздачи с нулём сидов; раздачи с неизвестным числом сидов остаются"
+                                                              AutomationProperties.Name="Скрыть без сидов" Margin="0,0,0,8" />
+                                                    <TextBlock x:Name="TorrentCountText" Foreground="{StaticResource PaperBrush}"
+                                                               FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,10" TextWrapping="Wrap" />
+                                                    <StackPanel x:Name="TorrentFilteredEmptyPanel" Visibility="Collapsed" Margin="0,2,0,6">
+                                                        <TextBlock Text="Все раздачи скрыты фильтром «Скрыть без сидов»." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
+                                                        <Button x:Name="ShowAllTorrentsButton" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Margin="0,4,0,0"
+                                                                Content="Показать все раздачи" Click="ShowAllTorrents_Click"
+                                                                AutomationProperties.Name="Показать все раздачи" />
+                                                    </StackPanel>
+                                                    <ScrollViewer x:Name="TorrentListScroll" MaxHeight="276" VerticalScrollBarVisibility="Auto"
+                                                                  HorizontalScrollBarVisibility="Disabled" Focusable="False"
+                                                                  PreviewMouseWheel="NestedList_PreviewMouseWheel">
+                                                    <ItemsControl x:Name="TorrentList" Focusable="True">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Grid Margin="0,0,0,8">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <Button Grid.Column="0" Style="{StaticResource OptionRowButtonStyle}" Margin="0"
+                                                                            Click="TorrentChoice_Click"
+                                                                            AutomationProperties.Name="{Binding AutomationName}" MinHeight="60">
+                                                                        <Grid>
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                                <ColumnDefinition Width="Auto" />
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock Grid.Column="0" Text="{Binding Label}" Foreground="{StaticResource PaperBrush}"
+                                                                                       FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                                                       TextTrimming="CharacterEllipsis" MaxHeight="42" LineHeight="20"
+                                                                                       LineStackingStrategy="BlockLineHeight" VerticalAlignment="Center"
+                                                                                       Margin="0,0,14,0" />
+                                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                                                                                        Margin="0,0,14,0" ToolTip="{Binding SeedsTooltip}"
+                                                                                        Visibility="{Binding HasSeedCount, Converter={StaticResource BoolToVis}}">
+                                                                                <Ellipse Width="6" Height="6" Fill="{StaticResource SuccessBrush}"
+                                                                                         Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                                         Visibility="{Binding ShowSeedDot, Converter={StaticResource BoolToVis}}" />
+                                                                                <TextBlock Text="{Binding SeedsText}" Foreground="{StaticResource MutedBrush}"
+                                                                                           FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center" />
+                                                                            </StackPanel>
+                                                                            <Border Grid.Column="2" Background="#2B2C30" BorderBrush="#33FFFFFF"
+                                                                                    BorderThickness="1" CornerRadius="7" Padding="12,7" VerticalAlignment="Center">
+                                                                                <TextBlock Text="Смотреть" Foreground="{StaticResource PaperBrush}"
+                                                                                           FontSize="13" FontWeight="SemiBold" />
+                                                                            </Border>
+                                                                        </Grid>
+                                                                    </Button>
+                                                                    <Button Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                                                            Height="42" Padding="12,0" FontSize="13" Margin="8,0,0,0"
+                                                                            VerticalAlignment="Center" Content="Скачать"
+                                                                            Click="TorrentDownload_Click"
+                                                                            AutomationProperties.Name="{Binding DownloadAutomationName}" />
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    </ScrollViewer>
+                                                </StackPanel>
+
+                                                <StackPanel x:Name="TorrentOpeningPanel" Visibility="Collapsed">
+                                                    <Grid Margin="0,2,0,10">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <local:VesperSpinner Grid.Column="0" Width="24" Height="24" HorizontalAlignment="Left" Margin="0,0,12,0" />
+                                                        <TextBlock Grid.Column="1" Foreground="{StaticResource MilkBrush}" FontSize="14"
+                                                                   VerticalAlignment="Center" TextWrapping="Wrap"
+                                                                   Text="Подключаемся к раздаче и буферизуем поток…" />
+                                                    </Grid>
+                                                    <Button x:Name="CancelTorrentOpenButton" Content="Отмена" Style="{StaticResource GhostButton}"
+                                                            HorizontalAlignment="Left" Click="CancelTorrentOpen_Click" />
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Плеер строго в самом низу страницы: превью до старта и слот PlaybackHost в одной ячейке -->
+                            <Grid x:Name="DetailBackdropHost" Height="540" Margin="0,24,0,36" Background="{StaticResource InkBrush}" ClipToBounds="True">
+                                <local:VesperPoster x:Name="DetailBackdropAmbient" DecodeWidth="700" Stretch="UniformToFill" IsHitTestVisible="False" />
+                                <Rectangle IsHitTestVisible="False">
+                                    <Rectangle.Fill>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#F2131415" Offset="0" />
+                                            <GradientStop Color="#C2131415" Offset="0.16" />
+                                            <GradientStop Color="#73131415" Offset="0.34" />
+                                            <GradientStop Color="#59131415" Offset="0.5" />
+                                            <GradientStop Color="#73131415" Offset="0.66" />
+                                            <GradientStop Color="#C2131415" Offset="0.84" />
+                                            <GradientStop Color="#F2131415" Offset="1" />
+                                        </LinearGradientBrush>
+                                    </Rectangle.Fill>
+                                </Rectangle>
+
+                                <Grid x:Name="DetailPreviewCell" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Background="#0E0F11" local:ViewHelpers.RoundedClip="12" SnapsToDevicePixels="True">
+                                    <local:VesperPoster x:Name="DetailBackdrop" DecodeWidth="1500" Stretch="Uniform" Background="#0E0F11" CornerRadius="12" />
+                                    <Rectangle IsHitTestVisible="False">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#2E000000" Offset="0" />
+                                                <GradientStop Color="#00000000" Offset="0.22" />
+                                                <GradientStop Color="#00000000" Offset="0.62" />
+                                                <GradientStop Color="#8C000000" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+
+                                    <Grid x:Name="DetailPreviewProgress" VerticalAlignment="Bottom" Margin="22,0,22,18" Height="5"
+                                          Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="2">
+                                        <Border Background="#73000000" CornerRadius="2.5" />
+                                        <ProgressBar x:Name="DetailPreviewProgressBar" Style="{StaticResource ContinueProgressBarStyle}"
+                                                     Background="Transparent" Minimum="0" Maximum="100" Value="0" />
+                                    </Grid>
+
+                                    <Button x:Name="DetailWatchButton" Style="{StaticResource DetailPreviewButtonStyle}" Panel.ZIndex="3"
+                                            Click="DetailWatch_Click" AutomationProperties.Name="Смотреть">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M7 4.8 L19.5 12 L7 19.2 Z" Fill="#1B150F" Width="14" Height="14"
+                                                  Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <TextBlock x:Name="DetailWatchLabel" Text="Смотреть" VerticalAlignment="Center"
+                                                       FontSize="16" FontWeight="SemiBold" Foreground="#1B150F" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Border x:Name="DetailPreviewTorrentNotice" Panel.ZIndex="2"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            Background="#D9131415" BorderBrush="{StaticResource HairlineStrongBrush}" BorderThickness="1"
+                                            CornerRadius="10" Padding="18,12" Visibility="Collapsed" IsHitTestVisible="False"
+                                            AutomationProperties.Name="Выберите раздачу выше">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Data="M4 6.5 H20 M4 12 H20 M4 17.5 H13"
+                                                  Stroke="{StaticResource MutedBrush}" StrokeThickness="1.7"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <TextBlock x:Name="DetailPreviewTorrentLabel" Text="Выберите раздачу выше"
+                                                       Foreground="{StaticResource PaperBrush}" FontSize="15" FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="12"
+                                            IsHitTestVisible="False" Panel.ZIndex="4" />
+
+                                    <!-- Слот PlaybackHost: та же ячейка и геометрия, без видео остаётся Collapsed -->
+                                    <Grid x:Name="DetailPlayerSlot" Visibility="Collapsed" Background="#000000"
+                                          Panel.ZIndex="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                          ClipToBounds="True" SnapsToDevicePixels="True" />
+                                </Grid>
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Всплывающее уведомление -->
+        <Border x:Name="ToastHost" Grid.ColumnSpan="2" Panel.ZIndex="30" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,30" MaxWidth="720" Background="#F22A2C30" BorderBrush="#3DFFFFFF" BorderThickness="1"
+                CornerRadius="10" Padding="18,12" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False"
+                local:ViewHelpers.RoundedClip="10">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.4" Color="#000000" />
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="ToastDot" Width="8" Height="8" Fill="{StaticResource ApricotBrush}" Margin="0,0,10,0" VerticalAlignment="Center" />
+                <TextBlock x:Name="ToastText" Foreground="{StaticResource PaperBrush}" FontSize="14" FontWeight="Medium"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>
