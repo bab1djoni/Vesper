@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -21,7 +22,50 @@ public partial class App : Application
 
         var window = new MainWindow();
         MainWindow = window;
+        if (e.Args.Contains("--trace-session", StringComparer.Ordinal))
+            TraceSession(window);
         window.Show();
+    }
+
+    // Opt-in diagnostic run. Record window lifetime without media titles or URLs.
+    private void TraceSession(MainWindow window)
+    {
+        static void Record(string action)
+        {
+            try
+            {
+                var path = Path.Combine(StateStore.DataDirectory, "session.log");
+                Directory.CreateDirectory(StateStore.DataDirectory);
+                File.AppendAllText(path, $"{DateTimeOffset.Now:O} pid={Environment.ProcessId} {action}\n");
+            }
+            catch (Exception) { /* Diagnostics must never interrupt window teardown. */ }
+        }
+
+        Record("start");
+        window.SourceInitialized += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(window) is HwndSource source)
+                source.AddHook(ObserveMessage);
+        };
+        window.DetailOverlay.IsVisibleChanged += (_, e) => Record($"details visible={e.NewValue}");
+        window.DetailPlayerSlot.IsVisibleChanged += (_, e) => Record($"player visible={e.NewValue}");
+        window.CatalogGrid.IsVisibleChanged += (_, e) => Record($"catalog visible={e.NewValue}");
+        window.StateChanged += (_, _) => Record($"window state={window.WindowState}");
+        window.Closing += (_, e) => Record($"closing canceled={e.Cancel}");
+        window.Closed += (_, _) => Record("closed");
+        SessionEnding += (_, e) => Record($"session ending reason={e.ReasonSessionEnding}");
+        DispatcherUnhandledException += (_, e) => Record($"dispatcher error={e.Exception.GetType().Name}");
+        Exit += (_, e) => Record($"application exit={e.ApplicationExitCode}");
+
+        static IntPtr ObserveMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_CLOSE = 0x0010;
+            if (message == WM_CLOSE)
+                Record("WM_CLOSE");
+            if (message == PlayerNative.WM_SYSCOMMAND && ((long)wParam & 0xFFF0) == PlayerNative.SC_CLOSE)
+                Record("SC_CLOSE");
+            return IntPtr.Zero;
+        }
     }
 
     private void LoadFonts()

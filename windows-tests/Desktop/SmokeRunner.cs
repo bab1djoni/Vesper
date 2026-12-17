@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -1044,7 +1045,7 @@ internal sealed partial class SmokeRunner : IDisposable
                 return;
 
             bool Current() => (bool)(currentMethod.Invoke(window,
-                new object?[] { film, 2, 5, 7, 3, 4, 11, cts }) ?? false);
+                new object?[] { film, 2, 5, 7, 4, 11, cts }) ?? false);
 
             Check("stale-current-valid", Current(), "matching film/season/episode/versions accepted");
 
@@ -1057,7 +1058,7 @@ internal sealed partial class SmokeRunner : IDisposable
             Set("_selectedEpisode", 5);
 
             Set("_currentSourceTab", "torrents");
-            Check("stale-tab-navigation-rejected", !Current(), "source tab change rejected");
+            Check("provider-load-across-tabs", Current(), "the same episode can load behind another tab");
             Set("_currentSourceTab", "online");
 
             Set("_detailOpenVersion", 8);
@@ -1065,7 +1066,7 @@ internal sealed partial class SmokeRunner : IDisposable
             Set("_detailOpenVersion", 7);
 
             Set("_sourceTabVersion", 4);
-            Check("stale-source-version-rejected", !Current(), "source tab version change rejected");
+            Check("provider-load-return-to-tab", Current(), "returning to providers reuses the pending request");
             Set("_sourceTabVersion", 3);
 
             Set("_selectionRevision", 5);
@@ -1714,8 +1715,8 @@ internal sealed partial class SmokeRunner : IDisposable
                 "play and download buttons stay side by side and inside the window at 900px");
             Check("cinema-quality-voice-button",
                 qualityButton.IsVisible && qualityButton.IsEnabled && qualityButton.ActualWidth > 0
-                && AutomationProperties.GetName(qualityButton) == "Качество и озвучка"
-                && VisualText(qualityButton).Contains("Качество и озвучка"),
+                && AutomationProperties.GetName(qualityButton) == "Обновить список озвучек и качества"
+                && VisualText(qualityButton).Contains("Обновить список"),
                 $"visible={qualityButton.IsVisible}; enabled={qualityButton.IsEnabled}; width={qualityButton.ActualWidth:0.#}; name=\"{AutomationProperties.GetName(qualityButton)}\"");
 
             // Top-level "Загрузки" button calls DownloadManager.Show().
@@ -2397,6 +2398,30 @@ internal sealed partial class SmokeRunner : IDisposable
             catch (Exception ex)
             {
                 Warn("player-render", ex.Message);
+            }
+
+            // The test clip is shorter than the idle delay. Trigger the same hide
+            // action while the host window and LibVLC overlay are both live.
+            var surface = FindNamed<Border>(player, "SurfaceHit")!;
+            var chrome = FindNamed<Grid>(player, "ChromeRoot")!;
+            var previousCursor = Mouse.OverrideCursor;
+            try
+            {
+                InvokePrivate(player, "HideChrome");
+                Check("player-inline-cursor", !chrome.IsHitTestVisible && surface.Cursor != Cursors.None &&
+                    Mouse.OverrideCursor == previousCursor, "idle player leaves provider controls usable");
+                InvokePrivate(player, "ShowChrome");
+                InvokePrivate(player, "NotifyFullscreenChanged", true);
+                InvokePrivate(player, "HideChrome");
+                Check("player-fullscreen-cursor", surface.Cursor == Cursors.None &&
+                    Mouse.OverrideCursor == previousCursor, "only the fullscreen video hides the pointer");
+                InvokePrivate(player, "NotifyFullscreenChanged", false);
+                Check("player-restore-cursor", surface.Cursor != Cursors.None && chrome.IsHitTestVisible &&
+                    Mouse.OverrideCursor == previousCursor, "leaving fullscreen restores controls without mouse movement");
+            }
+            finally
+            {
+                Mouse.OverrideCursor = previousCursor;
             }
 
             int callsBeforeClose;

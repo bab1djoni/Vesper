@@ -396,7 +396,10 @@ try {
     Write-Host '  Shortcut: ProgramMenuFolder\Vesper -> [INSTALLFOLDER]Vesper.exe'
     Write-Host '  Upgrade: MajorUpgrade with fixed UpgradeCode; user data in %LOCALAPPDATA%\Vesper is outside INSTALLFOLDER'
     Write-Host '  UI: WelcomeDlg -> InstallDirDlg -> VerifyReadyDlg, symmetric Back, no license dialog or Lorem ipsum'
-    Assert-Condition (-not ($publishFiles | Where-Object { $_.Name -match "WebView2" })) "Unexpected WebView2 payload."
+    foreach ($component in @('Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll', 'LICENSE-WEBVIEW2.txt', 'NOTICE-WEBVIEW2.txt')) {
+        Assert-Condition ($publishFiles.Name -contains $component) "Missing site player component: $component"
+    }
+    Assert-Condition (-not ($publishFiles | Where-Object { $_.Name -match "WebView2.*\.exe$" })) "Unexpected WebView2 runtime installer."
     Write-Host "  Admin image: $extract"
     Write-Host '  Real profile uninstall entries and Start Menu shortcut were not created.'
 }
