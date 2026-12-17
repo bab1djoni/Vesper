@@ -17,6 +17,8 @@ internal static class DownloadTransfer
     internal static async Task<string> DirectAsync(Uri uri, string directory, string baseName, HttpMessageHandler handler,
         Action<long, long> onProgress, CancellationToken ct)
     {
+        bool webm = DownloadSources.IsCommonsWebM(uri);
+        string extension = webm ? ".webm" : ".mp4";
         string partPath = DownloadFiles.CreateUniquePartPath(directory, baseName);
         bool created = false;
         bool committed = false;
@@ -32,16 +34,16 @@ internal static class DownloadTransfer
                 await using (file)
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-                    request.Headers.Accept.ParseAdd("video/mp4");
+                    request.Headers.Accept.ParseAdd(webm ? "video/webm" : "video/mp4");
                     request.Headers.Accept.ParseAdd("application/octet-stream;q=0.9");
                     request.Headers.Accept.ParseAdd("*/*;q=0.5");
                     using HttpResponseMessage response = await SendAsync(client, request, HeaderTimeout, ct,
                         "Сервер не отвечает", "Не удалось подключиться к серверу").ConfigureAwait(false);
-                    expected = ValidateMp4Response(response);
+                    expected = ValidateDirectResponse(response, webm);
                     Stream body = await ReadBodyAsync(response, ct, "Соединение прервано").ConfigureAwait(false);
                     await using (body)
                     {
-                        await CopyAsync(body, file, expected, ".mp4", onProgress, DirectReadIdleTimeout, ct).ConfigureAwait(false);
+                        await CopyAsync(body, file, expected, extension, onProgress, DirectReadIdleTimeout, ct).ConfigureAwait(false);
                     }
                     await FlushAsync(file, ct).ConfigureAwait(false);
                 }
@@ -57,7 +59,7 @@ internal static class DownloadTransfer
                 }
                 if (actual != expected)
                     throw new DownloadException("Загрузка прервалась: файл неполный");
-                string finalPath = DownloadFiles.CommitPart(partPath, directory, baseName, ".mp4");
+                string finalPath = DownloadFiles.CommitPart(partPath, directory, baseName, extension);
                 committed = true;
                 return finalPath;
             }
@@ -248,7 +250,7 @@ internal static class DownloadTransfer
         }
     }
 
-    private static long ValidateMp4Response(HttpResponseMessage response)
+    private static long ValidateDirectResponse(HttpResponseMessage response, bool webm)
     {
         int status = (int)response.StatusCode;
         if (status is >= 300 and < 400)
@@ -274,8 +276,9 @@ internal static class DownloadTransfer
             throw new DownloadException("Сервер сжал видео; загрузка невозможна");
         if (HasDrmHeader(response))
             throw new DownloadException("Видео защищено от загрузки");
-        if (!DownloadSources.IsAcceptableMp4ContentType(response.Content.Headers.ContentType?.MediaType))
-            throw new DownloadException("Сервер вернул не видеофайл MP4");
+        string? type = response.Content.Headers.ContentType?.MediaType;
+        if (webm ? type != "video/webm" : !DownloadSources.IsAcceptableMp4ContentType(type))
+            throw new DownloadException(webm ? "Сервер вернул не видеофайл WebM" : "Сервер вернул не видеофайл MP4");
         long? length = response.Content.Headers.ContentLength;
         if (!length.HasValue)
             throw new DownloadException("Сервер не сообщил размер файла");

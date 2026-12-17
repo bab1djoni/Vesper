@@ -25,6 +25,8 @@ public partial class MainWindow
     private CancellationTokenSource? _prefetchRunCts;
     private Task? _prefetchWorkerTask;
     private bool _prefetchHomeEnqueued;
+    private CancellationTokenSource? _sitePreparationCts;
+    private Task _sitePreparation = Task.CompletedTask;
 
     private void StartPrefetchOnWindowLoaded()
     {
@@ -151,6 +153,14 @@ public partial class MainWindow
         int episode = film.Series ? _selectedEpisode : 0;
         (int safeSeason, int safeEpisode) = NormalizePrefetchSelection(film, season, episode);
         string key = PrefetchKey(film, safeSeason, safeEpisode);
+        // The torrent worker may already be busy with this film on the home page.
+        // Start the site preparation independently as soon as the detail opens.
+        if (!film.Anime && _prefetchDetailKey != key)
+        {
+            _sitePreparationCts?.Cancel();
+            _sitePreparationCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+            _sitePreparation = PrepareSiteAsync(film, safeSeason, safeEpisode, _sitePreparationCts);
+        }
         var target = new PrefetchTarget(key, film, safeSeason, safeEpisode, true);
         CancellationTokenSource? cancel = null;
         lock (_prefetchGate)
@@ -183,8 +193,32 @@ public partial class MainWindow
         EnsurePrefetchWorker();
     }
 
+    private async Task PrepareSiteAsync(Film film, int season, int episode, CancellationTokenSource cts)
+    {
+        try
+        {
+            if (await CinemaPlayback.PrepareAsync(film, season, episode, cts.Token))
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                await CinemaPlayerView.GetDiscoveryEnvironmentAsync(TimeSpan.FromSeconds(8), cts.Token);
+            }
+        }
+        catch (Exception)
+        {
+            // Opening the player explicitly retries preparation and reports any error.
+        }
+        finally
+        {
+            if (ReferenceEquals(_sitePreparationCts, cts))
+                _sitePreparationCts = null;
+            cts.Dispose();
+        }
+    }
+
     private void CancelDetailPrefetch()
     {
+        _sitePreparationCts?.Cancel();
+        _sitePreparation = Task.CompletedTask;
         CancellationTokenSource? cancel = null;
         lock (_prefetchGate)
         {
@@ -303,7 +337,7 @@ public partial class MainWindow
     {
         ct.ThrowIfCancellationRequested();
         Task torrentTask = SearchPrefetchTorrentsAsync(target, ct);
-        Task onlineTask = PreparePrefetchOnlineAsync(target, ct);
+        Task onlineTask = target.Film.Anime ? PrepareAnimeAsync(target, ct) : Task.CompletedTask;
         await Task.WhenAll(torrentTask, onlineTask).ConfigureAwait(false);
     }
 
@@ -322,42 +356,24 @@ public partial class MainWindow
         }
     }
 
-    private static async Task PreparePrefetchOnlineAsync(PrefetchTarget target, CancellationToken ct)
+    private static async Task PrepareAnimeAsync(PrefetchTarget target, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        if (target.Film.Anime)
+        int episode = target.Film.Series ? target.Episode : 0;
+        string[] providers = target.Film.Series ? AnimeSeriesPrefetchProviders : AnimeMoviePrefetchProviders;
+        foreach (string provider in providers)
         {
-            int episode = target.Film.Series ? target.Episode : 0;
-            string[] providers = target.Film.Series ? AnimeSeriesPrefetchProviders : AnimeMoviePrefetchProviders;
-            foreach (string provider in providers)
+            ct.ThrowIfCancellationRequested();
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                try
-                {
-                    await AnimeService.ResolveAsync(target.Film, episode, provider, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception)
-                {
-                }
+                await AnimeService.ResolveAsync(target.Film, episode, provider, ct).ConfigureAwait(false);
             }
-            return;
-        }
-
-        if (!target.Foreground) return;
-        try
-        {
-            await CinemaPlayback.PrepareAsync(target.Film, target.Season, target.Episode, ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 }

@@ -1276,6 +1276,17 @@ internal static class Program
             var prepared = await CinemaPlayback.PrepareCoreAsync(movie, 0, 0, CancellationToken.None);
             await CinemaPlayback.PrepareCoreAsync(movie, 0, 0, CancellationToken.None);
             Check(calls == 2 && prepared.Path == "/movies/qa-retry", "recovered-page-validated-and-cached", $"calls={calls}");
+
+            CinemaPlayback.ResetPrepareCacheForTests();
+            calls = 0;
+            CinemaPlayback.PageFetchOverride = async (_, token) =>
+            {
+                if (++calls == 1) await Task.Delay(Timeout.Infinite, token);
+                token.ThrowIfCancellationRequested();
+                return new CinemaPlayback.CinemaPageResponse(200, BuildMovieFixtureHtml("qa-retry", 7200000));
+            };
+            prepared = await CinemaPlayback.PrepareCoreAsync(movie, 0, 0, CancellationToken.None);
+            Check(calls == 2 && prepared.Path == "/movies/qa-retry", "timeout-retry-has-fresh-deadline", $"calls={calls}");
         }
         finally
         {
@@ -1468,6 +1479,7 @@ internal static class Program
                 label + "-cleans-hidden-webview",
                 $"root_children={_ownerRoot.Children.Count} active_view={CinemaPlayback.ActiveView is not null} " +
                 $"host={PlaybackHost.IsActive(_owner)} windows={Application.Current.Windows.OfType<Window>().Count()}");
+            await CheckSiteMenuAsync(film, season, episode, label, fixture);
         }
         finally
         {
@@ -1785,6 +1797,75 @@ internal static class Program
         {
             Log("CAPTURE_ERROR " + ex.Message);
             return false;
+        }
+    }
+
+    private static async Task CheckSiteMenuAsync(Film film, int season, int episode, string label,
+        OfflineOptionsFixture fixture)
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        CinemaPlayback.ForceBrowserSession = true;
+        var (view, playback) = await WaitForBrowserReadyAsync(label + "-site", film, season, episode, 0,
+            new ProgressLog(), cts.Token);
+        try
+        {
+            if (view == null) return;
+            const string open = "document.querySelector('#vesper-options').click()";
+            Check(await FrameBoolAsync(view, """
+                (()=>{
+                  const s=document.getElementById('vesper-seek'),v=document.querySelector('video');
+                  const r=s.getBoundingClientRect();
+                  if(s.disabled || r.width<innerWidth*.85 || document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)!==s)return false;
+                  const before=v.currentTime;
+                  s.value=123; s.dispatchEvent(new Event('input'));
+                  const preview=v.currentTime===before && document.getElementById('vesper-tip').textContent==='2:03';
+                  s.dispatchEvent(new Event('change'));
+                  return preview && v.currentTime===123 && document.getElementById('vesper-tip').hidden;
+                })()
+                """), label + "-site-seek", "preview and commit on release");
+            Check(await FrameBoolAsync(view, """
+                (()=>{
+                  const s=document.getElementById('vesper-volume'),v=document.querySelector('video');
+                  const mute=document.getElementById('vesper-mute');
+                  s.value=37; s.dispatchEvent(new Event('input'));
+                  if(v.muted || v.volume!==0.37)return false;
+                  mute.click();
+                  if(!v.muted || s.value!=='0')return false;
+                  mute.click();
+                  return !v.muted && s.value==='37';
+                })()
+                """), label + "-site-volume", "volume, mute, restore");
+            Check(await FrameBoolAsync(view, """
+                (()=>{const b=document.querySelector('#vesper-options'),r=b.getBoundingClientRect();
+                  return r.width>b.scrollWidth-2 && b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()
+                """), label + "-site-button", "visible and clickable");
+            await EvalFrameAsync(view, open);
+            Check(await FrameBoolAsync(view, """
+                document.querySelectorAll('#vesper-choices [data-kind=quality]').length===2 &&
+                document.querySelectorAll('#vesper-choices [data-kind=audio]').length===3 &&
+                (()=>{const b=document.querySelector('#vesper-choices button'),r=b.getBoundingClientRect();
+                  return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));})()
+                """), label + "-site-menu", "2 qualities, 3 voices");
+            await EvalFrameAsync(view, "document.querySelector('#vesper-choices [data-kind=quality]').click()");
+            Check(await FrameBoolAsync(view, """
+                __qaState.qualityId==='q1080' && document.querySelector('#vesper-choices [data-kind=quality]').ariaPressed==='true'
+                """), label + "-site-quality", "720 to 1080");
+            await EvalFrameAsync(view, "document.querySelector('#vesper-choices [data-kind=audio]').click()");
+            await Task.Delay(1300);
+            Check(await FrameBoolAsync(view, """
+                __qaState.audioId==='M' && __qaState.currentSrc.endsWith('/1080/M.mp4') &&
+                document.querySelector('#vesper-choices').hidden
+                """), label + "-site-voice", "reordered audio after quality switch");
+            await EvalFrameAsync(view, open);
+            await EvalFrameAsync(view, "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+            Check(await FrameBoolAsync(view, "document.querySelector('#vesper-choices').hidden && !__qaState.popupOpen")
+                && !playback.IsCompleted && fixture.ExternalRequests == 0, label + "-site-escape", "only menu closed");
+        }
+        finally
+        {
+            CinemaPlayback.ForceBrowserSession = false;
+            cts.Cancel();
+            try { await playback.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { }
         }
     }
 

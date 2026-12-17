@@ -188,6 +188,11 @@ internal sealed class SegmentedDownload : IDisposable
     }
 }
 
+internal sealed class SegmentedHttpException(int status) : IOException("HLS request failed with HTTP " + status)
+{
+    internal int Status { get; } = status;
+}
+
 internal sealed class SegmentedTransport : IDisposable
 {
     private const int PlaylistTimeoutSeconds = 12;
@@ -426,8 +431,7 @@ internal sealed class SegmentedTransport : IDisposable
                 }
                 if (status != 200)
                 {
-                    int code = status;
-                    throw new IOException("HLS request failed with HTTP " + code);
+                    throw new SegmentedHttpException(status);
                 }
                 long? length = response.Content.Headers.ContentLength;
                 if (length.HasValue && (length.Value < 0 || length.Value > maxBytes))

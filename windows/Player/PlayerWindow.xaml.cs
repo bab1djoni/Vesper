@@ -3225,6 +3225,12 @@ public partial class PlayerWindow : UserControl
         if (!CanAutoHideChrome())
             return;
 
+        if (ChromeRoot.IsMouseOver)
+        {
+            RestartAutoHideTimer();
+            return;
+        }
+
         HideChrome();
     }
 
@@ -3269,10 +3275,9 @@ public partial class PlayerWindow : UserControl
         if (!_chromeVisible)
         {
             _chromeVisible = true;
+            SurfaceHit.Cursor = null;
             ChromeRoot.IsHitTestVisible = true;
             AnimateChrome(visible: true);
-            if (Mouse.OverrideCursor == Cursors.None)
-                Mouse.OverrideCursor = null;
         }
 
         RestartAutoHideTimer();
@@ -3286,7 +3291,9 @@ public partial class PlayerWindow : UserControl
         _chromeVisible = false;
         ChromeRoot.IsHitTestVisible = false;
         AnimateChrome(visible: false);
-        Mouse.OverrideCursor = Cursors.None;
+        // The provider controls share the player's dispatcher. Keep the hidden
+        // cursor local to the fullscreen video, even if the pointer has left it.
+        SurfaceHit.Cursor = _isFullscreen ? Cursors.None : null;
         OverlayRoot.Cursor = Cursors.Arrow;
     }
 
@@ -3385,7 +3392,7 @@ public partial class PlayerWindow : UserControl
         _isFullscreen = isFullscreen;
         UpdateFullscreenUi();
         OverlayRoot.Cursor = Cursors.Arrow;
-        RestartAutoHideTimer();
+        ShowChrome();
     }
 
     private void UpdateFullscreenUi()
@@ -3606,8 +3613,7 @@ public partial class PlayerWindow : UserControl
             _hostWindow = null;
         }
 
-        if (Mouse.OverrideCursor != null)
-            Mouse.OverrideCursor = null;
+        SurfaceHit.Cursor = null;
 
         // Отцепляем дерево до Dispose: иначе отложенный Loaded после выхода из fullscreen
         // приходит в уже освобождённый VideoHwndHost и срабатывает Trace.Assert в LibVLCSharp.WPF.

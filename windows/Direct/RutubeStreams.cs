@@ -1,17 +1,17 @@
 using System.Text.Json;
-using static Vesper.RutubeCatalog;
+using static Vesper.VideoMetadata;
 
 namespace Vesper;
 
-internal static class RutubeStreams
+internal sealed class RutubeStreams : IVideoProvider
 {
     private const int MaxPlaylistBytes = 1024 * 1024;
-    internal static string Query(Film film, int season, int episode) => film.Series
-        ? $"{film.Title} {season} сезон {episode} серия"
-        : film.Title;
+    public string Name => "RUTUBE";
+    public TimeSpan Timeout => TimeSpan.FromSeconds(18);
 
-    internal static bool Matches(RutubeMatch item, Film film, int season, int episode)
+    internal static bool Matches(RutubeMatch item, VideoRequest film)
     {
+        int season = film.Season, episode = film.Episode;
         string title = CatalogText.Normalized(item.Title);
         if (title.Length == 0 || (title != CatalogText.Normalized(film.Title)
             && title != CatalogText.Normalized(film.Original))) return false;
@@ -20,65 +20,47 @@ internal static class RutubeStreams
             && (item.Year == 0 || film.Year == 0 || item.Year >= film.Year && item.Year < film.Year + season + 2);
     }
 
-    internal static async Task<IReadOnlyList<StreamOption>> ResolveAsync(Film film, int season, int episode, CancellationToken ct)
+    public async Task<IReadOnlyList<VideoSource>> FindAsync(VideoRequest request, CancellationToken ct)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(18));
-        try
-        {
-            var matches = await SearchAsync(Query(film, season, episode), limit.Token).ConfigureAwait(false);
-            var choices = matches.Where(m => Matches(m, film, season, episode))
-                .OrderByDescending(m => m.Official).ThenByDescending(m => "rutube-" + m.Id == film.Id)
-                .DistinctBy(m => m.Id).ToList();
-            if (choices.Count == 0) return Array.Empty<StreamOption>();
-            using var transport = new SegmentedTransport();
-            var results = await Task.WhenAll(choices.GroupBy(m => CatalogText.Normalized(m.Voice)).Take(4)
-                .Select(group => ResolveVoiceAsync(group.Take(3), transport, limit.Token))).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            return results.SelectMany(rows => rows).OrderByDescending(o => o.Height).ToArray();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (OperationCanceledException ex) { throw new CinemaPlayback.PageUnavailableException(CinemaPlayback.PageTimeoutMessage, ex); }
-        catch (IOException ex) when (ex.Message.EndsWith("HTTP 451", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(CinemaPlayback.LegalUnavailableMessage, ex);
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or InvalidDataException)
-        {
-            throw new CinemaPlayback.PageUnavailableException(CinemaPlayback.PageConnectionMessage, ex);
-        }
+        string query = request.Series ? $"{request.Title} {request.Season} сезон {request.Episode} серия" : request.Title;
+        var matches = await RutubeCatalog.SearchAsync(query, ct).ConfigureAwait(false);
+        return matches.Where(m => Matches(m, request))
+            .OrderByDescending(m => m.Official).ThenByDescending(m => "rutube-" + m.Id == request.FilmId)
+            .Select(m => new VideoSource(request, Name, m.Id, m.Voice, m.Seconds, m.Channel)).ToArray();
     }
 
-    private static async Task<List<StreamOption>> ResolveVoiceAsync(IEnumerable<RutubeMatch> choices,
-        SegmentedTransport transport, CancellationToken ct)
+    public async Task<IReadOnlyList<StreamOption>> ExtractAsync(VideoSource source, CancellationToken ct)
     {
-        foreach (var item in choices)
+        if (source.Key.Length != 32 || !source.Key.All(char.IsAsciiHexDigit)) return [];
+        using var transport = new SegmentedTransport();
+        var response = await transport.GetTextAsync(new Uri($"https://rutube.ru/api/play/options/{source.Key}/"),
+            MaxPlaylistBytes, ct).ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(response.Text);
+        if (!TryGetMaster(doc.RootElement, source.Key, out var url)) return [];
+        // A mobile catalog link has no search result to validate. Check the actual player metadata.
+        if (source.DurationSeconds == 0)
         {
-            ct.ThrowIfCancellationRequested();
-            try
-            {
-                var response = await transport.GetTextAsync(new Uri($"https://rutube.ru/api/play/options/{item.Id}/"),
-                    MaxPlaylistBytes, ct).ConfigureAwait(false);
-                using var doc = JsonDocument.Parse(response.Text);
-                if (!TryGetMaster(doc.RootElement, item, out var url)) continue;
-                var playlist = await transport.GetTextAsync(url, MaxPlaylistBytes, ct).ConfigureAwait(false);
-                if (!Trusted(playlist.FinalUri)) continue;
-                var master = SegmentedHlsParser.Parse(playlist.Text, playlist.FinalUri).Master;
-                if (master is null) continue;
-                var variants = master.CompatibleMuxed().Where(v => Trusted(v.Url) && v.Height is > 0 and <= 4320)
-                    .GroupBy(v => v.Height).Take(8);
-                var rows = await Task.WhenAll(variants.Select(v => CheckVariantAsync(item, v, transport, ct))).ConfigureAwait(false);
-                if (rows.Any(o => o != null)) return rows.OfType<StreamOption>().ToList();
-            }
-            catch (Exception ex) when (CanSkip(ex)) { }
+            var root = doc.RootElement;
+            int seconds = CatalogText.Int(root, "duration") / 1000;
+            var match = RutubeCatalog.MatchTitle(source.Key, CatalogText.Clean(Text(root, "title")), seconds,
+                source.Request.Series ? "Сериал" : "Фильм", Flag(root, "is_official"));
+            if (match == null || !Matches(match, source.Request)) return [];
+            source = source with { DurationSeconds = seconds, Voice = match.Voice };
         }
-        return new List<StreamOption>();
+        var playlist = await transport.GetTextAsync(url, MaxPlaylistBytes, ct).ConfigureAwait(false);
+        if (!Trusted(playlist.FinalUri)) return [];
+        var master = SegmentedHlsParser.Parse(playlist.Text, playlist.FinalUri).Master;
+        if (master is null) return [];
+        var variants = master.CompatibleMuxed().Where(v => Trusted(v.Url) && v.Height is > 0 and <= 4320)
+            .GroupBy(v => v.Height).Take(8);
+        var rows = await Task.WhenAll(variants.Select(v => CheckVariantAsync(source, v, transport, ct))).ConfigureAwait(false);
+        return rows.OfType<StreamOption>().ToArray();
     }
 
-    internal static bool TryGetMaster(JsonElement root, RutubeMatch item, out Uri url)
+    internal static bool TryGetMaster(JsonElement root, string videoId, out Uri url)
     {
         url = null!;
-        if (Text(root, "video_id") != item.Id || !Flag(root, "has_video") || !Flag(root, "is_licensed")
+        if (Text(root, "video_id") != videoId || !Flag(root, "has_video") || !Flag(root, "is_licensed")
             || Flag(root, "is_hidden") || Flag(root, "is_adult") || Flag(root, "is_paid")
             || !root.TryGetProperty("acl_access", out var access) || !Flag(access, "allowed")
             || root.TryGetProperty("drm_token", out var drm) && drm.ValueKind != JsonValueKind.Null && drm.ToString().Length != 0
@@ -89,7 +71,7 @@ internal static class RutubeStreams
         return true;
     }
 
-    private static async Task<StreamOption?> CheckVariantAsync(RutubeMatch item, IEnumerable<SegmentedHlsVariant> variants,
+    private static async Task<StreamOption?> CheckVariantAsync(VideoSource item, IEnumerable<SegmentedHlsVariant> variants,
         SegmentedTransport transport, CancellationToken ct)
     {
         foreach (var variant in variants.Take(2))
@@ -99,7 +81,7 @@ internal static class RutubeStreams
                 var response = await transport.GetTextAsync(variant.Url, MaxPlaylistBytes, ct).ConfigureAwait(false);
                 if (!Trusted(response.FinalUri)) continue;
                 var media = SegmentedHlsParser.Parse(response.Text, response.FinalUri).Media;
-                if (media == null || Math.Abs(media.Duration - item.Seconds) > Math.Max(30, item.Seconds * 0.03)
+                if (media == null || Math.Abs(media.Duration - item.DurationSeconds) > Math.Max(30, item.DurationSeconds * 0.03)
                     || media.Segments.Any(s => !Trusted(s.Url)) || media.MapUri != null && !Trusted(media.MapUri)) continue;
                 string label = item.Channel.Length > 0 ? "RUTUBE · " + item.Channel : "RUTUBE";
                 return new StreamOption(label, response.FinalUri.AbsoluteUri, variant.Height, item.Voice);
@@ -110,7 +92,7 @@ internal static class RutubeStreams
     }
 
     private static bool CanSkip(Exception ex) => ex is HttpRequestException or JsonException or InvalidDataException
-        || ex is IOException && !ex.Message.EndsWith("HTTP 451", StringComparison.Ordinal);
+        || ex is IOException and not SegmentedHttpException { Status: 451 };
 
     private static bool Trusted(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0
         && uri.Fragment.Length == 0 && (uri.IdnHost is "rutube.ru" or "rtbcdn.ru"

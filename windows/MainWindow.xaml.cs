@@ -96,6 +96,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly List<StreamOption> _onlineOptions = new();
     private IReadOnlyList<StreamOption> _filteredOnline = Array.Empty<StreamOption>();
     private string? _voiceFilter;
+    private string? _sourceFilter;
+    private int _onlinePlayRevision;
     private string? _qualityFilter;
     private CancellationTokenSource? _resolveCts;
     private int _resolveGeneration;
@@ -1069,8 +1071,23 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _cinemaPlaybackActive = true;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _cinemaPlaybackCts = cts;
+        bool site = _currentSourceTab == "site";
         try
         {
+            if (site)
+            {
+                SiteError.Visibility = Visibility.Collapsed;
+                SiteWatchButton.IsEnabled = false;
+                if (!_sitePreparation.IsCompleted)
+                {
+                    SiteWatchButton.Content = "Открываем плеер…";
+                    await _sitePreparation.WaitAsync(cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
+                }
+                await CinemaPlayback.PlayAsync(this, film, season, episode, startMs,
+                    (position, duration) => OnPlaybackProgress(film, season, episode, position, duration), cts.Token);
+                return;
+            }
             int revision = _selectionRevision, tab = _sourceTabVersion, detail = _detailOpenVersion;
             if (!_onlineLoaded || _onlineOptions.Count == 0)
                 await LoadCinemaOnlineOptionsAsync();
@@ -1085,8 +1102,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 ShowToast(message, ToastKind.Info, 5000);
                 return;
             }
+            var ready = await ReadyForPlaybackAsync(film, season, episode, option, cts.Token);
+            if (ready is null) return;
             if (PlaybackHost.IsActive(this)) PlaybackHost.Stop(this);
-            await PlaybackHost.PlayAsync(this, PlaybackTitle(film, season, episode), option, startMs,
+            await PlaybackHost.PlayAsync(this, PlaybackTitle(film, season, episode), ready, startMs,
                 (positionMs, durationMs) => OnPlaybackProgress(film, season, episode, positionMs, durationMs), cts.Token);
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosing)
@@ -1095,7 +1114,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            if (!_isClosing)
+            if (site && !_isClosing && !cts.IsCancellationRequested && _currentSourceTab == "site"
+                && IsCurrentSelection(film, season, episode))
+            {
+                SiteError.Text = ex.Message == CinemaPlayback.LegalUnavailableMessage ? ex.Message
+                    : ShortError(ex.Message) + " Другие варианты доступны на вкладке «Провайдеры».";
+                SiteError.Visibility = Visibility.Visible;
+                ShowToast(SiteError.Text, ToastKind.Error, 5600);
+            }
+            else if (!site && !_isClosing)
                 ShowToast(ex is CinemaPlayback.PageUnavailableException ? ex.Message
                     : "Не удалось включить онлайн-просмотр. " + ShortError(ex.Message), ToastKind.Error, 5600);
         }
@@ -1104,6 +1131,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (ReferenceEquals(_cinemaPlaybackCts, cts))
                 _cinemaPlaybackCts = null;
             _cinemaPlaybackActive = false;
+            if (site)
+            {
+                SiteWatchButton.Content = "Открыть плеер";
+                SiteWatchButton.IsEnabled = true;
+            }
             if (!_isClosing)
             {
                 PersistState(showError: true);
@@ -1246,6 +1278,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         ProviderTsm.Visibility = film.Series ? Visibility.Visible : Visibility.Collapsed;
         TabOnline.Visibility = Visibility.Visible;
+        TabSite.Visibility = film.Anime ? Visibility.Collapsed : Visibility.Visible;
+        SiteError.Visibility = Visibility.Collapsed;
         SourceTabsPanel.Visibility = Visibility.Visible;
         DetailSourcesSection.Visibility = Visibility.Visible;
         DetailSourcesTitle.Visibility = Visibility.Visible;
@@ -1271,8 +1305,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 DetailCloseButton.Focus();
         }), DispatcherPriority.Input);
 
-        if (film.Anime)
-            _ = EnsureOnlineLoadedAsync();
+        _ = EnsureOnlineLoadedAsync();
     }
 
 
@@ -1585,10 +1618,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 {
                     _selectedSeason = firstSeason;
                     _selectedEpisode = firstEpisode;
-                    UpdateDetailEpisodeInfo(film);
-                    SyncManualJumpControls(film);
-                    UpdateDetailWatchLabel();
-                    PrioritizePrefetchForCurrentDetail();
+                    OnEpisodeChanged();
                 }
             }
             _seasonOptions = seasons;
@@ -2710,6 +2740,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         UpdateDetailWatchLabel();
         PrioritizePrefetchForCurrentDetail();
 
+        SiteError.Visibility = Visibility.Collapsed;
         var refreshTorrents = _torrentsEngaged && _currentSourceTab == "torrents";
         CancelTorrentSearch();
         CancelTorrentOpen();
@@ -2717,11 +2748,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         SetTorrentState(TorrentUiState.Idle);
 
         ResetOnlineUi();
-        if (film.Anime && _currentSourceTab == "online")
-        {
+        if (!film.Anime || _currentSourceTab == "online")
             _ = EnsureOnlineLoadedAsync();
-        }
-        else if (refreshTorrents)
+        if (refreshTorrents)
         {
             _ = RunTorrentSearchAsync(film, film.Series ? _selectedSeason : 0, film.Series ? _selectedEpisode : 0, focusLoading: false);
         }
@@ -2760,7 +2789,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
 
         SwitchSourcePanel(key);
-        if (key == "online")
+        if (key is "online" or "site")
         {
             StopTorrentsView();
             if (_detailFilm.Anime)
@@ -2782,6 +2811,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         try
         {
             TabOnline.IsChecked = tab == "online";
+            TabSite.IsChecked = tab == "site";
             TabTorrents.IsChecked = tab == "torrents";
         }
         finally
@@ -2797,12 +2827,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         var previousTab = _currentSourceTab;
         if (previousTab != tab)
+        {
+            _cinemaPlaybackCts?.Cancel();
             _sourceTabVersion++;
+        }
         _currentSourceTab = tab;
+        SitePanel.Visibility = tab == "site" ? Visibility.Visible : Visibility.Collapsed;
         OnlinePanel.Visibility = tab == "online" ? Visibility.Visible : Visibility.Collapsed;
         TorrentsPanel.Visibility = tab == "torrents" ? Visibility.Visible : Visibility.Collapsed;
-        if (previousTab == "online" && tab != "online" && _detailFilm is { Anime: false } && _onlineLoading)
-            ResetOnlineUi();
         ApplyOnlinePanelMode(_detailFilm);
         UpdateDetailPreviewState();
     }
@@ -2865,6 +2897,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void ResetOnlineUi()
     {
         CancelResolve();
+        _sourceFilter = null;
+        SourceFilterPanel.Children.Clear();
+        SourceFilterSection.Visibility = Visibility.Collapsed;
         _onlineLoaded = false;
         _onlineLoading = false;
         _onlineLoadTask = null;
@@ -2899,7 +2934,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async Task EnsureOnlineLoadedAsync()
     {
-        if (_detailFilm is not { Anime: true } film || _isClosing)
+        if (_detailFilm is not { } film || _isClosing || _detailClosing)
             return;
 
         if (_onlineLoaded)
@@ -2911,7 +2946,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             return;
         }
 
-        await LoadOnlineAsync();
+        if (film.Anime)
+            await LoadOnlineAsync();
+        else
+            await LoadCinemaOnlineOptionsAsync();
     }
 
     private async Task LoadOnlineAsync()
@@ -3048,8 +3086,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_detailFilm is not { Anime: false } film || _isClosing || _detailClosing)
             return;
-        if (_currentSourceTab != "online")
-            return;
         if (_onlineLoading && _onlineLoadTask is not null)
         {
             try { await _onlineLoadTask; } catch { }
@@ -3059,50 +3095,30 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var season = film.Series ? _selectedSeason : 0;
         var episode = film.Series ? _selectedEpisode : 0;
         var openVersion = _detailOpenVersion;
-        var sourceTabVersion = _sourceTabVersion;
         var selectionRevision = _selectionRevision;
 
-        CancelResolve();
+        ResetOnlineUi();
         var generation = _resolveGeneration;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         _resolveCts = cts;
 
-        _onlineLoaded = false;
         _onlineLoading = true;
-        _onlineOptions.Clear();
-        _filteredOnline = Array.Empty<StreamOption>();
-        _onlineRows.Clear();
-        _voiceFilter = null;
-        _qualityFilter = null;
-        VoiceFilterPanel.Children.Clear();
-        QualityFilterPanel.Children.Clear();
-        VoiceFilterSection.Visibility = Visibility.Collapsed;
-        QualityFilterSection.Visibility = Visibility.Collapsed;
-        OnlineNoMatchPanel.Visibility = Visibility.Collapsed;
-        OnlineOptionsList.Visibility = Visibility.Collapsed;
-        OnlineContentPanel.Visibility = Visibility.Collapsed;
-        OnlineErrorPanel.Visibility = Visibility.Collapsed;
-        OnlineEmptyPanel.Visibility = Visibility.Collapsed;
-        OnlineErrorTitle.Text = "Не удалось получить варианты озвучки и качества.";
-        OnlineErrorHint.Text = "Повторите попытку позже.";
-        OnlineErrorHint.Visibility = Visibility.Visible;
         OnlineLoadingPanel.Visibility = Visibility.Visible;
         QualityVoiceButton.IsEnabled = false;
 
-        var task = LoadCinemaOnlineCoreAsync(film, season, episode, openVersion, sourceTabVersion, selectionRevision, generation, cts);
+        var task = LoadCinemaOnlineCoreAsync(film, season, episode, openVersion, selectionRevision, generation, cts);
         _onlineLoadTask = task;
         await task;
     }
 
-    private bool IsCinemaOnlineCurrent(Film film, int season, int episode, int openVersion, int sourceTabVersion,
+    // The list belongs to the selected episode, even while another source tab is visible.
+    private bool IsCinemaOnlineCurrent(Film film, int season, int episode, int openVersion,
         int selectionRevision, int generation, CancellationTokenSource cts)
     {
         return !_isClosing
             && !_detailClosing
             && openVersion == _detailOpenVersion
             && ReferenceEquals(_detailFilm, film)
-            && _currentSourceTab == "online"
-            && sourceTabVersion == _sourceTabVersion
             && selectionRevision == _selectionRevision
             && generation == _resolveGeneration
             && ReferenceEquals(_resolveCts, cts)
@@ -3118,7 +3134,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private async Task LoadCinemaOnlineCoreAsync(Film film, int season, int episode, int openVersion,
-        int sourceTabVersion, int selectionRevision, int generation, CancellationTokenSource cts)
+        int selectionRevision, int generation, CancellationTokenSource cts)
     {
         try
         {
@@ -3137,7 +3153,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 failure = ex;
             }
 
-            if (!IsCinemaOnlineCurrent(film, season, episode, openVersion, sourceTabVersion, selectionRevision, generation, cts))
+            if (!IsCinemaOnlineCurrent(film, season, episode, openVersion, selectionRevision, generation, cts))
                 return;
 
             _onlineLoaded = true;
@@ -3196,7 +3212,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (Exception)
         {
-            if (IsCinemaOnlineCurrent(film, season, episode, openVersion, sourceTabVersion, selectionRevision, generation, cts))
+            if (IsCinemaOnlineCurrent(film, season, episode, openVersion, selectionRevision, generation, cts))
             {
                 _onlineLoaded = true;
                 _onlineLoading = false;
@@ -3247,18 +3263,46 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void BuildOnlineFilterControls()
     {
+        _sourceFilter = null;
+        SourceFilterPanel.Children.Clear();
+        var providers = _onlineOptions.Select(o => o.Source?.Provider).OfType<string>().Distinct().ToArray();
+        SourceFilterSection.Visibility = providers.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (providers.Length > 1)
+        {
+            var style = (Style)FindResource("ChoiceChipStyle");
+            foreach (var provider in providers.Cast<string?>().Prepend(null))
+            {
+                var chip = CreateFilterChip(provider ?? "Все источники", style, provider is null, "VideoSourceFilter");
+                chip.Checked += (_, _) =>
+                {
+                    if (_suppressOnlineFilters) return;
+                    _sourceFilter = provider;
+                    BuildVoiceAndQualityFilters();
+                };
+                SourceFilterPanel.Children.Add(chip);
+            }
+        }
+        BuildVoiceAndQualityFilters();
+    }
+
+    private IEnumerable<StreamOption> SelectedSourceOptions() =>
+        _onlineOptions.Where(o => _sourceFilter is null || o.Source?.Provider == _sourceFilter);
+
+    private void BuildVoiceAndQualityFilters()
+    {
+        var options = SelectedSourceOptions().ToArray();
         _voiceFilter = null;
         _qualityFilter = null;
         VoiceFilterPanel.Children.Clear();
         QualityFilterPanel.Children.Clear();
 
         var style = (Style)FindResource("ChoiceChipStyle");
-        var nonEmptyStudios = _onlineOptions
+        var nonEmptyStudios = options
             .Select(o => (o.Studio ?? string.Empty).Trim())
             .Where(s => s.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var hasBlankStudio = _onlineOptions.Any(o => string.IsNullOrWhiteSpace(o.Studio));
+        var hasBlankStudio = options.Any(o => string.IsNullOrWhiteSpace(o.Studio));
         var showVoice = nonEmptyStudios.Count > 1 || (nonEmptyStudios.Count >= 1 && hasBlankStudio);
 
         VoiceFilterSection.Visibility = showVoice ? Visibility.Visible : Visibility.Collapsed;
@@ -3293,7 +3337,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 }
             }
 
-            var heights = _onlineOptions
+            var heights = options
                 .Select(UiText.QualityHeight)
                 .Where(h => h.HasValue)
                 .Select(h => h!.Value)
@@ -3346,7 +3390,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (_detailFilm is null)
             return;
 
-        IEnumerable<StreamOption> query = _onlineOptions;
+        IEnumerable<StreamOption> query = SelectedSourceOptions();
         if (VoiceFilterSection.Visibility == Visibility.Visible && _voiceFilter is not null)
             query = query.Where(o => string.Equals(OnlineStudioKey(o), _voiceFilter, StringComparison.OrdinalIgnoreCase));
         if (QualityFilterSection.Visibility == Visibility.Visible && _qualityFilter is not null)
@@ -3391,6 +3435,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             await PlayOnlineAsync(film, row.Option);
     }
 
+    private async Task<StreamOption?> ReadyForPlaybackAsync(Film film, int season, int episode,
+        StreamOption option, CancellationToken ct)
+    {
+        int play = ++_onlinePlayRevision, tab = _sourceTabVersion, revision = _selectionRevision, detail = _detailOpenVersion;
+        bool Current() => play == _onlinePlayRevision && tab == _sourceTabVersion && revision == _selectionRevision
+            && detail == _detailOpenVersion && !_detailClosing && !_isClosing && !ct.IsCancellationRequested
+            && _currentSourceTab == "online" && IsCurrentSelection(film, season, episode)
+            && _filteredOnline.Any(o => ReferenceEquals(o, option));
+        try
+        {
+            var ready = await DirectStreams.Default.RefreshAsync(option, ct);
+            return Current() ? ready : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
+        catch (CinemaPlayback.PageUnavailableException ex)
+        {
+            if (Current()) ShowToast(ex.Message, ToastKind.Error, 5000);
+            return null;
+        }
+    }
+
     private async Task PlayOnlineAsync(Film film, StreamOption option)
     {
         if (_detailFilm is null || _detailFilm.Id != film.Id || _isClosing || _detailClosing)
@@ -3416,9 +3481,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             || !_onlineRows.Any(row => ReferenceEquals(row.Option, option)))
             return;
 
-        var source = string.IsNullOrWhiteSpace(option.Label)
-            ? option with { Label = "Онлайн" }
-            : option;
+        var source = await ReadyForPlaybackAsync(film, season, episode, option, _lifetimeCts.Token);
+        if (source is null) return;
+        if (string.IsNullOrWhiteSpace(source.Label)) source = source with { Label = "Онлайн" };
         if (PlaybackHost.IsActive(this))
             PlaybackHost.Stop(this);
         await PlayMediaAsync(film, season, episode, PlaybackTitle(film, season, episode), source, StartMsFor(film, season, episode));
