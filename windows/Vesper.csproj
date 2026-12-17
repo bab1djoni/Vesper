@@ -33,7 +33,8 @@
   <ItemGroup>
     <PackageReference Include="LibVLCSharp.WPF" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
-    <Compile Remove="Cinema/CinemaPlayerView.cs;Cinema/CinemaOptionDiscovery.cs" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" />
+    <Compile Remove="Cinema/CinemaOptionDiscovery.cs" />
     <InternalsVisibleTo Include="DirectTests" />
   </ItemGroup>
 
@@ -48,6 +49,8 @@
     <Content Include="LICENSE-UNBOUNDED.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="LICENSE-LIBVLC.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="LICENSE-ENGINE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt" Link="LICENSE-WEBVIEW2.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="NOTICE-WEBVIEW2.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -126,7 +126,7 @@ public partial class MainWindow
         {
             if (_detailFilm is null)
                 return;
-            var tab = TabTorrents.IsChecked == true ? TabTorrents : TabOnline;
+            var tab = TabTorrents.IsChecked == true ? TabTorrents : TabSite.IsChecked == true ? TabSite : TabOnline;
             if (tab.IsLoaded && tab.IsEnabled)
                 tab.Focus();
         }), DispatcherPriority.Input);

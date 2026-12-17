@@ -912,8 +912,10 @@
                                     <TextBlock x:Name="DetailSourcesTitle" Text="Способ просмотра" Style="{StaticResource ShelfTitleStyle}" Margin="0,0,0,4" />
 
                                     <WrapPanel x:Name="SourceTabsPanel" Margin="0,0,0,4">
-                                        <RadioButton x:Name="TabOnline" Content="Прямой поток" GroupName="SourceTabs" Style="{StaticResource TabChipStyle}"
+                                        <RadioButton x:Name="TabOnline" Content="Провайдеры" GroupName="SourceTabs" Style="{StaticResource TabChipStyle}"
                                                      Tag="online" Checked="SourceTab_Checked" />
+                                        <RadioButton x:Name="TabSite" Content="Плеер сайта" GroupName="SourceTabs" Style="{StaticResource TabChipStyle}"
+                                                     Tag="site" Checked="SourceTab_Checked" Visibility="Collapsed" />
                                         <RadioButton x:Name="TabTorrents" Content="Торренты" GroupName="SourceTabs" Style="{StaticResource TabChipStyle}"
                                                      Tag="torrents" Checked="SourceTab_Checked" />
                                     </WrapPanel>
@@ -921,6 +923,15 @@
                                     <Border x:Name="DetailSourceOptionsCard" Visibility="Collapsed" Background="{StaticResource PanelDeepBrush}" CornerRadius="10" Padding="18" Margin="0,6,0,0"
                                             local:ViewHelpers.RoundedClip="10">
                                         <Grid>
+                                            <StackPanel x:Name="SitePanel" Visibility="Collapsed">
+                                                <TextBlock Text="Плеер сайта" Style="{StaticResource LabelStyle}" />
+                                                <TextBlock Text="Во время просмотра нажмите «Качество и озвучка» внизу справа. Доступные варианты зависят от фильма или серии."
+                                                           Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,6,0,14" />
+                                                <Button x:Name="SiteWatchButton" Style="{StaticResource SecondaryButton}" Height="40" Padding="16,0"
+                                                        HorizontalAlignment="Left" Content="Открыть плеер" Click="DetailWatch_Click" />
+                                                <TextBlock x:Name="SiteError" Visibility="Collapsed" Style="{StaticResource CaptionStyle}"
+                                                           TextWrapping="Wrap" Margin="0,10,0,0" />
+                                            </StackPanel>
                                             <!-- Онлайн -->
                                             <StackPanel x:Name="OnlinePanel" Visibility="Collapsed">
                                                 <StackPanel x:Name="ProviderSection" Margin="0,0,0,14">
@@ -937,12 +948,12 @@
                                                 </StackPanel>
 
                                                 <StackPanel x:Name="CinemaOnlineSection" Visibility="Collapsed" Margin="0,0,0,12">
-                                                    <TextBlock Text="Онлайн-просмотр" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
+                                                    <TextBlock Text="Качество и озвучка" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
                                                     <Button x:Name="QualityVoiceButton" Style="{StaticResource SecondaryButton}"
                                                             Height="40" Padding="16,0" FontSize="13.5" HorizontalAlignment="Left"
-                                                            Content="Качество и озвучка" Click="QualityVoice_Click"
-                                                            ToolTip="Выбрать озвучку и качество онлайн-просмотра"
-                                                            AutomationProperties.Name="Качество и озвучка" />
+                                                            Content="Обновить список" Click="QualityVoice_Click"
+                                                            ToolTip="Повторить поиск по всем провайдерам"
+                                                            AutomationProperties.Name="Обновить список озвучек и качества" />
                                                     <TextBlock Style="{StaticResource CaptionStyle}" Margin="0,7,0,0" TextWrapping="Wrap"
                                                                Text="«Смотреть» запустит лучшее доступное качество с учётом фильтров. Озвучка указана, если её сообщил источник." />
                                                 </StackPanel>
@@ -974,6 +985,10 @@
                                                 </StackPanel>
 
                                                 <StackPanel x:Name="OnlineContentPanel" Visibility="Collapsed">
+                                                    <StackPanel x:Name="SourceFilterSection" Visibility="Collapsed" Margin="0,0,0,10">
+                                                        <TextBlock Text="Источник видео" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
+                                                        <WrapPanel x:Name="SourceFilterPanel" />
+                                                    </StackPanel>
                                                     <StackPanel x:Name="VoiceFilterSection" Margin="0,0,0,10">
                                                         <TextBlock Text="Озвучка" Style="{StaticResource LabelStyle}" Margin="0,0,0,7" />
                                                         <WrapPanel x:Name="VoiceFilterPanel" />
@@ -983,7 +998,7 @@
                                                         <WrapPanel x:Name="QualityFilterPanel" />
                                                     </StackPanel>
                                                     <StackPanel x:Name="OnlineNoMatchPanel" Visibility="Collapsed" Margin="0,2,0,2">
-                                                        <TextBlock Text="С такой озвучкой и качеством вариантов нет." Style="{StaticResource BodyStyle}" />
+                                                        <TextBlock Text="По выбранным фильтрам вариантов нет." Style="{StaticResource BodyStyle}" />
                                                         <Button Content="Сбросить фильтры" Style="{StaticResource LinkButton}"
                                                                 HorizontalAlignment="Left" Margin="0,4,0,0" Click="ResetOnlineFilters_Click" />
                                                     </StackPanel>

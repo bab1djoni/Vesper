@@ -12,6 +12,9 @@ internal abstract partial class DownloadBackend
 internal sealed class TestBackend : DownloadBackend
 {
     internal override bool AutoShowWindow => false;
+    internal Func<StreamOption, CancellationToken, Task<StreamOption>>? Refresh { get; set; }
+    internal override Task<StreamOption> RefreshOnlineAsync(StreamOption selected, CancellationToken ct)
+        => Refresh?.Invoke(selected, ct) ?? base.RefreshOnlineAsync(selected, ct);
 
     internal Func<HttpMessageHandler>? PublicHandlerFactory { get; set; }
     internal Func<HttpMessageHandler>? LoopbackHandlerFactory { get; set; }
