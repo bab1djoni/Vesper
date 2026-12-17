@@ -64,9 +64,7 @@ internal static class CinemaPlayback
     internal static Func<string, CancellationToken, Task<CinemaPageResponse>>? PageFetchOverride { get; set; }
     internal static Func<Uri, CancellationToken, Task<CinemaMediaStatus>>? MediaProbeOverride { get; set; }
     internal static Func<CinemaPreparation, CancellationToken, Task<IReadOnlyList<StreamOption>>>? OptionsDiscoveryOverride { get; set; }
-#if VESPER_QA
     internal static CinemaPlayerView? ActiveView { get; private set; }
-#endif
     internal static int PrepareCacheHits => Volatile.Read(ref _prepareCacheHits);
     internal static int PageFetchCount => Volatile.Read(ref _pageFetchCount);
 
@@ -91,24 +89,16 @@ internal static class CinemaPlayback
         string EpisodeTitle,
         long ExpiresAt);
 
-    internal static Task PrepareAsync(Film film, int season, int episode, CancellationToken ct)
+    internal static async Task<bool> PrepareAsync(Film film, int season, int episode, CancellationToken ct)
     {
         if (film is null) throw new ArgumentNullException(nameof(film));
-        return PrepareBackgroundAsync(film, season, episode, ct);
-    }
-
-    private static async Task PrepareBackgroundAsync(Film film, int season, int episode, CancellationToken ct)
-    {
         ct.ThrowIfCancellationRequested();
-        if (film.Anime) return;
-        if (!TryNormalizeSelection(film, season, episode, out int safeSeason, out int safeEpisode)) return;
+        if (film.Anime) return false;
+        if (!TryNormalizeSelection(film, season, episode, out int safeSeason, out int safeEpisode)) return false;
         try
         {
-#if VESPER_QA
             await PrepareCoreAsync(film, safeSeason, safeEpisode, ct, retryConnection: false).ConfigureAwait(false);
-#else
-            await RutubeCatalog.SearchAsync(RutubeStreams.Query(film, safeSeason, safeEpisode), ct).ConfigureAwait(false);
-#endif
+            return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -116,6 +106,7 @@ internal static class CinemaPlayback
         }
         catch (Exception)
         {
+            return false;
         }
     }
 
@@ -151,7 +142,8 @@ internal static class CinemaPlayback
 
 #if !VESPER_QA
         if (PageFetchOverride is null)
-            return await RutubeStreams.ResolveAsync(film, safeSeason, safeEpisode, ct).ConfigureAwait(false);
+            return await Task.Run(() => DirectStreams.Default.ResolveAsync(
+                VideoRequest.From(film, safeSeason, safeEpisode), ct), ct).ConfigureAwait(false);
 #endif
         CinemaPreparation preparation = await PrepareCoreAsync(film, safeSeason, safeEpisode, ct).ConfigureAwait(true);
         ct.ThrowIfCancellationRequested();
@@ -278,7 +270,6 @@ internal static class CinemaPlayback
         return Math.Abs(durationMs - expectedMs) <= tolerance;
     }
 
-#if VESPER_QA
     internal static Task PlayAsync(
         Window owner,
         Film film,
@@ -337,7 +328,11 @@ internal static class CinemaPlayback
             StartMuted,
             ReadyTimeout > TimeSpan.Zero ? ReadyTimeout : TimeSpan.FromSeconds(25),
             SeekAccumulationDelay > TimeSpan.Zero ? SeekAccumulationDelay : TimeSpan.FromMilliseconds(350),
+#if VESPER_QA
             ForceBrowserSession);
+#else
+            forceBrowserSession: true);
+#endif
         ActiveView = view;
 
         try
@@ -391,7 +386,6 @@ internal static class CinemaPlayback
         }
     }
 
-#endif
     internal static async Task<CinemaPreparation> PrepareCoreAsync(
         Film film,
         int season,
@@ -435,6 +429,7 @@ internal static class CinemaPlayback
             throw new InvalidOperationException("Не удалось открыть страницу фильма. Возможно, она недоступна.");
 
         CinemaPreparation preparation = ParsePage(film, key, path, pagePath, address, safeSeason, safeEpisode, page.Body);
+        ct.ThrowIfCancellationRequested();
         Remember(key, preparation);
         return preparation;
     }
@@ -575,20 +570,24 @@ internal static class CinemaPlayback
 
     private static async Task<CinemaPageResponse> FetchPageAsync(string address, bool retryConnection, CancellationToken ct)
     {
-        // One deadline for both attempts. Never retry a received HTTP status or an invalid page.
-        using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(6));
+        async Task<CinemaPageResponse> AttemptAsync()
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            return await RequestPageAsync(address, timeout.Token).ConfigureAwait(false);
+        }
+
         try
         {
             try
             {
-                return await RequestPageAsync(address, timeout.Token).ConfigureAwait(false);
+                return await AttemptAsync().ConfigureAwait(false);
             }
-            catch (Exception ex) when (retryConnection && !timeout.IsCancellationRequested &&
+            catch (Exception ex) when (retryConnection && !ct.IsCancellationRequested &&
                 ex is OperationCanceledException or TimeoutException or HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError })
             {
-                await Task.Delay(200, timeout.Token).ConfigureAwait(false);
-                return await RequestPageAsync(address, timeout.Token).ConfigureAwait(false);
+                await Task.Delay(200, ct).ConfigureAwait(false);
+                return await AttemptAsync().ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or TimeoutException or InvalidDataException)

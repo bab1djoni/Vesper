@@ -1,3 +1,4 @@
+using static Vesper.VideoMetadata;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -12,10 +13,6 @@ internal static class RutubeCatalog
     private static readonly Regex Year = new(@"\b(19\d{2}|20\d{2})\b", Options);
     private static readonly Regex Series = new(
         @"\b(?:(\d{1,3})\s*сезон|сезон\s*(\d{1,3}))[\s,|.–-]+(?:(\d{1,5})\s*серия|серия\s*(\d{1,5}))\b(?!\s*[-–—+]\s*\d)", Options);
-    private static readonly Regex Excluded = new(
-        @"\b(трейлер|тизер|обзор|пересказ|нарезка|отрывок|реакция|интервью|саундтрек|trailer|teaser|shorts|review|recap|soundtrack)\b", Options);
-    private static readonly Regex Voice = new(
-        @"\b(дубляж|дублированный|оригинал|original|закадровый|с тифлокомментариями|кубик в кубе|lostfilm|newstudio|hdrezka studio|alexfilm|coldfilm)\b", Options);
 
     internal static async Task<List<RutubeMatch>> SearchAsync(string query, CancellationToken ct)
     {
@@ -37,45 +34,43 @@ internal static class RutubeCatalog
                 || Flag(row, "is_livestream") || Flag(row, "is_adult")) continue;
             string id = Text(row, "id");
             string raw = CatalogText.Clean(Text(row, "title"));
-            if (id.Length != 32 || !id.All(char.IsAsciiHexDigit) || raw.Length is < 2 or > 350 || Excluded.IsMatch(raw))
-                continue;
-            var episode = Series.Match(raw);
-            int season = 0, number = 0;
-            if (episode.Success)
-            {
-                season = int.Parse(episode.Groups[1].Value + episode.Groups[2].Value);
-                number = int.Parse(episode.Groups[3].Value + episode.Groups[4].Value);
-                if (season < 1 || number < 1) continue;
-            }
             if (!row.TryGetProperty("duration", out var duration) || duration.ValueKind != JsonValueKind.Number
-                || !duration.TryGetInt32(out int seconds) || seconds < (episode.Success ? 180 : 2400)) continue;
+                || !duration.TryGetInt32(out int seconds)) continue;
             var meta = row.TryGetProperty("movie_meta", out var info) ? info : default;
-            string kind = Text(meta, "content_type");
-            bool official = Flag(row, "is_official");
-            string voice = Voice.Match(raw).Value;
-            if (kind.Length == 0 && !official && voice.Length == 0) continue;
-            if (kind.Length > 0 && kind != (episode.Success ? "Сериал" : "Фильм")) continue;
-            var yearMatch = Year.Match(raw, 1);
-            int year = yearMatch.Success ? int.Parse(yearMatch.Value) : 0;
-            if (!episode.Success && year == 0) continue;
-            int end = episode.Success ? episode.Index : yearMatch.Index;
-            string title = raw[..end].Split('(', '|', '/', '[')[0].Trim(' ', ',', '–', '—', '-', '.', '«', '»', '"');
-            if (title.Length < 1) continue;
+            var match = MatchTitle(id, raw, seconds, Text(meta, "content_type"), Flag(row, "is_official"));
+            if (match == null) continue;
             double rating = meta.ValueKind == JsonValueKind.Object && meta.TryGetProperty("kinopoisk_rating", out var score)
                 && score.ValueKind == JsonValueKind.Number && score.TryGetDouble(out double n) && n is > 0 and <= 10 ? n : 0;
             string channel = row.TryGetProperty("author", out var author) ? CatalogText.Clean(Text(author, "name")) : "";
             string poster = Text(row, "thumbnail_url");
             if (!poster.StartsWith("https://pic.rtbcdn.ru/", StringComparison.OrdinalIgnoreCase)) poster = "";
-            matches.Add(new(id, title, year, season, number, voice, channel, poster, seconds, rating, official));
+            matches.Add(match with { Channel = channel, Poster = poster, Rating = rating });
         }
         return matches;
     }
 
-    internal static bool Flag(JsonElement e, string key, bool expected = true) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var value)
-        && value.ValueKind == (expected ? JsonValueKind.True : JsonValueKind.False);
-
-    internal static string Text(JsonElement e, string key) =>
-        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var value)
-        && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+    internal static RutubeMatch? MatchTitle(string id, string raw, int seconds, string kind, bool official)
+    {
+        if (id.Length != 32 || !id.All(char.IsAsciiHexDigit) || raw.Length is < 2 or > 350 || Excluded.IsMatch(raw))
+            return null;
+        var episode = Series.Match(raw);
+        int season = 0, number = 0;
+        if (episode.Success)
+        {
+            season = int.Parse(episode.Groups[1].Value + episode.Groups[2].Value);
+            number = int.Parse(episode.Groups[3].Value + episode.Groups[4].Value);
+            if (season < 1 || number < 1) return null;
+        }
+        if (seconds < (episode.Success ? 180 : 2400)) return null;
+        string voice = Voice.Match(raw).Value;
+        if (kind.Length == 0 && !official && voice.Length == 0) return null;
+        if (kind.Length > 0 && kind != (episode.Success ? "Сериал" : "Фильм")) return null;
+        var yearMatch = Year.Match(raw, 1);
+        int year = yearMatch.Success ? int.Parse(yearMatch.Value) : 0;
+        if (!episode.Success && year == 0) return null;
+        int end = episode.Success ? episode.Index : yearMatch.Index;
+        string title = raw[..end].Split('(', '|', '/', '[')[0].Trim(' ', ',', '–', '—', '-', '.', '«', '»', '"');
+        if (title.Length < 1) return null;
+        return new(id, title, year, season, number, voice, "", "", seconds, 0, official);
+    }
 }

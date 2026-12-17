@@ -6,6 +6,7 @@ Vesper использует следующие сторонние компоне
 
 | Компонент | Версия | Лицензия | Авторы / источник |
 | --- | --- | --- | --- |
+| Microsoft.Web.WebView2 | 1.0.4402.50 | Microsoft WebView2 SDK, см. LICENSE-WEBVIEW2.txt и NOTICE-WEBVIEW2.txt | Microsoft |
 | LibVLCSharp | 3.10.2 | LGPL-2.1-or-later | VideoLAN — https://code.videolan.org/videolan/LibVLCSharp |
 | LibVLCSharp.WPF | 3.10.2 | LGPL-2.1-or-later | VideoLAN — https://code.videolan.org/videolan/LibVLCSharp |
 | VideoLAN.LibVLC.Windows (LibVLC) | 3.0.24 | LGPL-2.1-or-later | VideoLAN — https://www.videolan.org/vlc/ |

@@ -14,6 +14,12 @@ internal sealed class LiveDownloadBackend : DownloadBackend
     {
     }
 
+    internal override async Task<StreamOption> RefreshOnlineAsync(StreamOption selected, CancellationToken ct)
+    {
+        try { return await DirectStreams.Default.RefreshAsync(selected, ct).ConfigureAwait(false); }
+        catch (CinemaPlayback.PageUnavailableException ex) { throw new DownloadException(ex.Message); }
+    }
+
     internal override async Task<TorrentDownload> OpenTorrentAsync(Film film, int season, int episode, TorrentChoice choice,
         Func<IReadOnlyList<VideoFileChoice>, CancellationToken, Task<int?>> chooseVideo, CancellationToken ct)
     {

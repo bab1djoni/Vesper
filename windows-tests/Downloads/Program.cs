@@ -115,6 +115,7 @@ internal static class Program
     private static void Register()
     {
         Test("Online_downloads_valid_mp4_and_sanitizes_request", OnlineSuccess);
+        Test("Commons_WebM_is_saved_in_original_format_and_checked", CommonsDownload);
         Test("Online_rejects_invalid_http_responses", OnlineResponseFailures);
         Test("Online_rejects_unsafe_urls_before_request", OnlineUrlFailures);
         Test("Torrent_downloads_loopback_full_get_and_disposes_session", TorrentSuccess);
@@ -129,12 +130,43 @@ internal static class Program
         Test("Hls_progress_unknown_total_is_indeterminate", HlsProgress);
         Test("File_collisions_never_overwrite_existing_files", Collisions);
         Test("Duplicate_active_jobs_are_ignored_and_episode_is_captured", Duplicates);
+        Test("Refresh_selected_publication_and_ignore_rotated_duplicate", RefreshSelection);
         Test("Cancel_and_stop_remove_partials_and_drain", CancelAndStop);
         Test("Timeouts_are_bounded", Timeouts);
         Test("Filenames_are_sanitized_and_stay_in_downloads_folder", Filenames);
         Test("Default_downloads_folder_under_user_profile", DefaultFolder);
         Test("Folder_change_only_affects_new_downloads", ChangeFolder);
         Test("Folder_errors_keep_previous_setting", FolderErrors);
+    }
+
+    private static async Task RefreshSelection()
+    {
+        var series = SeriesFilm with { Anime = false };
+        var source = new VideoSource(VideoRequest.From(series, 1, 2), "ОК", "123", "Дубляж", 2500);
+        var selected = new StreamOption("ОК", "https://cdn.example.com/old.mp4", 720, source.Voice) { Source = source };
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var http = new FakeHandler((_, _) => Task.FromResult(BytesResponse(Fixtures.Mp4(4096, 0x37))));
+        var backend = new TestBackend
+        {
+            Refresh = async (option, ct) =>
+            {
+                await gate.Task.WaitAsync(ct);
+                Check.Equal(source, option.Source!, "источник сохранён");
+                return option with { Url = "https://cdn.example.com/fresh.mp4" };
+            },
+            PublicHandlerFactory = () => http
+        };
+        var manager = new DownloadManager(owner, backend, NewDir("source-refresh"));
+        manager.StartOnline(series, 1, 3, selected);
+        Check.Equal(0, manager.Items.Count, "ссылка от другой серии отклонена");
+        manager.StartOnline(series, 1, 2, selected);
+        manager.StartOnline(series, 1, 2, selected with { Url = selected.Url + "?v=2" });
+        Check.Equal(1, manager.Items.Count, "смена временного адреса не создаёт дубликат");
+        gate.SetResult(true);
+        await WaitUntilAsync(() => !manager.Items[0].IsActive, "загрузка после обновления");
+        Check.Equal(DownloadState.Completed, manager.Items[0].State, "загрузка завершена");
+        Check.Equal("/fresh.mp4", http.Requests.Single().Uri.AbsolutePath, "использован обновлённый адрес");
+        await manager.StopAsync();
     }
 
     private static async Task ChangeFolder()
@@ -337,6 +369,36 @@ internal static class Program
         }
         Check.Equal(1, handler.Disposed, "обработчик освобождён");
         Check.Equal(1, backend.PublicHandlerCalls, "один обработчик");
+    }
+
+    private static async Task CommonsDownload()
+    {
+        const string url = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Movie.webm";
+        foreach (var other in new[] { url.Replace(".org/", ".org.example.org/"), url.Replace("commons", "other"),
+            url.Replace("https:", "http:"), url.Replace("upload.", "data.") })
+            Check.True(!DownloadSources.TryValidateOnlineUrl(other, out _, out _, out _), "ограничение адреса WebM");
+        var good = Fixtures.Mkv(32768, 0x20);
+        foreach (var (data, type, valid) in new[] { (good, "video/webm", true),
+            (Fixtures.Mp4(32768, 1), "video/webm", false), (good, "video/mp4", false) })
+        {
+            string dir = NewDir("commons");
+            var backend = new TestBackend
+            {
+                PublicHandlerFactory = () => new FakeHandler((_, _) => Task.FromResult(BytesResponse(data, type)))
+            };
+            var manager = new DownloadManager(owner, backend, dir);
+            manager.StartOnline(MovieFilm, 0, 0, new StreamOption("Wikimedia Commons", url, 480, ""));
+            await manager.WaitForIdleAsync();
+            var item = manager.Items.Single();
+            Check.Equal(valid ? DownloadState.Completed : DownloadState.Failed, item.State, "проверка типа и заголовка");
+            AssertNoPartFiles(dir, "WebM");
+            if (valid)
+            {
+                Check.Equal(".webm", Path.GetExtension(item.FilePath), "расширение WebM");
+                Check.BytesEqual(good, File.ReadAllBytes(item.FilePath), "точные байты WebM");
+            }
+            else Check.True(!Directory.EnumerateFiles(dir).Any(), "нет некорректного файла");
+        }
     }
 
     private static async Task OnlineResponseFailures()

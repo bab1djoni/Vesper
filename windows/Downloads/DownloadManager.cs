@@ -143,21 +143,27 @@ internal sealed class DownloadManager
         }
         if (Volatile.Read(ref stopped) != 0) return;
 
+        if (option.Source is { } origin && (film.Anime || origin.Request.FilmId != film.Id
+            || origin.Request.Season != season || origin.Request.Episode != episode)) return;
         Film capturedFilm = Capture(film);
-        var capturedOption = new StreamOption(
-            option.Label ?? string.Empty,
-            (option.Url ?? string.Empty).Trim(),
-            option.Height,
-            option.Studio ?? string.Empty);
+        var capturedOption = option with
+        {
+            Label = option.Label ?? string.Empty,
+            Url = (option.Url ?? string.Empty).Trim(),
+            Studio = option.Studio ?? string.Empty
+        };
+        var identity = capturedOption.Source is { } source
+            ? $"{source.Provider}\n{source.Key}\n{capturedOption.Height}\n{capturedOption.Studio}"
+            : capturedOption.Url;
         string key = "online\n" + capturedFilm.Id + "\n" +
                      season.ToString(CultureInfo.InvariantCulture) + "\n" +
                      episode.ToString(CultureInfo.InvariantCulture) + "\n" +
-                     DownloadSources.HashForDedupe(capturedOption.Url);
+                     DownloadSources.HashForDedupe(identity);
 
         string title = DisplayTitle(capturedFilm);
         string quality = QualityOf(capturedOption.Height, capturedOption.Label);
         string studio = CleanDisplay(capturedOption.Studio, 40);
-        string subtitle = EpisodeLabel(capturedFilm, season, episode) + " · Онлайн" +
+        string subtitle = EpisodeLabel(capturedFilm, season, episode) + " · " + (capturedOption.Source?.Provider ?? "Онлайн") +
                           (quality.Length > 0 ? " · " + quality : string.Empty) +
                           (studio.Length > 0 ? " · " + studio : string.Empty);
         string baseName = DownloadFiles.BuildBaseName(capturedFilm, season, episode, quality, studio);
@@ -395,6 +401,7 @@ internal sealed class DownloadManager
         try
         {
             job.Item.SetPreparing("Подготовка загрузки…");
+            option = await backend.RefreshOnlineAsync(option, ct).ConfigureAwait(false);
             if (!DownloadSources.TryValidateOnlineUrl(option.Url, out OnlineDownloadKind kind, out Uri uri, out string urlError))
                 throw new DownloadException(urlError);
             DownloadFiles.EnsureDirectory(job.Directory);

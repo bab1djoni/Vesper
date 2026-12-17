@@ -9,6 +9,7 @@ namespace Vesper;
 internal enum OnlineDownloadKind
 {
     DirectMp4,
+    DirectWebM,
     Hls,
 }
 
@@ -131,7 +132,8 @@ internal static class DownloadSources
             error = "Некорректная ссылка на видео";
             return false;
         }
-        if (decodedPath.Length <= 1 || decodedPath.Contains("..", StringComparison.Ordinal) ||
+        bool okVideo = IsOkVideoFile(parsed);
+        if ((!okVideo && decodedPath.Length <= 1) || decodedPath.Contains("..", StringComparison.Ordinal) ||
             decodedPath.Contains('\\') || decodedPath.Contains('\0'))
         {
             error = "Некорректная ссылка на видео";
@@ -168,14 +170,46 @@ internal static class DownloadSources
             uri = parsed;
             return true;
         }
-        if (!mp4Path)
+        if (IsCommonsWebM(parsed))
         {
-            error = "Загрузить можно только прямой MP4 или HLS-видео";
+            kind = OnlineDownloadKind.DirectWebM;
+            uri = parsed;
+            return true;
+        }
+        if (!mp4Path && !okVideo)
+        {
+            error = "Скачать можно только прямой MP4, HLS или WebM из Wikimedia Commons";
             return false;
         }
         kind = OnlineDownloadKind.DirectMp4;
         uri = parsed;
         return true;
+    }
+
+    internal static bool IsCommonsWebM(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort
+        && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 && uri.IdnHost == "upload.wikimedia.org"
+        && uri.AbsolutePath.StartsWith("/wikipedia/commons/", StringComparison.Ordinal)
+        && uri.AbsolutePath.EndsWith(".webm", StringComparison.OrdinalIgnoreCase);
+
+    // OK serves MP4 from the CDN root. The query identifies the file.
+    // The transfer still verifies the response length, media type and MP4 signature.
+    internal static bool IsOkVideoHost(Uri uri)
+    {
+        string host = uri.IdnHost;
+        const string suffix = ".okcdn.ru";
+        return uri.Scheme == "https" && uri.IsDefaultPort && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0
+            && host.StartsWith("vd", StringComparison.OrdinalIgnoreCase)
+            && host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && host.Length > suffix.Length + 2 && host[2..^suffix.Length].All(char.IsAsciiDigit);
+    }
+
+    internal static bool IsOkVideoFile(Uri uri)
+    {
+        if (uri.AbsolutePath != "/" || !IsOkVideoHost(uri) || uri.Query.Length < 2) return false;
+        var args = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        return args["id"] is { Length: > 0 } id && id.All(char.IsAsciiDigit)
+            && args["expires"] is { Length: > 0 } expires && expires.All(char.IsAsciiDigit)
+            && !string.IsNullOrWhiteSpace(args["sig"]);
     }
 
     private static bool AuthorityHasUserInfo(string value)

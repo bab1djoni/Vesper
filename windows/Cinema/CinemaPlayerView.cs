@@ -142,68 +142,24 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 document.body.style.setProperty('overflow','hidden','important');
             }
 
-            var ui=document.createElement('div');
-            ui.id='vesper-ui';
-            ui.style.cssText='position:fixed!important;left:0!important;top:0!important;width:100vw!important;height:100vh!important;z-index:2147483647!important;pointer-events:none!important;visibility:visible!important;display:block!important;opacity:1!important;transition:opacity .18s ease!important;font-family:"Segoe UI",Arial,sans-serif!important;';
-            function mkbtn(id,text,title){
-                var b=document.createElement('button');
-                b.id=id;b.type='button';b.textContent=text;b.title=title;b.setAttribute('aria-label',title);
-                b.style.cssText='all:initial!important;box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;width:44px!important;height:44px!important;padding:0!important;border-radius:22px!important;border:1px solid rgba(255,255,255,.28)!important;background:rgba(19,20,21,.82)!important;color:#f9f8f5!important;font:600 18px/1 "Segoe UI",Arial,sans-serif!important;cursor:pointer!important;pointer-events:auto!important;visibility:visible!important;opacity:1!important;';
-                return b;
-            }
-            var topbar=document.createElement('div');
-            topbar.id='vesper-top';
-            topbar.style.cssText='position:absolute!important;top:0!important;left:0!important;right:0!important;height:92px!important;background:linear-gradient(180deg,rgba(0,0,0,.72),rgba(0,0,0,0))!important;pointer-events:none!important;display:flex!important;justify-content:flex-end!important;align-items:flex-start!important;gap:10px!important;padding:20px 22px 0 0!important;box-sizing:border-box!important;visibility:visible!important;';
-            var fullscreen=mkbtn('vesper-fullscreen','⛶','Во весь экран (F)');
-            var close=mkbtn('vesper-close','✕','Закрыть (Esc)');
-            topbar.appendChild(fullscreen);
-            topbar.appendChild(close);
-            var status=document.createElement('div');
-            status.id='vesper-status';
-            status.style.cssText='position:absolute!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;padding:12px 18px!important;border-radius:12px!important;background:rgba(19,20,21,.88)!important;color:#f9f8f5!important;font:500 15px/1.35 "Segoe UI",Arial,sans-serif!important;display:none!important;pointer-events:none!important;max-width:70vw!important;text-align:center!important;visibility:visible!important;';
-            var bottom=document.createElement('div');
-            bottom.id='vesper-bottom';
-            bottom.style.cssText='position:absolute!important;left:0!important;right:0!important;bottom:0!important;height:96px!important;background:linear-gradient(0deg,rgba(0,0,0,.72),rgba(0,0,0,0))!important;display:flex!important;align-items:flex-end!important;justify-content:center!important;gap:10px!important;padding:0 22px 22px 22px!important;box-sizing:border-box!important;pointer-events:none!important;visibility:visible!important;';
-            var play=mkbtn('vesper-play','⏸','Пауза (Пробел)');
-            var back=mkbtn('vesper-back','−10','Назад на 10 секунд');
-            var fwd=mkbtn('vesper-fwd','+10','Вперёд на 10 секунд');
-            var time=document.createElement('span');
-            time.id='vesper-time';
-            time.style.cssText='color:#f9f8f5!important;font:600 14px/1 "Segoe UI",Arial,sans-serif!important;text-shadow:0 1px 3px rgba(0,0,0,.85)!important;align-self:center!important;margin-left:6px!important;visibility:visible!important;';
-            bottom.appendChild(play);bottom.appendChild(back);bottom.appendChild(fwd);bottom.appendChild(time);
-            ui.appendChild(topbar);ui.appendChild(bottom);ui.appendChild(status);
-            document.documentElement.appendChild(ui);
+            __CONTROLS__
+            __OPTIONS_MENU__
 
             var controlsVisible=true,errorText='',hideTimer=null,seekTimer=null,seekArmed=false,seekTarget=0,clickTimer=null;
             function setVisible(v){
                 controlsVisible=v;
                 ui.style.opacity=v?'1':'0';
-                close.style.pointerEvents=v?'auto':'none';
-                fullscreen.style.pointerEvents=v?'auto':'none';
-                play.style.pointerEvents=v?'auto':'none';
-                back.style.pointerEvents=v?'auto':'none';
-                fwd.style.pointerEvents=v?'auto':'none';
+                ui.setAttribute('aria-hidden',String(!v));
                 document.documentElement.style.cursor=v?'default':'none';
-            }
-            function updatePlay(){
-                var paused=!!video.paused;
-                play.textContent=paused?'▶':'⏸';
-                play.title=paused?'Продолжить (Пробел)':'Пауза (Пробел)';
-                play.setAttribute('aria-label',play.title);
             }
             function fmt(ms){
                 if(!isFinite(ms)||ms<0)ms=0;
                 var s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
                 return (h>0?h+':'+String(m).padStart(2,'0'):String(m))+':'+String(sec).padStart(2,'0');
             }
-            function updateTime(){
-                var pos=isFinite(video.currentTime)?video.currentTime*1000:0;
-                var dur=isFinite(video.duration)?video.duration*1000:0;
-                time.textContent=fmt(pos)+' / '+fmt(dur);
-            }
             function scheduleHide(){
                 if(hideTimer){clearTimeout(hideTimer);hideTimer=null;}
-                if(errorText||video.readyState<3||video.seeking||video.paused)return;
+                if(scrubbing||!choices.hidden||errorText||video.readyState<3||video.seeking||video.paused)return;
                 hideTimer=setTimeout(function(){
                     hideTimer=null;
                     if(!errorText&&video.readyState>=3&&!video.seeking&&!video.paused)setVisible(false);
@@ -233,10 +189,12 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 show();
             }
             function nudge(deltaMs){
+                if(scrubbing)return;
                 var d=isFinite(video.duration)?video.duration:0;
                 if(d<=0)return;
                 if(!seekArmed){seekArmed=true;seekTarget=Math.max(0,Math.min(d-0.5,video.currentTime||0));}
                 seekTarget=Math.max(0,Math.min(d-0.5,seekTarget+deltaMs/1000));
+                updateTime();
                 if(seekTimer)clearTimeout(seekTimer);
                 seekTimer=setTimeout(function(){
                     seekTimer=null;seekArmed=false;
@@ -304,10 +262,17 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             });
             window.addEventListener('keydown',function(e){
                 var k=e.key;
+                if(optionsKey(e)){e.preventDefault();e.stopImmediatePropagation();return;}
+                if((k===' '||k==='Enter') && ui.contains(e.target) && e.target.tagName==='BUTTON'){
+                    e.stopImmediatePropagation();return;
+                }
                 if(k==='Escape'){e.preventDefault();e.stopImmediatePropagation();post('escape');return;}
                 if(k==='f'||k==='F'||k==='F11'){e.preventDefault();e.stopImmediatePropagation();post('toggle-fullscreen');return;}
                 if(e.altKey&&k==='F4'){e.preventDefault();e.stopImmediatePropagation();post('close');return;}
                 if(e.ctrlKey||e.metaKey||e.altKey)return;
+                if(k==='m'||k==='M'||k==='ь'||k==='Ь'){e.preventDefault();e.stopImmediatePropagation();mute.click();return;}
+                if(k==='ArrowUp'||k==='ArrowDown'){e.preventDefault();e.stopImmediatePropagation();adjustVolume(k==='ArrowUp'?5:-5);return;}
+                if(e.target===volume && (k==='ArrowLeft'||k==='ArrowRight')){e.stopImmediatePropagation();return;}
                 if(k===' '||k==='Spacebar'){e.preventDefault();e.stopImmediatePropagation();toggle();return;}
                 if(k==='ArrowLeft'){e.preventDefault();e.stopImmediatePropagation();nudge(-10000);return;}
                 if(k==='ArrowRight'){e.preventDefault();e.stopImmediatePropagation();nudge(10000);return;}
@@ -317,6 +282,9 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             if(video.readyState<3)loadingShow();
             window.__vesper={
                 ready:true,
+                closeOptions:closeOptions,
+                adjustVolume:adjustVolume,
+                toggleMute:()=>mute.click(),
                 state:function(){return JSON.stringify(stateObj());},
                 start:start,
                 toggle:toggle,
@@ -748,7 +716,8 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         core.NavigationCompleted += Core_NavigationCompleted;
         core.WebResourceResponseReceived += Core_WebResourceResponseReceived;
         core.WebResourceRequested += Core_WebResourceRequested;
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
         core.FrameCreated += Core_FrameCreated;
         core.ProcessFailed += Core_ProcessFailed;
         core.WebMessageReceived += Core_WebMessageReceived;
@@ -791,6 +760,10 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private void Core_WebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
+#if VESPER_QA
+        if (_environment is not null && CinemaOptionDiscovery.QaInterceptRequest?.Invoke(e, _environment) == true)
+            return;
+#endif
         string uri = e.Request.Uri ?? string.Empty;
         if (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             || uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
@@ -1205,8 +1178,11 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _durationMs = candidate.DurationMs;
 
         string script = BrowserControllerTemplate
+            .Replace("__CONTROLS__", SitePlayerControls.Script, StringComparison.Ordinal)
+            .Replace("__OPTIONS_MENU__", SiteOptionsMenu.Script, StringComparison.Ordinal)
             .Replace("__NONCE__", JsonSerializer.Serialize(_nonce), StringComparison.Ordinal)
-            .Replace("__SEEK_DELAY__", Math.Max(50, (int)_seekDelay.TotalMilliseconds).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            .Replace("__SEEK_DELAY__", Math.Max(50, (int)_seekDelay.TotalMilliseconds).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("__PLAYBACK_TITLE__", JsonSerializer.Serialize(LoadingTitle(_film, _season, _episode)), StringComparison.Ordinal);
         string? controllerResult;
         try
         {
@@ -1387,8 +1363,10 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             deltaMs.ToString(CultureInfo.InvariantCulture) + ");})()");
     }
 
-    private void HandleEscape()
+    private async void HandleEscape()
     {
+        if (_done) return;
+        if (_browserMode && await ExecuteInVideoFrameAsync("window.__vesper?.closeOptions()") == "true") return;
         if (_done) return;
         if (PlaybackHost.IsFullscreen(_owner))
         {
@@ -1424,6 +1402,18 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             return;
         }
         if (!_browserMode) return;
+        if (key == Key.M || key == Key.Up || key == Key.Down)
+        {
+            e.Handled = true;
+            if (key == Key.M && e.IsRepeat) return;
+            _ = ExecuteInVideoFrameAsync(key switch
+            {
+                Key.M => "window.__vesper?.toggleMute()",
+                Key.Up => "window.__vesper?.adjustVolume(5)",
+                _ => "window.__vesper?.adjustVolume(-5)"
+            });
+            return;
+        }
         if (key == Key.Space)
         {
             e.Handled = true;

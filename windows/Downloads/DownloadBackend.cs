@@ -33,6 +33,9 @@ internal abstract partial class DownloadBackend
 {
     internal virtual bool AutoShowWindow => true;
 
+    internal virtual Task<StreamOption> RefreshOnlineAsync(StreamOption selected, CancellationToken ct)
+        => Task.FromResult(selected);
+
     internal virtual HttpMessageHandler CreatePublicHttpHandler() => DownloadHttp.CreatePublicHandler();
 
     internal virtual HttpMessageHandler CreateLoopbackHttpHandler() => DownloadHttp.CreateLoopbackHandler();
