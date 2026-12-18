@@ -44,7 +44,7 @@ final class CinemaWebMedia {
             page.setBackgroundColor(0xff000000);page.setFocusable(false);
             page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             page.setVerticalScrollBarEnabled(false);page.setHorizontalScrollBarEnabled(false);
-            activity.overlay.bringToFront();activity.overlay.setBackgroundColor(0xff131415);
+            activity.overlay.bringToFront();activity.overlay.setBackgroundColor(Stage.INK);
             WebSettings cfg=page.getSettings();
             cfg.setAllowContentAccess(false);cfg.setAllowFileAccess(false);
             cfg.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);

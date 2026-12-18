@@ -26,11 +26,11 @@ final class SiteTransport {
         panel=a.put(a.root,a.frame(),0,0,960,540);
         panel.setVisibility(View.GONE);
         if(basic){
-            a.wash(panel,960,540,true,0xbd08090c,0x3908090c,0x0008090c,0x0008090c,0x0008090c,
-                0x0008090c,0x1508090c,0xa508090c,0xb908090c,0x0008090c,0x0008090c);
-            a.put(panel,new View(a),0,476,960,64).setBackgroundColor(0xff101113);
-        }else a.wash(panel,960,540,true,0xbd08090c,0x4808090c,0x0008090c,0x0008090c,0x0008090c,
-            0x0008090c,0x0908090c,0x5c08090c,0xc5090b0e,0xe90b0d10,0xfa0b0d10);
+            a.wash(panel,960,540,true,0xbd0d0b12,0x390d0b12,0x000d0b12,0x000d0b12,0x000d0b12,
+                0x000d0b12,0x150d0b12,0xa50d0b12,0xb90d0b12,0x000d0b12,0x000d0b12);
+            a.put(panel,new View(a),0,476,960,64).setBackgroundColor(0xff100f16);
+        }else a.wash(panel,960,540,true,0xbd0d0b12,0x480d0b12,0x000d0b12,0x000d0b12,0x000d0b12,
+            0x000d0b12,0x090d0b12,0x5c0d0b12,0xc50d0b12,0xe90d0b12,0xfa0d0b12);
         a.logo(panel,40,18);
         state=a.label(panel,"",175,21,450,38,14.4f,MILK,1);
         TextClock clock=a.put(panel,new TextClock(a),791,20,126,40);

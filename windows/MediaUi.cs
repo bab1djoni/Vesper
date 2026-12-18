@@ -316,24 +316,24 @@ public sealed class VesperPoster : Grid
     public VesperPoster()
     {
         ClipToBounds = false;
-        Background = CreateFallbackBrush();
+        SetResourceReference(Panel.BackgroundProperty, "TileBrush");
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
 
         _placeholderStar = new ShapePath
         {
             Data = Geometry.Parse("M12 2 C12.7 7.6 15 9.9 20.5 10.6 C15 11.3 12.7 13.6 12 19.2 C11.3 13.6 9 11.3 3.5 10.6 C9 9.9 11.3 7.6 12 2 Z"),
-            Fill = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xDA, 0x9D)),
             Width = 26,
             Height = 26,
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 0, 0, 10),
+            Opacity = 0.4,
         };
+        _placeholderStar.SetResourceReference(Shape.FillProperty, "LogoStarBrush");
 
         _placeholderTitle = new TextBlock
         {
-            Foreground = new SolidColorBrush(Color.FromArgb(0xCC, 0xC1, 0xC4, 0xCB)),
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             TextAlignment = TextAlignment.Center,
@@ -344,6 +344,8 @@ public sealed class VesperPoster : Grid
             LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
         };
         _placeholderTitle.SetResourceReference(TextBlock.FontFamilyProperty, "OnestFont");
+        _placeholderTitle.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        _placeholderTitle.Opacity = 0.8;
 
         _placeholderStack = new StackPanel
         {
@@ -455,20 +457,6 @@ public sealed class VesperPoster : Grid
         _placeholderTitle.MaxHeight = large ? 112 : 78;
     }
 
-    private static Brush CreateFallbackBrush()
-    {
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(1, 1),
-        };
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x2C, 0x2F, 0x35), 0));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x20, 0x22, 0x26), 0.55));
-        brush.GradientStops.Add(new GradientStop(Color.FromRgb(0x18, 0x19, 0x1C), 1));
-        brush.Freeze();
-        return brush;
-    }
-
     private void ApplyClip()
     {
         var radius = CornerRadius;
@@ -551,7 +539,6 @@ public sealed class VesperPoster : Grid
 public sealed class VesperSpinner : Grid
 {
     private static readonly Brush TrackBrush = Freeze(new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)));
-    private static readonly Brush ArcBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xBD, 0x76)));
 
     private readonly RotateTransform _rotate = new();
     private readonly DoubleAnimation _animation = new(0, 360, TimeSpan.FromMilliseconds(950))
@@ -584,15 +571,16 @@ public sealed class VesperSpinner : Grid
             StrokeThickness = 2.2,
             Fill = Brushes.Transparent,
         });
-        rotor.Children.Add(new ShapePath
+        var arc = new ShapePath
         {
             Data = Geometry.Parse("M 12,2.5 A 9.5,9.5 0 1 1 4.2,6.9"),
-            Stroke = ArcBrush,
             StrokeThickness = 2.5,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             Fill = Brushes.Transparent,
-        });
+        };
+        arc.SetResourceReference(ShapePath.StrokeProperty, "AccentBrush");
+        rotor.Children.Add(arc);
         Children.Add(new Viewbox { Stretch = Stretch.Uniform, Child = rotor });
 
         Loaded += (_, _) => UpdateAnimation();

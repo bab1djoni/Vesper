@@ -21,11 +21,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private const int MaxSeason = 999;
     private const int MaxEpisode = 99999;
 
-    private static readonly Brush ApricotDotBrush = Freeze(Color.FromRgb(0xFF, 0xBD, 0x76));
     private static readonly Brush SuccessDotBrush = Freeze(Color.FromRgb(0x9C, 0xD8, 0xAB));
     private static readonly Brush DangerDotBrush = Freeze(Color.FromRgb(0xFF, 0x8E, 0x84));
-    private static readonly Brush MutedTextBrush = Freeze(Color.FromRgb(0x98, 0x9D, 0xA6));
-    private static readonly Brush MilkTextBrush = Freeze(Color.FromArgb(0xF2, 0xE8, 0xE9, 0xEB));
 
     private enum ToastKind { Info, Success, Error }
     private enum EmptyActionKind { None, Retry, ClearSearch, OpenCatalog, Home }
@@ -136,10 +133,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         _suppressTorrentFilter = true;
         InitializeComponent();
-        _hideZeroSeeders = HideZeroSeedersCheckBox.IsChecked == true;
+        _hideZeroSeeders = StateStore.HideZeroSeeders;
+        HideZeroSeedersCheckBox.IsChecked = _hideZeroSeeders;
+        SettingsHideSeedersCheck.IsChecked = _hideZeroSeeders;
         _suppressTorrentFilter = false;
         _downloadManager = new DownloadManager(this);
-        _navButtons = new[] { NavHome, NavMovies, NavSeries, NavAnime, NavFavorites };
+        _downloadManager.DownloadDirectoryChanged += (_, _) =>
+        {
+            RefreshSettingsDirectory();
+            if (SettingsDownloadError is not null)
+                SettingsDownloadError.Visibility = Visibility.Collapsed;
+        };
+        _navButtons = new[] { NavHome, NavMovies, NavSeries, NavAnime, NavFavorites, NavSettings };
 
         HomeGrid.ItemsSource = _homeItems;
         CatalogGrid.ItemsSource = _catalogItems;
@@ -184,8 +189,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             PosterGate.ScheduleRefresh();
             KickBrowseFillFromViewport();
         };
-        SourceInitialized += (_, _) => TryEnableDarkTitleBar();
-
         try
         {
             var area = SystemParameters.WorkArea;
@@ -253,8 +256,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         StartPrefetchOnWindowLoaded();
         await LoadCatalogAsync("home", string.Empty);
         EnqueueHomePrefetchAfterLoad();
-        if (IsLoaded)
-            _ = Dispatcher.BeginInvoke(() => { if (NavHome.IsLoaded) NavHome.Focus(); }, DispatcherPriority.Input);
+        if (IsLoaded && _currentSection == "home")
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (NavHome.IsLoaded && _currentSection == "home")
+                    NavHome.Focus();
+            }, DispatcherPriority.Input);
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
@@ -338,34 +345,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    private void TryEnableDarkTitleBar()
-    {
-        try
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero)
-                return;
-
-            var dark = 1;
-            if (DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)) != 0)
-                DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));
-
-            var caption = 0x00151413; // COLORREF для #131415
-            DwmSetWindowAttribute(hwnd, 35, ref caption, sizeof(int));
-            var text = 0x00EBE9E8; // COLORREF для #E8E9EB
-            DwmSetWindowAttribute(hwnd, 36, ref text, sizeof(int));
-            var border = 0x00202123;
-            DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int));
-        }
-        catch
-        {
-            // На старых версиях Windows просто останется стандартная рамка.
-        }
-    }
-
-    [DllImport("dwmapi.dll", PreserveSig = true)]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
     // =====================================================================
     // Адаптивность и сетка
     // =====================================================================
@@ -387,7 +366,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             LogoMark.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
             SidebarVersion.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
-            var labels = new[] { NavHomeText, NavMoviesText, NavSeriesText, NavAnimeText, NavFavoritesText };
+            var labels = new[] { NavHomeText, NavMoviesText, NavSeriesText, NavAnimeText, NavFavoritesText, NavSettingsText };
             foreach (var label in labels)
                 label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
@@ -496,7 +475,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
 
         HeroCard.Margin = new Thickness(0, 0, 0, cardGap);
-        HeroContent.Margin = new Thickness(38, 0, 38, contentBottom);
+        HeroContent.Margin = new Thickness(28, 0, 28, contentBottom);
+        HeroOverview.MaxWidth = Math.Clamp((ActualWidth - SidebarColumn.ActualWidth) * 0.46, 360, 530);
         HeroKindRow.Margin = new Thickness(0, 0, 0, kindGap);
         HeroTitle.FontSize = titleSize;
         HeroTitle.LineHeight = titleLine;
@@ -568,6 +548,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         switch (section)
         {
+            case "settings":
+                ShowSettingsSection();
+                break;
             case "favorites":
                 ShowFavoritesSection();
                 break;
@@ -597,6 +580,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 "series" or "anime-series" => NavSeries,
                 "anime" => NavAnime,
                 "favorites" => NavFavorites,
+                "settings" => NavSettings,
                 _ => null,
             };
 
@@ -630,6 +614,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         PlaceBrowseChrome(false);
         HomeView.Visibility = Visibility.Collapsed;
         SectionView.Visibility = Visibility.Visible;
+        HideSettingsView();
         HideBrowseChrome();
 
         var favorites = StateStore.GetFavorites();
@@ -784,6 +769,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         EmptyPanel.Visibility = Visibility.Collapsed;
         HomeView.Visibility = Visibility.Collapsed;
         SectionView.Visibility = Visibility.Collapsed;
+        HideSettingsView();
 
         LoadingText.Text = section switch
         {
@@ -803,6 +789,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         LoadingPanel.Visibility = Visibility.Collapsed;
         ErrorPanel.Visibility = Visibility.Collapsed;
         EmptyPanel.Visibility = Visibility.Collapsed;
+        HideSettingsView();
     }
 
     private void SetSectionHeader(string section, int count)
@@ -854,6 +841,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         HomeView.Visibility = Visibility.Collapsed;
         SectionView.Visibility = Visibility.Collapsed;
+        HideSettingsView();
         LoadingPanel.Visibility = Visibility.Collapsed;
         EmptyPanel.Visibility = Visibility.Collapsed;
         ErrorPanel.Visibility = Visibility.Visible;
@@ -870,6 +858,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         EmptyPanel.Visibility = Visibility.Visible;
         HomeView.Visibility = Visibility.Collapsed;
         SectionView.Visibility = Visibility.Collapsed;
+        HideSettingsView();
 
         EmptyTitle.Text = title;
         EmptyDetail.Text = detail;
@@ -887,6 +876,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             case "favorites":
                 ShowFavoritesSection();
+                break;
+            case "settings":
+                RefreshSettingsFields();
                 break;
             case "home":
                 if (_currentBrowse is { } homeState && IsCurrentBrowse(homeState))
@@ -973,7 +965,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         HeroOriginal.Text = original;
         HeroOriginal.Visibility = original.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         HeroOverview.Text = overview;
-        HeroOverview.Foreground = string.IsNullOrWhiteSpace(film.Overview) ? MutedTextBrush : MilkTextBrush;
+        HeroOverview.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            string.IsNullOrWhiteSpace(film.Overview) ? "CaptionBrush" : "MilkBrush");
         HeroKindText.Text = UiText.Kind(film);
         HeroYearText.Text = film.Year > 0 ? film.Year.ToString(CultureInfo.InvariantCulture) : string.Empty;
         HeroYearText.Visibility = film.Year > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1440,7 +1434,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         DetailOriginal.Visibility = original.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         DetailOverview.Text = overview;
-        DetailOverview.Foreground = string.IsNullOrWhiteSpace(film.Overview) ? MutedTextBrush : MilkTextBrush;
+        DetailOverview.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            string.IsNullOrWhiteSpace(film.Overview) ? "CaptionBrush" : "MilkBrush");
         ResetDetailOverview();
 
         DetailEpisodeSection.Visibility = film.Series ? Visibility.Visible : Visibility.Collapsed;
@@ -3554,15 +3550,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void HideZeroSeeders_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressTorrentFilter)
+        if (_suppressTorrentFilter || !_uiReady)
             return;
-        var hide = HideZeroSeedersCheckBox.IsChecked == true;
-        if (_hideZeroSeeders == hide)
-            return;
-        _hideZeroSeeders = hide;
-        if (_detailFilm is null || _torrentResults.Count == 0)
-            return;
-        ApplyTorrentFilter();
+        CommitHideZeroSeeders(HideZeroSeedersCheckBox.IsChecked == true);
     }
 
     private void ShowAllTorrents_Click(object sender, RoutedEventArgs e)
@@ -4123,7 +4113,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             ToastKind.Success => SuccessDotBrush,
             ToastKind.Error => DangerDotBrush,
-            _ => ApricotDotBrush,
+            _ => (Brush)FindResource("AccentBrush"),
         };
 
         ToastHost.Visibility = Visibility.Visible;

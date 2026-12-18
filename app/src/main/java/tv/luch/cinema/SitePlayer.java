@@ -462,7 +462,7 @@ public final class SitePlayer extends Stage {
         loading.setBackgroundColor(INK);
         logo(loading,44,21);
         label(loading,title,46,194,868,65,28,PAPER,2);
-        loadingText=label(loading,message,48,267,860,44,17,GOLD,1);
+        loadingText=label(loading,message,48,267,860,44,17,FOCUS_COLOR,1);
     }
     private void confirmPlayer(){
         if(ready||page==null)return;
@@ -627,9 +627,9 @@ public final class SitePlayer extends Stage {
                 float half=u(row<0?15:17);
                 int[] edges={465,544,604,666,742,786};
                 float left=u(row<0?edges[tab]+1:470),right=u(row<0?edges[tab+1]-1:909);
-                paint.setStyle(Paint.Style.FILL);paint.setColor(0x20bcdcff);
+                paint.setStyle(Paint.Style.FILL);paint.setColor(0x20cdbbff);
                 c.drawRoundRect(left,y-half,right,y+half,u(5),u(5),paint);
-                paint.setStyle(Paint.Style.STROKE);paint.setColor(GOLD);paint.setStrokeWidth(u(2));
+                paint.setStyle(Paint.Style.STROKE);paint.setColor(FOCUS_COLOR);paint.setStrokeWidth(u(2));
                 c.drawRoundRect(left,y-half,right,y+half,u(5),u(5),paint);
                 return;
             }

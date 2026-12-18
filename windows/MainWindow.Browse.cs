@@ -48,7 +48,7 @@ public partial class MainWindow
         section is "home" or "movies" or "series" or "anime" or "anime-movies" or "anime-series" or "search";
 
     private static bool IsSearchReturnSection(string section) =>
-        section is "home" or "favorites" or "movies" or "series" or "anime" or "anime-movies" or "anime-series";
+        section is "home" or "favorites" or "settings" or "movies" or "series" or "anime" or "anime-movies" or "anime-series";
 
     private bool IsCurrentBrowse(BrowseState? state) =>
         state is not null && ReferenceEquals(_currentBrowse, state) && !_isClosing
@@ -187,6 +187,7 @@ public partial class MainWindow
                 HideContentOverlays();
                 HomeView.Visibility = isHome ? Visibility.Visible : Visibility.Collapsed;
                 SectionView.Visibility = isHome ? Visibility.Collapsed : Visibility.Visible;
+                HideSettingsView();
                 BrowseToolbar.Visibility = Visibility.Visible;
                 BrowseEmptyPanel.Visibility = Visibility.Collapsed;
 
