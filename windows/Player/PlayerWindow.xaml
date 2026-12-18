@@ -16,7 +16,6 @@
         <Geometry x:Key="ChevronUpGeometry">M 0,6 L 5,1 L 10,6</Geometry>
         <Geometry x:Key="FullscreenEnterGeometry">M 1,7 L 1,1 L 7,1 M 13,1 L 19,1 L 19,7 M 19,13 L 19,19 L 13,19 M 7,19 L 1,19 L 1,13</Geometry>
         <Geometry x:Key="FullscreenExitGeometry">M 7,1 L 7,7 L 1,7 M 13,1 L 13,7 L 19,7 M 19,13 L 13,13 L 13,19 M 1,13 L 7,13 L 7,19</Geometry>
-        <Geometry x:Key="CloseGeometry">M 1,1 L 13,13 M 13,1 L 1,13</Geometry>
         <Geometry x:Key="PlayGeometry">M 1,0 L 15,8 L 1,16 Z</Geometry>
         <Geometry x:Key="PauseGeometry">M 1,0 H 6 V 16 H 1 Z M 10,0 H 15 V 16 H 10 Z</Geometry>
 
@@ -72,6 +71,7 @@
         </Style>
 
         <Style x:Key="FlatIconButtonStyle" TargetType="Button" BasedOn="{StaticResource BaseButtonStyle}">
+            <Setter Property="Padding" Value="0" />
             <Setter Property="Height" Value="40" />
             <Setter Property="MinWidth" Value="40" />
             <Setter Property="Background" Value="Transparent" />
@@ -559,37 +559,19 @@
                         </Grid.RenderTransform>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Viewbox Width="34" Height="29" Stretch="Uniform">
-                                <Canvas Width="78" Height="66">
-                                    <Path Fill="{DynamicResource LogoIceBrush}" Data="M3 11 Q1 7 5.5 7 H16 Q20 7 22 11 L44 55 Q45.5 59 41 59 H33 Q29 59 27 55 Z" />
-                                    <Path Fill="{DynamicResource LogoFoldBrush}" Data="M21 43 L37 41 L44 55 Q46 59 41 59 H33 Q29 59 27 55 Z" />
-                                    <Path Fill="{DynamicResource LogoWarmBrush}" Data="M27 55 C31 55 34 47 37 41 L52 11 Q54 7 58 7 H68.5 Q73 7 71 11 L49 55 Q47 59 43 59 H33 Q29 59 27 55 Z" />
-                                    <Path Fill="{DynamicResource LogoStarBrush}" Data="M37 3 C38.3 10.1 40 12.3 47 14 C40 15.7 38.3 18 37 25 C35.4 18 34 15.7 27 14 C34 12.3 35.4 10 37 3 Z" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock x:Name="LogoText"
-                                       Text="Vesper"
-                                       FontSize="23"
-                                       FontWeight="Bold"
-                                       Foreground="{DynamicResource PaperBrush}"
-                                       Margin="9,0,0,1"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-
-                        <Border Grid.Column="1"
-                                Width="1"
-                                Height="28"
-                                Background="#26FFFFFF"
-                                Margin="20,0"
-                                VerticalAlignment="Center" />
-
-                        <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,16,0">
+                        <Button x:Name="CloseButton" Style="{StaticResource FlatIconButtonStyle}"
+                                Width="44" Height="44" Margin="0,0,14,0" Click="CloseButton_Click"
+                                ToolTip="Вернуться к описанию" AutomationProperties.Name="Вернуться к описанию">
+                            <Path Data="M 10,2 L 2,10 L 10,18 M 2,10 H 21" Stretch="Uniform"
+                                  Width="22" Height="20" Stroke="{DynamicResource PaperBrush}"
+                                  StrokeThickness="2" StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Button>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
                             <TextBlock x:Name="TitleText"
                                        Text="Просмотр"
                                        FontSize="21"
@@ -607,23 +589,10 @@
                                        Margin="0,3,0,0" />
                         </StackPanel>
 
-                        <Button x:Name="CloseButton"
-                                Grid.Column="3"
-                                Style="{StaticResource FlatIconButtonStyle}"
-                                Width="42"
-                                Height="42"
-                                VerticalAlignment="Center"
-                                Click="CloseButton_Click"
-                                ToolTip="Закрыть (Esc)"
-                                AutomationProperties.Name="Закрыть">
-                            <Viewbox Width="14" Height="14">
-                                <Path Data="{StaticResource CloseGeometry}"
-                                      Stroke="{DynamicResource PaperBrush}"
-                                      StrokeThickness="1.8"
-                                      StrokeStartLineCap="Round"
-                                      StrokeEndLineCap="Round" />
-                            </Viewbox>
-                        </Button>
+                        <Button x:Name="SourcesButton" Grid.Column="2" Visibility="Collapsed"
+                                Style="{StaticResource BaseButtonStyle}" Height="40" Padding="16,0"
+                                Click="SourcesButton_Click" FontSize="14" FontWeight="SemiBold"
+                                Content="Источники" ToolTip="Выбрать качество и озвучку" />
                     </Grid>
 
                     <!-- Нижняя панель -->
@@ -949,7 +918,7 @@
                                         Click="FullscreenButton_Click"
                                         ToolTip="Полноэкранный режим (F / F11)"
                                         AutomationProperties.Name="Полный экран">
-                                    <Viewbox x:Name="FullscreenIconBox" Width="21" Height="21">
+                                    <Viewbox x:Name="FullscreenIconBox" Width="22" Height="22">
                                         <Path x:Name="FullscreenIcon"
                                               Data="{StaticResource FullscreenEnterGeometry}"
                                               Stroke="{DynamicResource PaperBrush}"
@@ -1096,6 +1065,21 @@
                 </Border>
 
                 <!-- Меню дорожек: Popup создаёт собственное окно и не конфликтует с HWND видео -->
+                <Popup x:Name="SourcesPopup" Placement="Bottom"
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade" Closed="SourcesPopup_Closed">
+                    <Border x:Name="SourcesPanel" Style="{StaticResource TrackMenuPanelStyle}" Width="360">
+                        <StackPanel>
+                            <TextBlock Text="Качество и озвучка" FontWeight="Bold" FontSize="17" Margin="10,6,10,8" />
+                            <ScrollViewer x:Name="SourcesScroll" MaxHeight="330" Focusable="False"
+                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="SourceList" PreviewKeyDown="TrackMenu_PreviewKeyDown"
+                                            KeyboardNavigation.TabNavigation="Cycle" />
+                            </ScrollViewer>
+                            <TextBlock x:Name="SourceStatus" Margin="10,6" TextWrapping="Wrap" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
                 <Popup x:Name="AudioMenuPopup"
                        Placement="Top"
                        VerticalOffset="-10"

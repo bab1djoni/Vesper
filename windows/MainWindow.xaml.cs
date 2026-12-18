@@ -13,7 +13,7 @@ using System.Windows.Threading;
 
 namespace Vesper;
 
-public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
+public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 {
     private const string BlankStudioKey = "Другая озвучка";
     private const double PosterGap = 18;
@@ -144,7 +144,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
             if (SettingsDownloadError is not null)
                 SettingsDownloadError.Visibility = Visibility.Collapsed;
         };
-        _navButtons = new[] { NavHome, NavMovies, NavSeries, NavAnime, NavFavorites, NavSettings };
+        _navButtons = new[] { NavHome, NavMovies, NavSeries, NavFavorites, NavSettings };
 
         HomeGrid.ItemsSource = _homeItems;
         CatalogGrid.ItemsSource = _catalogItems;
@@ -361,7 +361,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
             LogoMark.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
             SidebarVersion.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
-            var labels = new[] { NavHomeText, NavMoviesText, NavSeriesText, NavAnimeText, NavFavoritesText, NavSettingsText };
+            var labels = new[] { NavHomeText, NavMoviesText, NavSeriesText, NavFavoritesText, NavSettingsText };
             foreach (var label in labels)
                 label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
@@ -488,10 +488,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
         HeroFavoriteButton.Height = actionHeight;
         HeroDetailsButton.Height = actionHeight;
 
-        HomeCatalogHeader.Margin = new Thickness(2, 0, 0, headerGap);
+        HomeCatalogTitle.Margin = new Thickness(2, 0, 0, headerGap);
         HomeCatalogTitle.FontSize = headerFont;
         ContinueShelf.Margin = new Thickness(0, 0, 0, shelfGap);
-        ContinueShelfHeader.Margin = new Thickness(2, 0, 0, shelfHeaderGap);
+        ContinueShelfTitle.Margin = new Thickness(2, 0, 0, shelfHeaderGap);
         ContinueShelfTitle.FontSize = shelfFont;
     }
 
@@ -552,7 +552,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
             case "home":
             case "movies":
             case "series":
-            case "anime":
             case "anime-movies":
             case "anime-series":
                 await LoadCatalogAsync(section, string.Empty);
@@ -573,7 +572,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
                 "home" => NavHome,
                 "movies" or "anime-movies" => NavMovies,
                 "series" or "anime-series" => NavSeries,
-                "anime" => NavAnime,
                 "favorites" => NavFavorites,
                 "settings" => NavSettings,
                 _ => null,
@@ -771,7 +769,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
             "home" => "Загружаем подборку…",
             "movies" => "Загружаем фильмы…",
             "series" => "Загружаем сериалы…",
-            "anime" => "Загружаем аниме…",
             "anime-movies" => "Загружаем аниме-фильмы…",
             "anime-series" => "Загружаем аниме-сериалы…",
             "search" => "Ищем по каталогу…",
@@ -789,47 +786,23 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
 
     private void SetSectionHeader(string section, int count)
     {
-        string title;
-        string countText;
-
-        switch (section)
+        SectionTitle.Text = section switch
         {
-            case "movies":
-                title = "Фильмы";
-                countText = $"{count} {UiText.Plural(count, "фильм", "фильма", "фильмов")}";
-                break;
-            case "series":
-                title = "Сериалы";
-                countText = $"{count} {UiText.Plural(count, "сериал", "сериала", "сериалов")}";
-                break;
-            case "anime":
-                title = "Аниме";
-                countText = $"{count} аниме";
-                break;
-            case "anime-movies":
-                title = "Аниме-фильмы";
-                countText = $"{count} аниме";
-                break;
-            case "anime-series":
-                title = "Аниме-сериалы";
-                countText = $"{count} аниме";
-                break;
-            case "search":
-                title = "Результаты поиска";
-                countText = $"{count} {UiText.Plural(count, "результат", "результата", "результатов")}";
-                break;
-            case "favorites":
-                title = "Избранное";
-                countText = count > 0 ? $"Сохранено: {count}" : string.Empty;
-                break;
-            default:
-                title = "Каталог";
-                countText = string.Empty;
-                break;
-        }
-
-        SectionTitle.Text = title;
-        SectionCount.Text = count > 0 ? countText : string.Empty;
+            "movies" => "Фильмы",
+            "series" => "Сериалы",
+            "anime-movies" => "Аниме-фильмы",
+            "anime-series" => "Аниме-сериалы",
+            "search" => "Результаты поиска",
+            "favorites" => "Избранное",
+            _ => "Каталог",
+        };
+        SectionCount.Text = section switch
+        {
+            "search" when count > 0 => $"{count} {UiText.Plural(count, "результат", "результата", "результатов")}",
+            "favorites" when count > 0 => $"Сохранено: {count}",
+            _ => string.Empty,
+        };
+        SectionCount.Visibility = SectionCount.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void ShowCatalogError(string section, Exception ex)
@@ -1154,9 +1127,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
 
         var hasItems = _continueItems.Count > 0;
         ContinueShelf.Visibility = hasItems ? Visibility.Visible : Visibility.Collapsed;
-        ContinueCountText.Text = hasItems
-            ? $"{_continueItems.Count} {UiText.Plural(_continueItems.Count, "фильм", "фильма", "фильмов")}"
-            : string.Empty;
     }
 
     private void ContinueCard_Click(object sender, RoutedEventArgs e)
@@ -2515,9 +2485,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
     private void ScrollSeasonTabs(int direction)
     {
         var step = Math.Max(120, SeasonScrollViewer.ViewportWidth * 0.65);
-        var target = Math.Clamp(SeasonScrollViewer.HorizontalOffset + direction * step, 0, SeasonScrollViewer.ScrollableWidth);
-        SeasonScrollViewer.ScrollToHorizontalOffset(target);
-        UpdateSeasonScrollButtons();
+        ScrollMotion.Slide(SeasonScrollViewer, direction * step);
     }
 
     private void SeasonScrollPrev_Click(object sender, RoutedEventArgs e) => ScrollSeasonTabs(-1);
@@ -2527,16 +2495,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
     private void SeasonScroll_ScrollChanged(object sender, ScrollChangedEventArgs e) => UpdateSeasonScrollButtons();
 
     private void SeasonTabsRegion_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSeasonScrollButtons();
-
-    private void SeasonScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (SeasonScrollViewer.ScrollableWidth <= 0.5)
-            return;
-        SeasonScrollViewer.ScrollToHorizontalOffset(Math.Clamp(
-            SeasonScrollViewer.HorizontalOffset - e.Delta * 0.65,
-            0, SeasonScrollViewer.ScrollableWidth));
-        e.Handled = true;
-    }
 
     private static void SetManualBoxText(TextBox box, string text)
     {

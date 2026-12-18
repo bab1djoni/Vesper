@@ -275,7 +275,7 @@
                 <Border Grid.Row="2" Background="{DynamicResource PanelDeepBrush}" BorderBrush="#1FFFFFFF"
                         BorderThickness="1" CornerRadius="12" Padding="4">
                     <Grid>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                        <ScrollViewer x:Name="DownloadsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,0,2,0" Focusable="False">
                             <ItemsControl x:Name="DownloadsList" Focusable="False">
                                 <ItemsControl.ItemTemplate>

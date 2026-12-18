@@ -65,12 +65,9 @@ public partial class MainWindow
 
         UpdateDetailOverviewLayout(Math.Max(240d, contentWidth - DetailPosterWidth - DetailPosterGap));
 
-        var playerVisible = DetailPlayerSlot.Visibility == Visibility.Visible;
         var torrentsMode = _detailFilm is not null && string.Equals(_currentSourceTab, "torrents", StringComparison.Ordinal);
-        DetailWatchButton.Visibility = playerVisible ? Visibility.Hidden : torrentsMode ? Visibility.Collapsed : Visibility.Visible;
-        DetailPreviewTorrentNotice.Visibility = torrentsMode && !playerVisible ? Visibility.Visible : Visibility.Collapsed;
-        if (playerVisible)
-            EnsureDetailPlayerVisible();
+        DetailWatchButton.Visibility = torrentsMode ? Visibility.Collapsed : Visibility.Visible;
+        DetailPreviewTorrentNotice.Visibility = torrentsMode ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateDetailCloseAlignment()
@@ -95,33 +92,23 @@ public partial class MainWindow
             UpdateDetailCloseAlignment();
     }
 
-    private void EnsureDetailPlayerVisible()
-    {
-        if (DetailScroll.ViewportHeight <= 0 || DetailBackdropHost.ActualHeight <= 0)
-            return;
-
-        var viewportTop = DetailScroll.VerticalOffset;
-        var viewportHeight = DetailScroll.ViewportHeight;
-        var stageTop = DetailBackdropHost.TranslatePoint(new Point(0, 0), DetailScroll).Y + viewportTop;
-        var stageHeight = DetailBackdropHost.ActualHeight;
-        if (stageTop >= viewportTop - 0.5 && stageTop + stageHeight <= viewportTop + viewportHeight + 0.5)
-            return;
-
-        var maxOffset = Math.Max(0, DetailScroll.ScrollableHeight);
-        var target = Math.Clamp(stageTop, 0, maxOffset);
-        if (Math.Abs(DetailScroll.VerticalOffset - target) > 0.5)
-            DetailScroll.ScrollToVerticalOffset(target);
-    }
-
     private void QuickWatch_Click(object sender, RoutedEventArgs e)
     {
         if (_currentSourceTab == "torrents") DetailJumpToPlayerButton_Click(sender, e);
         else DetailWatch_Click(sender, e);
     }
 
-    void ISourcePicker.RememberSource(StreamOption option) => StateStore.RememberDirect(option);
+    Grid IPlaybackShell.PlaybackSurface => DetailPlayerSlot;
 
-    void ISourcePicker.ShowOtherSources()
+    IReadOnlyList<StreamOption> IPlaybackShell.Sources => _currentSourceTab == "online"
+        ? _onlineOptions : Array.Empty<StreamOption>();
+
+    Task<StreamOption> IPlaybackShell.RefreshSourceAsync(StreamOption option, CancellationToken ct) =>
+        DirectStreams.Default.RefreshAsync(option, ct);
+
+    void IPlaybackShell.RememberSource(StreamOption option) => StateStore.RememberDirect(option);
+
+    void IPlaybackShell.ShowOtherSources()
     {
         if (_isClosing || _detailClosing || _detailFilm == null) return;
         if (_currentSourceTab == "site") SetSourceTab("online");
@@ -182,31 +169,6 @@ public partial class MainWindow
         }), DispatcherPriority.Input);
     }
 
-    private void NestedList_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (sender is not ScrollViewer viewer)
-            return;
-        var canScrollInner = viewer.ScrollableHeight > 0.5
-            && (e.Delta < 0 ? viewer.VerticalOffset < viewer.ScrollableHeight - 0.5 : viewer.VerticalOffset > 0.5);
-        if (!canScrollInner)
-        {
-            // The list is at its boundary (or has nothing to scroll): hand the wheel to the page.
-            ScrollDetailPageByWheel(e.Delta);
-            e.Handled = true;
-            return;
-        }
-        viewer.ScrollToVerticalOffset(Math.Clamp(viewer.VerticalOffset - e.Delta * 0.6, 0, viewer.ScrollableHeight));
-        e.Handled = true;
-    }
-
-    private void ScrollDetailPageByWheel(int delta)
-    {
-        if (DetailScroll.ScrollableHeight <= 0.5)
-            return;
-        var target = Math.Clamp(DetailScroll.VerticalOffset - delta * 0.75, 0, DetailScroll.ScrollableHeight);
-        DetailScroll.ScrollToVerticalOffset(target);
-    }
-
     private void ApplyOnlinePanelMode(Film? film)
     {
         UpdateDetailSourceOptionsCardVisibility(film);
@@ -239,10 +201,8 @@ public partial class MainWindow
         var label = startMs > 0
             ? $"Продолжить с {UiText.FormatTime(startMs)}"
             : "Смотреть";
-        var playerVisible = DetailPlayerSlot.Visibility == Visibility.Visible;
         var torrentsMode = string.Equals(_currentSourceTab, "torrents", StringComparison.Ordinal);
         QuickWatchButton.Content = torrentsMode ? "К раздачам" : label;
-        QuickWatchButton.IsEnabled = !playerVisible;
         UpdateQuickWatchInfo();
         if (torrentsMode)
         {
@@ -251,7 +211,7 @@ public partial class MainWindow
             DetailWatchButton.IsEnabled = false;
             DetailWatchButton.ToolTip = null;
             AutomationProperties.SetName(DetailPreviewTorrentNotice, "Выберите раздачу выше");
-            DetailPreviewTorrentNotice.Visibility = playerVisible ? Visibility.Collapsed : Visibility.Visible;
+            DetailPreviewTorrentNotice.Visibility = Visibility.Visible;
         }
         else
         {
@@ -261,7 +221,7 @@ public partial class MainWindow
             DetailWatchButton.ToolTip = null;
             DetailPreviewTorrentNotice.Visibility = Visibility.Collapsed;
         }
-        DetailWatchButton.Visibility = playerVisible ? Visibility.Hidden : torrentsMode ? Visibility.Collapsed : Visibility.Visible;
+        DetailWatchButton.Visibility = torrentsMode ? Visibility.Collapsed : Visibility.Visible;
 
         var entry = SavedProgressFor(film, season, episode);
         if (entry is not null && entry.DurationMs > 0)

@@ -1,7 +1,12 @@
 using System.Reflection;
+using System.IO;
+using Vesper.DesktopSmoke;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Controls.Primitives;
 using System.Windows.Automation;
 using LibVLCSharp.WPF;
 using Vesper;
@@ -27,6 +32,10 @@ internal static class DirectWindowTest
                 {
                     try
                     {
+                        var clip = siteOnly ? new[] { "init.mp4", "seg0.m4s", "seg1.m4s" }
+                            .SelectMany(file => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", file))).ToArray() : null;
+                        using var first = clip == null ? null : new LoopbackRangeServer(clip, "video/mp4", "first.mp4");
+                        using var second = clip == null ? null : new LoopbackRangeServer(clip, "video/mp4", "second.mp4");
                         int discoveries = 0;
                         var pending = new TaskCompletionSource<IReadOnlyList<StreamOption>>(TaskCreationOptions.RunContinuationsAsynchronously);
                         if (siteOnly)
@@ -65,12 +74,13 @@ internal static class DirectWindowTest
                             if (button.IsEnabled || discoveries != 1 || CinemaPlayback.PageFetchCount != 1
                                 || CinemaPlayback.PrepareCacheHits == 0)
                                 throw new Exception("Card did not start both provider discovery and site preparation");
-                            pending.SetResult([new StreamOption("HD", "https://cdn.example.org/test.mp4", 720, "Дубляж")]);
+                            pending.SetResult([new StreamOption("HD", "https://cdn.example.org/test.mp4", 720, "Дубляж"),
+                                new StreamOption("SD", "https://cdn.example.org/test2.mp4", 480, "Оригинал")]);
                             var options = (ItemsControl)window.FindName("OnlineOptionsList");
                             for (int i = 0; i < 100 && options.Items.Count == 0; i++) await Task.Delay(30);
-                            if (options.Items.Count != 1 || discoveries != 1 || !button.IsEnabled
+                            if (options.Items.Count != 2 || discoveries != 1 || !button.IsEnabled
                                 || CinemaPlayback.ActiveView != null || PlaybackHost.IsActive(window))
-                                throw new Exception("Provider search did not finish in the background without playback");
+                                throw new Exception($"Provider search did not finish in the background: rows={options.Items.Count} discoveries={discoveries} enabled={button.IsEnabled}");
                             Console.WriteLine("PASS automatic search, shared site preparation, tab switch without autoplay");
                             CinemaPlayback.ResetPrepareCacheForTests();
                             int calls = 0;
@@ -101,14 +111,28 @@ internal static class DirectWindowTest
                         if (siteOnly)
                         {
                             var prepared = (ItemsControl)window.FindName("OnlineOptionsList");
-                            if (discoveries != 1 || !prepared.IsVisible || prepared.Items.Count != 1)
+                            if (discoveries != 1 || !prepared.IsVisible || prepared.Items.Count != 2)
                                 throw new Exception($"Returning to providers lost the preloaded list: searches={discoveries}, visible={prepared.IsVisible}, rows={prepared.Items.Count}, content={((FrameworkElement)window.FindName("OnlineContentPanel")).Visibility}");
+                            // Discovery accepts only HTTPS. Bind the verified options to the local player fixtures.
+                            foreach (OnlineOptionRow row in prepared.Items)
+                                typeof(StreamOption).GetProperty(nameof(StreamOption.Url))!.SetValue(row.Option,
+                                    row.Option.Height == 720 ? first!.Url : second!.Url);
+                            await CheckSourceSwitchAsync(window, prepared, second!);
                             await CheckSeriesPreparationAsync(window, film, site, providers);
+                            await ScrollTests.CatalogAsync(window, film);
+                            CheckCatalogNavigation(window);
                             done.TrySetResult(Array.Empty<StreamOption>());
                             return;
                         }
                         var list = (ItemsControl)window.FindName("OnlineOptionsList");
-                        for (int i = 0; i < 220 && list.Items.Count == 0; i++) await Task.Delay(100);
+                        var retry = (Button)window.FindName("OnlineEmptyRetryButton");
+                        for (int attempt = 0; attempt < 2; attempt++)
+                        {
+                            for (int i = 0; i < 220 && list.Items.Count == 0 && !retry.IsVisible; i++) await Task.Delay(100);
+                            if (attempt > 0 || !playOk || list.Items.Count > 0 || !retry.IsVisible) break;
+                            Console.WriteLine("Initial provider search empty, retrying via UI");
+                            retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
                         window.UpdateLayout();
                         void Expand()
                         {
@@ -147,6 +171,8 @@ internal static class DirectWindowTest
                         {
                             await PlaySelectedAsync(window, list, 720);
                             await PlaySelectedAsync(window, list, 480);
+                            Expand();
+                            await CheckSourceSwitchAsync(window, list, null);
                         }
                         done.TrySetResult(rows);
                     }
@@ -167,7 +193,38 @@ internal static class DirectWindowTest
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        return done.Task.WaitAsync(TimeSpan.FromSeconds(75));
+        return done.Task.WaitAsync(TimeSpan.FromSeconds(playOk ? 150 : 75));
+    }
+
+    private static void CheckCatalogNavigation(MainWindow window)
+    {
+        var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var header = typeof(MainWindow).GetMethod("SetSectionHeader", flags)!;
+        var select = typeof(MainWindow).GetMethod("SetNavChecked", flags)!;
+        if (window.FindName("NavAnime") != null || window.FindName("HomeCountText") != null ||
+            window.FindName("ContinueCountText") != null)
+            throw new Exception("Redundant navigation or home counter still present");
+
+        foreach (var (section, expected) in new[] {
+            ("movies", window.NavMovies), ("anime-movies", window.NavMovies),
+            ("series", window.NavSeries), ("anime-series", window.NavSeries) })
+        {
+            header.Invoke(window, ["search", 127]);
+            if (window.SectionCount.Visibility != Visibility.Visible || window.SectionCount.Text != "127 результатов")
+                throw new Exception("Search count is missing");
+            select.Invoke(window, [section]);
+            header.Invoke(window, [section, 127]);
+            if (expected.IsChecked != true || window.SectionCount.Visibility != Visibility.Collapsed
+                || window.SectionCount.Text.Length != 0)
+                throw new Exception("Incorrect sidebar or count in " + section);
+        }
+        header.Invoke(window, ["favorites", 5]);
+        if (window.SectionCount.Visibility != Visibility.Visible || window.SectionCount.Text != "Сохранено: 5")
+            throw new Exception("Favorites count is missing");
+        header.Invoke(window, ["favorites", 0]);
+        if (window.SectionCount.Visibility != Visibility.Collapsed)
+            throw new Exception("Empty favorites kept a stale counter");
+        Console.WriteLine("PASS sidebar, anime subcategories and counters only for search and favorites");
     }
 
     private static async Task CheckSeriesPreparationAsync(MainWindow window, Film film, RadioButton site, RadioButton providers)
@@ -202,6 +259,7 @@ internal static class DirectWindowTest
         if (!first.IsCancellationRequested || !started.SequenceEqual(new[] { 1, 2 })
             || list.Items.Count != 1 || ((OnlineOptionRow)list.Items[0]).Option.Url != "https://cdn.example.org/second.mp4")
             throw new Exception("Series prefetch failed on episode change: " + string.Join(",", started));
+        await ScrollTests.DetailAsync(window);
         Invoke("EpisodeChip_Checked", new RadioButton { Tag = 3 }, new RoutedEventArgs());
         Invoke("CloseDetail");
         if (!last.IsCancellationRequested || CinemaPlayback.ActiveView != null || PlaybackHost.IsActive(window))
@@ -216,6 +274,8 @@ internal static class DirectWindowTest
         list.UpdateLayout();
         var panel = list.ItemContainerGenerator.ContainerFromItem(row);
         var button = Buttons(panel).First(b => AutomationProperties.GetName(b) == row.AutomationName);
+        var hwnd = new WindowInteropHelper(window).Handle;
+        PlayerNative.GetWindowRect(hwnd, out var before);
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var slot = (Panel)window.FindName("DetailPlayerSlot");
         for (int i = 0; i < 100 && !PlaybackHost.IsActive(window); i++) await Task.Delay(20);
@@ -232,8 +292,12 @@ internal static class DirectWindowTest
                 if (mp.Mute && mp.Time > 1000 && mp.VoutCount > 0)
                 {
                     Console.WriteLine($"PASS WPF selected OK {height}p time={mp.Time} video outputs={mp.VoutCount}");
-                    PlaybackHost.Stop(window);
+                    await CheckPlayerModesAsync(window, view, output);
+                    ((Button)view.FindName("CloseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await Task.Delay(400);
+                    PlayerNative.GetWindowRect(hwnd, out var after);
+                    if (PlaybackHost.IsActive(window) || !before.Equals(after) || !button.IsEnabled)
+                        throw new Exception($"Back did not restore window: {before.Width}x{before.Height} -> {after.Width}x{after.Height}");
                     var info = (TextBlock)window.FindName("QuickWatchInfo");
                     if (StateStore.LastDirect != row.Option.Preference || !info.Text.Contains($"{height}p")
                         || !info.Text.Contains("Как в прошлый раз"))
@@ -245,6 +309,109 @@ internal static class DirectWindowTest
             await Task.Delay(100);
         }
         throw new Exception("No native video output from selected row");
+    }
+
+    private static async Task CheckSourceSwitchAsync(MainWindow window, ItemsControl rows, LoopbackRangeServer? second)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        PlayerNative.GetWindowRect(hwnd, out var before);
+        var row = rows.Items.Cast<OnlineOptionRow>().First(r => r.Option.Height == 720
+            && (second != null || DownloadSources.IsOkVideoFile(new Uri(r.Option.Url))));
+        rows.UpdateLayout();
+        var button = Buttons(rows.ItemContainerGenerator.ContainerFromItem(row)).First(b => AutomationProperties.GetName(b) == row.AutomationName);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var surface = ((IPlaybackShell)window).PlaybackSurface;
+        for (int i = 0; i < 100 && !PlaybackHost.IsActive(window); i++) await Task.Delay(20);
+        var view = surface.Children.OfType<PlayerWindow>().Single();
+        ((Button)view.FindName("MuteButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var output = (VideoView)view.FindName("PlayerView");
+        for (int i = 0; i < 400 && output.MediaPlayer is not { Time: > 380, VoutCount: > 0 }; i++) await Task.Delay(50);
+        if (output.MediaPlayer is not { Time: > 0, VoutCount: > 0 } mp)
+            throw new Exception("No video output from fullscreen fixture");
+        if (second == null)
+        {
+            mp.Time = 30000;
+            for (int i = 0; i < 250 && mp.Time < 30000; i++) await Task.Delay(50);
+            var chrome = (FrameworkElement)view.FindName("ChromeRoot");
+            for (int i = 0; i < 160 && chrome.Opacity > 0; i++) await Task.Delay(50);
+            if (mp.Time < 30000 || chrome.Opacity > 0) throw new Exception($"Seek or autohide failed {mp.Time} {chrome.Opacity}");
+            Console.WriteLine($"PASS controls hidden during playback time={mp.Time}");
+        }
+        mp.SetPause(true);
+        await Task.Delay(150);
+        var pausedAt = mp.Time;
+        await CheckPlayerModesAsync(window, view, output);
+        await Task.Delay(250);
+        ((Button)view.FindName("SourcesButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var list = (StackPanel)view.FindName("SourceList");
+        list.Children.OfType<Button>().First(b => b.Tag is StreamOption { Height: 480 } o && (second != null || DownloadSources.IsOkVideoFile(new Uri(o.Url))))
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 400 && view.LastPlayedSource?.Height != 480; i++) await Task.Delay(50);
+        for (int i = 0; i < 40 && mp.State != LibVLCSharp.Shared.VLCState.Paused; i++) await Task.Delay(50);
+        if (second?.RequestCount == 0 || view.LastPlayedSource?.Height != 480 || !view.IsFullscreen
+            || !ReferenceEquals(mp, output.MediaPlayer) || mp.State != LibVLCSharp.Shared.VLCState.Paused)
+            throw new Exception($"Switch failed requests={second?.RequestCount} height={view.LastPlayedSource?.Height} fs={view.IsFullscreen} state={mp.State}");
+        ((Button)view.FindName("PlayPauseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 300 && (!mp.Mute || mp.Time < pausedAt + 100 || mp.VoutCount == 0); i++) await Task.Delay(40);
+        if (!mp.Mute || mp.Time < pausedAt + 100 || mp.Time > pausedAt + 3500 || mp.VoutCount == 0)
+            throw new Exception($"Resume after switch: mute={mp.Mute}, volume={mp.Volume}, time={mp.Time}, vout={mp.VoutCount}, state={mp.State}");
+        Console.WriteLine($"PASS resume after switch pausedAt={pausedAt} mute={mp.Mute} time={mp.Time} vout={mp.VoutCount}");
+        ((Button)view.FindName("CloseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(200);
+        PlayerNative.GetWindowRect(hwnd, out var after);
+        if (PlaybackHost.IsActive(window) || !before.Equals(after) || !rows.IsEnabled || surface.IsVisible)
+            throw new Exception($"Back did not restore window: {before.Width}x{before.Height} -> {after.Width}x{after.Height}");
+        Console.WriteLine("PASS 720p to 480p switch in fullscreen, back restores card and bounds");
+    }
+
+    private static async Task CheckPlayerModesAsync(MainWindow window, PlayerWindow view, VideoView output)
+    {
+        var native = output.MediaPlayer!;
+        var root = (Grid)window.Content;
+        var full = (Button)view.FindName("FullscreenButton");
+        var icon = (FrameworkElement)view.FindName("FullscreenIcon");
+        var hwnd = new WindowInteropHelper(window).Handle;
+        void CheckMode(bool fullscreen)
+        {
+            window.UpdateLayout();
+            full.UpdateLayout();
+            var center = icon.TranslatePoint(new Point(icon.ActualWidth / 2, icon.ActualHeight / 2), full);
+            var style = PlayerNative.GetWindowLongPtr(hwnd, PlayerNative.GWL_STYLE).ToInt64();
+            if (PlaybackHost.IsFullscreen(window) != fullscreen || view.IsFullscreen != fullscreen
+                || ((style & PlayerNative.WS_OVERLAPPEDWINDOW) == 0) != fullscreen
+                || !ReferenceEquals(native, output.MediaPlayer) || !native.Mute
+                || Math.Abs(view.ActualWidth - root.ActualWidth) > 1 || Math.Abs(view.ActualHeight - root.ActualHeight) > 1
+                || icon.ActualWidth < 16 || Math.Abs(center.X - full.ActualWidth / 2) > 1 || Math.Abs(center.Y - full.ActualHeight / 2) > 1)
+                throw new Exception($"Mode {fullscreen}: player {view.RenderSize}, window {root.RenderSize}, style={style:X}, icon={icon.RenderSize} center={center} button={full.RenderSize}");
+            Console.WriteLine($"PASS fullscreen={fullscreen} {view.RenderSize} icon center={center} button={full.RenderSize}");
+        }
+        void KeyDown(Key key) => window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(window)!, Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+
+        CheckMode(true);
+        KeyDown(Key.Escape);
+        await Task.Delay(160);
+        CheckMode(false);
+        KeyDown(Key.F11);
+        await Task.Delay(160);
+        CheckMode(true);
+        full.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(160);
+        CheckMode(false);
+        full.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(160);
+        CheckMode(true);
+
+        var sources = (Button)view.FindName("SourcesButton");
+        var popup = (Popup)view.FindName("SourcesPopup");
+        var list = (StackPanel)view.FindName("SourceList");
+        sources.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(200);
+        if (!sources.IsVisible || !popup.IsOpen || list.Children.Count < 2)
+            throw new Exception($"Source list not open: {sources.IsVisible} {popup.IsOpen} {list.Children.Count}");
+        KeyDown(Key.Escape);
+        if (popup.IsOpen || !view.IsFullscreen) throw new Exception("Escape must dismiss source menu first");
+        Console.WriteLine("PASS sources, Escape closes popup without leaving fullscreen");
     }
 
     private static IEnumerable<Button> Buttons(DependencyObject parent)
