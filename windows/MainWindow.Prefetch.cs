@@ -337,7 +337,7 @@ public partial class MainWindow
     {
         ct.ThrowIfCancellationRequested();
         Task torrentTask = SearchPrefetchTorrentsAsync(target, ct);
-        Task onlineTask = target.Film.Anime ? PrepareAnimeAsync(target, ct) : Task.CompletedTask;
+        Task onlineTask = target.Film.Anime && !target.Foreground ? PrepareAnimeAsync(target, ct) : Task.CompletedTask;
         await Task.WhenAll(torrentTask, onlineTask).ConfigureAwait(false);
     }
 

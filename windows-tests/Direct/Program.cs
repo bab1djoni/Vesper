@@ -56,7 +56,7 @@ if (args.Contains("--mobile-live"))
     return;
 }
 
-if (!args.Contains("--providers-live") && !args.Contains("--live") && !args.Contains("--ok-ui")
+if (!args.Contains("--anime-ui") && !args.Contains("--providers-live") && !args.Contains("--live") && !args.Contains("--ok-ui")
     && !args.Contains("--archives-ui") && !args.Contains("--site-ui")) return;
 string temp = Path.Combine(Path.GetTempPath(), "vesper-direct-" + Guid.NewGuid().ToString("N"));
 Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", temp);
@@ -65,6 +65,11 @@ try
 {
     Directory.CreateDirectory(temp);
     Core.Initialize();
+    if (args.Contains("--anime-ui"))
+    {
+        await DirectWindowTest.LoadRowsAsync(series with { Anime = true, Episodes = 4 });
+        return;
+    }
     if (args.Contains("--site-ui"))
     {
         await DirectWindowTest.LoadRowsAsync(film with { Id = "zona/movies/offline" }, siteOnly: true);

@@ -13,8 +13,10 @@ internal static class TestProgram
         AnimeVostTests.Register(tests);
         StudioMirTests.Register(tests);
         ServiceTests.Register(tests);
+        AnimeSiteTests.Register(tests);
+        if (live || args.Contains("--live-sites")) AnimeSiteTests.RegisterLive(tests);
         if (live) LiveTests.Register(tests);
-        else Console.WriteLine("Live network checks are opt-in: run with --live");
+        else if (!args.Contains("--live-sites")) Console.WriteLine("Live network checks are opt-in: run with --live");
         int failed = 0;
         foreach ((string name, Func<Task> run) in tests)
         {

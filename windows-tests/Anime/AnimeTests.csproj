@@ -14,6 +14,8 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <Compile Include="..\..\windows\Models.cs" Link="Models.cs" />
+    <Compile Include="..\..\windows\Downloads\DownloadHttp.cs" Link="Downloads\DownloadHttp.cs" />
+    <Compile Include="..\..\windows\Downloads\DownloadSources.cs" Link="Downloads\DownloadSources.cs" />
     <Compile Include="..\..\windows\Anime\*.cs" LinkBase="Anime" />
   </ItemGroup>
 

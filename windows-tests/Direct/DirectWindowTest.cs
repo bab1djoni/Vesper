@@ -32,6 +32,12 @@ internal static class DirectWindowTest
                 {
                     try
                     {
+                        if (film.Anime)
+                        {
+                            await AnimeWindowTest.RunAsync(window, film);
+                            done.TrySetResult([]);
+                            return;
+                        }
                         var clip = siteOnly ? new[] { "init.mp4", "seg0.m4s", "seg1.m4s" }
                             .SelectMany(file => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", file))).ToArray() : null;
                         using var first = clip == null ? null : new LoopbackRangeServer(clip, "video/mp4", "first.mp4");

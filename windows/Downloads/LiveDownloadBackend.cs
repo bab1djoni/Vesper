@@ -16,7 +16,7 @@ internal sealed class LiveDownloadBackend : DownloadBackend
 
     internal override async Task<StreamOption> RefreshOnlineAsync(StreamOption selected, CancellationToken ct)
     {
-        try { return await DirectStreams.Default.RefreshAsync(selected, ct).ConfigureAwait(false); }
+        try { return await DirectStreams.Default.RefreshAsync(selected, ct, SegmentedTransport.UserAgent).ConfigureAwait(false); }
         catch (CinemaPlayback.PageUnavailableException ex) { throw new DownloadException(ex.Message); }
     }
 

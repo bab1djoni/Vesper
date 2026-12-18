@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Vesper;
 
-/// <summary>Small dependency-free HTML tree used only for StudioMir pages and search cards.</summary>
+/// <summary>Small dependency-free HTML tree for anime release pages and search cards.</summary>
 internal sealed class HtmlNode
 {
     private static readonly HashSet<string> VoidTags = new(StringComparer.OrdinalIgnoreCase)
@@ -309,6 +309,7 @@ internal sealed class HtmlDocument
                 continue;
             }
             node.ContentStart = i;
+            if (stack.Count >= 128) throw new InvalidDataException("Слишком глубокая вложенность HTML");
             stack.Add(node);
         }
 
