@@ -57,6 +57,7 @@ public sealed record StreamOption(
     string Studio = "")
 {
     internal VideoSource? Source { get; init; }
+    internal string? AniDubMaster { get; init; }
     internal string? Preference => Source is null ? null : $"{Source.Provider}|{Height}|{Studio}";
     internal string RuntimeWarning => Source is { RuntimeRank: 2 } s
         ? $"{(s.DurationSeconds + 30) / 60} мин вместо {s.Request.Minutes} мин" : "";

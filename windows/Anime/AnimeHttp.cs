@@ -40,7 +40,8 @@ internal static class AnimeHttp
         string? form,
         string accept,
         int maxBytes,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? userAgent = null)
     {
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("https://", StringComparison.Ordinal))
@@ -52,6 +53,7 @@ internal static class AnimeHttp
         try
         {
             using HttpRequestMessage request = new(method, url);
+            if (userAgent != null) request.Headers.UserAgent.ParseAdd(userAgent);
             request.Headers.TryAddWithoutValidation("Accept", accept);
             request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
             if (method == HttpMethod.Post)

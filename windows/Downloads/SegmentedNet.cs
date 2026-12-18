@@ -195,6 +195,7 @@ internal sealed class SegmentedHttpException(int status) : IOException("HLS requ
 
 internal sealed class SegmentedTransport : IDisposable
 {
+    internal const string UserAgent = "Vesper/1.8.6 Windows";
     private const int PlaylistTimeoutSeconds = 12;
     private const int SegmentTimeoutSeconds = 120;
     private const int DnsTimeoutSeconds = 4;
@@ -224,7 +225,7 @@ internal sealed class SegmentedTransport : IDisposable
                 ConnectCallback = ConnectAsync
             };
             _client = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
-            _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/1.8.6 Windows");
+            _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
         }
     }
 
@@ -407,7 +408,7 @@ internal sealed class SegmentedTransport : IDisposable
                 using HttpRequestMessage request = new(HttpMethod.Get, current);
                 request.Headers.TryAddWithoutValidation("Accept", "*/*");
                 request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
-                request.Headers.TryAddWithoutValidation("User-Agent", "Vesper/1.8.6 Windows");
+                request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
                 response = await SendCoreAsync(request, timeout.Token, ct).ConfigureAwait(false);
                 int status = (int)response.StatusCode;
                 if (status is 301 or 302 or 303 or 307 or 308)

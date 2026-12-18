@@ -108,9 +108,15 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSourc
 
     // Refresh only the exact selected publication, voice and resolution. A failed
     // refresh must never silently pick another episode or another translation.
-    internal async Task<StreamOption> RefreshAsync(StreamOption selected, CancellationToken ct)
+    internal async Task<StreamOption> RefreshAsync(StreamOption selected, CancellationToken ct,
+        string userAgent = DownloadHttp.UserAgent)
     {
         ct.ThrowIfCancellationRequested();
+        if (selected.AniDubMaster != null)
+        {
+            return await AnimeService.PrepareAniDubAsync(selected, userAgent, ct).ConfigureAwait(false)
+                ?? throw new CinemaPlayback.PageUnavailableException("AniDUB не отвечает. Повторите попытку или выберите другой источник.");
+        }
         if (selected.Source is not { } source ||
             Environment.TickCount64 - selected.ResolvedAt < TimeSpan.FromMinutes(5).TotalMilliseconds)
             return selected;

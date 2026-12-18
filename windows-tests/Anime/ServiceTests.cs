@@ -25,8 +25,8 @@ internal static class ServiceTests
         Check.Empty(await AnimeService.ResolveAsync(series, 100000, "aniliberty", CancellationToken.None));
         Check.Empty(await AnimeService.ResolveAsync(movie, 1, "aniliberty", CancellationToken.None));
         Check.Empty(await AnimeService.ResolveAsync(movie, -1, "animevost", CancellationToken.None));
-        Check.Empty(await AnimeService.ResolveAsync(movie, 0, "tsm", CancellationToken.None));
-        Check.Empty(await AnimeService.ResolveAsync(movie, 0, "tsm", CancellationToken.None));
+        foreach (string provider in new[] { "tsm", "sameband", "animedia" })
+            Check.Empty(await AnimeService.ResolveAsync(movie, 0, provider, CancellationToken.None));
     }
 
     private static async Task CancellationAsync()

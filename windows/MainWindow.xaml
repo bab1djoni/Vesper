@@ -1082,7 +1082,7 @@
                                             </StackPanel>
                                             <!-- Онлайн -->
                                             <StackPanel x:Name="OnlinePanel" Visibility="Collapsed">
-                                                <StackPanel x:Name="ProviderSection" Margin="0,0,0,14">
+                                                <StackPanel x:Name="ProviderSection" Visibility="Collapsed" Margin="0,0,0,14">
                                                     <TextBlock Text="Источник" Style="{StaticResource LabelStyle}" Margin="0,0,0,8" />
                                                     <WrapPanel x:Name="ProviderPanel">
                                                         <RadioButton x:Name="ProviderAniLiberty" Content="AniLiberty" Tag="aniliberty" GroupName="Providers"
@@ -1092,6 +1092,12 @@
                                                         <RadioButton x:Name="ProviderTsm" Content="TSM" Tag="tsm" GroupName="Providers"
                                                                      Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked"
                                                                      ToolTip="StudioMir (TSM) — только для сериалов" />
+                                                        <RadioButton Content="AniMedia" Tag="animedia" GroupName="Providers"
+                                                                     Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
+                                                        <RadioButton Content="SameBand" Tag="sameband" GroupName="Providers"
+                                                                     ToolTip="Студийная Банда" Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
+                                                        <RadioButton Content="AniDUB" Tag="anidub" GroupName="Providers"
+                                                                     Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
                                                     </WrapPanel>
                                                 </StackPanel>
 
@@ -1129,7 +1135,7 @@
                                                 </StackPanel>
 
                                                 <StackPanel x:Name="OnlineEmptyPanel" Visibility="Collapsed" Margin="0,4,0,4">
-                                                    <TextBlock x:Name="OnlineEmptyTitle" Text="У выбранного провайдера нет вариантов для этой серии." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
+                                                    <TextBlock x:Name="OnlineEmptyTitle" Text="Нет доступных источников." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
                                                     <TextBlock x:Name="OnlineEmptyHint" Style="{StaticResource CaptionStyle}" Margin="0,4,0,10"
                                                                Text="Попробуйте другого провайдера, другую серию или иной источник." TextWrapping="Wrap" />
                                                     <WrapPanel>
