@@ -96,7 +96,7 @@ if (-not (Test-Path -LiteralPath $outputDir)) {
 }
 
 $savedEnvironment = @{}
-foreach ($name in @('CGO_ENABLED', 'GOOS', 'GOARCH', 'GOTOOLCHAIN', 'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE')) {
+foreach ($name in @('CGO_ENABLED', 'CGO_LDFLAGS', 'GOOS', 'GOARCH', 'GOTOOLCHAIN', 'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE')) {
     $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -131,8 +131,9 @@ try {
     }
 
     if (-not $SkipEngine) {
-        Write-Host '[2/3] Сборка torrent-движка (go build, windows/amd64)…'
-        $env:CGO_ENABLED = '0'
+        Write-Host '[2/3] Сборка torrent-движка (Rust и Go, windows/amd64)…'
+        $env:CGO_ENABLED = '1'
+        $env:CGO_LDFLAGS = & (Join-Path $engineDir 'build-rust.ps1')
         $env:GOOS = 'windows'
         $env:GOARCH = 'amd64'
         $env:GOTOOLCHAIN = 'local'

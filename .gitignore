@@ -23,3 +23,4 @@ local.properties
 private-signing/
 node_modules/
 app/src/androidTest/assets/fixture.mp4
+engine/torrent/target/

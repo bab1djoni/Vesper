@@ -1,0 +1,250 @@
+use sha1::{Digest, Sha1};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    io::{self, Read, Seek, SeekFrom, Write},
+    ops::Range,
+};
+
+pub const BLOCK: usize = 16 * 1024;
+const CACHE: usize = 128 << 20;
+const UNVERIFIED: usize = 32 << 20;
+const AHEAD: usize = 12 << 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub piece: usize,
+    pub begin: usize,
+    pub len: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Free,
+    Requested(u64),
+    Received,
+}
+
+struct Partial {
+    data: Vec<u8>,
+    blocks: Vec<Status>,
+    missing: usize,
+}
+
+impl Partial {
+    fn new(size: usize) -> Self {
+        let missing = size.div_ceil(BLOCK);
+        Self {
+            data: vec![0; size],
+            blocks: vec![Status::Free; missing],
+            missing,
+        }
+    }
+}
+
+struct Cache {
+    file: File,
+    slots: HashMap<usize, (u64, u64)>,
+    tick: u64,
+    stride: usize,
+    capacity: usize,
+}
+
+impl Cache {
+    fn new(stride: usize, limit: usize) -> io::Result<Self> {
+        Ok(Self {
+            file: tempfile::tempfile_in(".")?,
+            slots: HashMap::new(),
+            tick: 0,
+            stride,
+            capacity: limit / stride,
+        })
+    }
+
+    fn put(&mut self, piece: usize, data: &[u8]) -> io::Result<()> {
+        let base = if self.slots.len() == self.capacity {
+            let victim = *self.slots.iter().min_by_key(|(_, (_, age))| age).unwrap().0;
+            self.slots.remove(&victim).unwrap().0
+        } else {
+            (self.slots.len() * self.stride) as u64
+        };
+        self.file.seek(SeekFrom::Start(base))?;
+        self.file.write_all(data)?;
+        self.tick += 1;
+        self.slots.insert(piece, (base, self.tick));
+        Ok(())
+    }
+
+    fn read(&mut self, piece: usize, offset: usize, out: &mut [u8]) -> io::Result<bool> {
+        let Some((base, age)) = self.slots.get_mut(&piece) else {
+            return Ok(false);
+        };
+        self.tick += 1;
+        *age = self.tick;
+        self.file.seek(SeekFrom::Start(*base + offset as u64))?;
+        self.file.read_exact(out)?;
+        Ok(true)
+    }
+}
+
+pub struct Window {
+    size: u64,
+    stride: usize,
+    hashes: Vec<u8>,
+    wanted: Range<usize>,
+    partial: BTreeMap<usize, Partial>,
+    cache: Cache,
+    failed: bool,
+}
+
+impl Window {
+    pub fn new(size: u64, stride: usize, hashes: &[u8]) -> io::Result<Self> {
+        if !(BLOCK..=UNVERIFIED).contains(&stride)
+            || size == 0
+            || size.div_ceil(stride as u64) > 300_000
+            || hashes.len() != size.div_ceil(stride as u64) as usize * 20
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Self {
+            size,
+            stride,
+            hashes: hashes.to_vec(),
+            wanted: 0..0,
+            partial: BTreeMap::new(),
+            cache: Cache::new(stride, CACHE)?,
+            failed: false,
+        })
+    }
+
+    fn piece_size(&self, index: usize) -> usize {
+        (self.size - index as u64 * self.stride as u64).min(self.stride as u64) as usize
+    }
+
+    pub fn focus(&mut self, offset: u64, end: u64) -> bool {
+        let first = (offset / self.stride as u64) as usize;
+        let last = end.min(offset + AHEAD as u64).div_ceil(self.stride as u64) as usize;
+        let wanted = first..last.min(first + UNVERIFIED / self.stride);
+        if self.wanted == wanted {
+            return false;
+        }
+        self.partial.retain(|i, _| wanted.contains(i));
+        self.wanted = wanted;
+        true
+    }
+
+    pub fn read(&mut self, offset: u64, out: &mut [u8]) -> io::Result<usize> {
+        if self.failed {
+            return Err(io::ErrorKind::Other.into());
+        }
+        let piece = (offset / self.stride as u64) as usize;
+        let start = (offset % self.stride as u64) as usize;
+        let n = out.len().min(self.piece_size(piece) - start);
+        Ok(if self.cache.read(piece, start, &mut out[..n])? {
+            n
+        } else {
+            0
+        })
+    }
+
+    pub fn claim(&mut self, peer: u64, has: impl Fn(usize) -> bool) -> Option<Request> {
+        for piece in self.wanted.clone() {
+            if self.cache.slots.contains_key(&piece) || !has(piece) {
+                continue;
+            }
+            let size = self.piece_size(piece);
+            let part = self
+                .partial
+                .entry(piece)
+                .or_insert_with(|| Partial::new(size));
+            if let Some(i) = part.blocks.iter().position(|s| *s == Status::Free) {
+                part.blocks[i] = Status::Requested(peer);
+                let begin = i * BLOCK;
+                return Some(Request {
+                    piece,
+                    begin,
+                    len: BLOCK.min(size - begin),
+                });
+            }
+        }
+        None
+    }
+
+    pub fn pending(&self, peer: u64, r: Request) -> bool {
+        self.partial
+            .get(&r.piece)
+            .is_some_and(|p| p.blocks[r.begin / BLOCK] == Status::Requested(peer))
+    }
+
+    pub fn release(&mut self, peer: u64) {
+        for part in self.partial.values_mut() {
+            for status in &mut part.blocks {
+                if *status == Status::Requested(peer) {
+                    *status = Status::Free
+                }
+            }
+        }
+    }
+
+    pub fn accept(&mut self, peer: u64, r: Request, bytes: &[u8]) -> io::Result<bool> {
+        if !self.pending(peer, r) {
+            return Ok(false);
+        }
+        if bytes.len() != r.len {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let part = self.partial.get_mut(&r.piece).unwrap();
+        part.data[r.begin..r.begin + r.len].copy_from_slice(bytes);
+        part.blocks[r.begin / BLOCK] = Status::Received;
+        part.missing -= 1;
+        if part.missing != 0 {
+            return Ok(false);
+        }
+        let data = self.partial.remove(&r.piece).unwrap().data;
+        if Sha1::digest(&data)[..] != self.hashes[r.piece * 20..r.piece * 20 + 20] {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if let Err(e) = self.cache.put(r.piece, &data) {
+            self.failed = true;
+            return Err(e);
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_scratch_and_eviction() {
+        let mut c = Cache::new(BLOCK, BLOCK * 4).unwrap();
+        for i in 0..48 {
+            c.put(i, &vec![i as u8; BLOCK]).unwrap();
+        }
+        assert_eq!(c.file.metadata().unwrap().len(), 4 * BLOCK as u64);
+        let mut b = [0];
+        assert!(!c.read(0, 0, &mut b).unwrap());
+        assert!(c.read(47, BLOCK - 1, &mut b).unwrap());
+        assert_eq!(b, [47]);
+    }
+
+    #[test]
+    fn corrupt_or_stale_blocks_never_reach_the_player() {
+        let data = vec![7; BLOCK];
+        let hash = Sha1::digest(&data);
+        let mut w = Window::new(2 * BLOCK as u64, BLOCK, &hash.repeat(2)).unwrap();
+        w.focus(0, BLOCK as u64);
+        let req = w.claim(1, |_| true).unwrap();
+        assert!(w.accept(1, req, &vec![3; BLOCK]).is_err());
+        assert_eq!(w.read(0, &mut [0]).unwrap(), 0);
+        let retry = w.claim(2, |_| true).unwrap();
+        w.focus(BLOCK as u64, 2 * BLOCK as u64);
+        assert!(!w.accept(2, retry, &data).unwrap());
+        let next = w.claim(3, |_| true).unwrap();
+        assert_eq!(next.piece, 1);
+        w.release(3);
+        assert_eq!(w.claim(4, |_| true), Some(next));
+        assert!(w.accept(4, next, &data).unwrap());
+        assert_eq!(w.read(BLOCK as u64, &mut [0]).unwrap(), 1);
+    }
+}
