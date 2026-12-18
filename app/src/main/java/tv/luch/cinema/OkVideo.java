@@ -37,6 +37,8 @@ final class OkVideo {
         String[] cards=http.get("https://ok.ru/video/search?st.v.sq="+encode(q)).split("tsid=\"movie-card\"",25);
         List<Option> out=new ArrayList<>();
         Set<String> done=new HashSet<>(),ids=new HashSet<>();
+        record Candidate(String key,String voice,int seconds){}
+        List<Candidate> candidates=new ArrayList<>();
         for(int i=1;i<Math.min(24,cards.length);i++){
             Document card=Jsoup.parseBodyFragment("<div "+cards[i]);
             Element title=card.selectFirst("h3.video_search_result_name[title]");
@@ -47,9 +49,16 @@ final class OkVideo {
             int seconds=0;
             for(String part:clock.split(":"))seconds=seconds*60+Integer.parseInt(part);
             String raw=title.attr("title"),voice=voice(raw);
-            if(!matches(t,raw,seconds)||done.contains(voice)||!ids.add(id.group(1)))continue;
+            if(!matches(t,raw,seconds))continue;
+            candidates.add(new Candidate(id.group(1),voice,seconds));
+        }
+        Collections.sort(candidates,Comparator.comparingInt(c->runtimeRank(t,c.seconds())));
+        for(Candidate c:candidates){
+            String voice=c.voice(),key=c.key();
+            int seconds=c.seconds();
+            if(done.contains(voice)||!ids.add(key))continue;
             try{
-                List<Option> rows=extract(t,id.group(1),seconds,voice,http);
+                List<Option> rows=extract(t,key,seconds,voice,http);
                 if(!rows.isEmpty()){out.addAll(rows);done.add(voice);}
             }catch(java.io.IOException|JSONException ignored){}
             if(ids.size()>=3)break;
@@ -57,6 +66,9 @@ final class OkVideo {
         return out;
     }
     static List<Option> extract(StreamTarget t,String id,int seconds,String voice,VideoHttp http)throws Exception{
+        return extract(t,id,seconds,voice,http,true);
+    }
+    private static List<Option> extract(StreamTarget t,String id,int seconds,String voice,VideoHttp http,boolean retry)throws Exception{
         Document doc=Jsoup.parse(http.get("https://ok.ru/video/"+id));
         List<Option> out=new ArrayList<>();
         for(Element el:doc.select("[data-options]")){
@@ -74,7 +86,12 @@ final class OkVideo {
                 ||movie.optBoolean("isClip")||movie.optBoolean("isPaid")||seconds>0&&Math.abs(duration-seconds)>5
                 ||!matches(t,title,duration)||!voice.isEmpty()&&!voice.equalsIgnoreCase(voice(title))
                 ||!allowed(master,CDN)||!java.net.URI.create(master).getPath().endsWith(".m3u8"))return out;
-            Map<String,Integer> heights=heights(http.get(master));
+            Map<String,Integer> heights;
+            try{heights=heights(http.get(master));}
+            catch(VideoHttp.StatusException e){
+                if(retry&&(e.code==400||e.code==410))return extract(t,id,seconds,voice,http,false);
+                throw e;
+            }
             JSONArray files=data.getJSONArray("videos");
             for(int i=0;i<Math.min(10,files.length());i++){
                 JSONObject file=files.optJSONObject(i);
@@ -84,7 +101,7 @@ final class OkVideo {
                 if(h==null||!allowed(url,CDN)||!url.matches("https://[^/]+/\\?.+")
                     ||!url.matches(".*[?&]id=\\d+(&.*)?")||!url.matches(".*[?&]expires=\\d+(&.*)?")
                     ||!url.matches(".*[?&]sig=[^&]+(&.*)?"))continue;
-                try{if(http.mp4(url,0))out.add(new Option(Provider.OK,id,voice(title),h,url));}
+                try{if(http.mp4(url,0))out.add(new Option(Provider.OK,id,voice(title),h,url,duration));}
                 catch(java.io.IOException ignored){}
             }
             break;

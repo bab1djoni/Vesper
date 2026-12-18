@@ -28,7 +28,7 @@ final class SameBand {
     private static String fetch(String path)throws IOException{
         HttpURLConnection c=(HttpURLConnection)new URL(SITE+path.replace(" ","%20")).openConnection();
         c.setConnectTimeout(3000);c.setReadTimeout(5000);c.setInstanceFollowRedirects(false);
-        c.setUseCaches(false);c.setRequestProperty("User-Agent","VesperTV/1.8 Android TV");
+        c.setUseCaches(false);c.setRequestProperty("User-Agent","VesperTV/"+BuildConfig.VERSION_NAME+" Android TV");
         try{
             if(c.getResponseCode()!=200)throw new IOException();
             return new String(Luch.read(c.getInputStream(),524288),StandardCharsets.UTF_8);

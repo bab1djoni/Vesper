@@ -17,6 +17,7 @@ public sealed record Film(
     int Shiki = 0,
     int Liberty = 0)
 {
+    public int Minutes { get; init; }
     public string[] Genres { get; init; } = Array.Empty<string>();
     public string[] Countries { get; init; } = Array.Empty<string>();
 }
@@ -25,6 +26,7 @@ public sealed record Film(
 internal sealed record VideoRequest(string FilmId, string Title, string Original, int Year, int Season, int Episode)
 {
     internal bool Series => Season > 0;
+    internal int Minutes { get; init; }
     internal string Poster { get; init; } = "";
 
     internal static VideoRequest From(Film film, int season, int episode)
@@ -34,13 +36,18 @@ internal sealed record VideoRequest(string FilmId, string Title, string Original
         if (film.Series && (season is < 1 or > 999 || episode is < 1 or > 99999))
             throw new ArgumentException("Выберите сезон и серию.");
         return new(film.Id, film.Title, film.Original, film.Year, film.Series ? season : 0, film.Series ? episode : 0)
-            { Poster = film.Poster };
+            { Poster = film.Poster, Minutes = film.Minutes };
     }
 }
 
 /// <summary>Запись каталога источников. Ключ публикации не содержит временную ссылку на поток.</summary>
 internal sealed record VideoSource(VideoRequest Request, string Provider, string Key,
-    string Voice, int DurationSeconds, string Channel = "");
+    string Voice, int DurationSeconds, string Channel = "")
+{
+    internal int RuntimeRank => Request.Series || Request.Minutes <= 0 ? 0
+        : DurationSeconds <= 0 ? 1
+        : Math.Abs(DurationSeconds - Request.Minutes * 60L) > Math.Max(900L, Request.Minutes * 12L) ? 2 : 0;
+}
 
 /// <summary>Вариант онлайн-воспроизведения (озвучка, качество, плеер).</summary>
 public sealed record StreamOption(
@@ -50,6 +57,9 @@ public sealed record StreamOption(
     string Studio = "")
 {
     internal VideoSource? Source { get; init; }
+    internal string? Preference => Source is null ? null : $"{Source.Provider}|{Height}|{Studio}";
+    internal string RuntimeWarning => Source is { RuntimeRank: 2 } s
+        ? $"{(s.DurationSeconds + 30) / 60} мин вместо {s.Request.Minutes} мин" : "";
     internal long ResolvedAt { get; init; }
 }
 

@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace Vesper;
@@ -116,7 +120,55 @@ public partial class MainWindow
             return;
         }
         AppTheme.Apply(theme);
+        ApplyWindowTheme();
     }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyWindowTheme();
+    }
+
+    private void ApplyWindowTheme()
+    {
+        var panel = (SolidColorBrush)FindResource("PanelBrush");
+        var visual = new DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            drawing.DrawRoundedRectangle(panel, null, new Rect(0, 0, 96, 96), 23, 23);
+            drawing.PushTransform(new TranslateTransform(11, 17));
+            foreach (System.Windows.Shapes.Path path in ((Canvas)LogoMark.Child).Children)
+                drawing.DrawGeometry(path.Fill, null, path.Data);
+            drawing.Pop();
+        }
+        var icon = new RenderTargetBitmap(96, 96, 96, 96, PixelFormats.Pbgra32);
+        icon.Render(visual);
+        icon.Freeze();
+        Icon = icon;
+
+        if (SystemParameters.HighContrast || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
+            return;
+
+        var handle = new WindowInteropHelper(this).Handle;
+        const int darkMode = 20, captionColor = 35, textColor = 36;
+        int enabled = 1;
+        if (DwmSetWindowAttribute(handle, darkMode, ref enabled, sizeof(int)) < 0)
+            DwmSetWindowAttribute(handle, 19, ref enabled, sizeof(int));
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            SetColor(captionColor, panel.Color);
+            SetColor(textColor, ((SolidColorBrush)FindResource("PaperBrush")).Color);
+        }
+
+        void SetColor(int attribute, Color color)
+        {
+            int rgb = color.R | color.G << 8 | color.B << 16;
+            DwmSetWindowAttribute(handle, attribute, ref rgb, sizeof(int));
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     private async void SettingsChooseDirectory_Click(object sender, RoutedEventArgs e)
     {

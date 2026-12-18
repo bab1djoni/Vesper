@@ -44,12 +44,29 @@ final class DirectVideo {
             };
         }
     }
+    static int runtimeRank(StreamTarget t,int seconds){
+        if(t.episode!=0||t.film.minutes<=0)return 0;
+        if(seconds<=0)return 1;
+        long expected=t.film.minutes*60L;
+        return Math.abs(seconds-expected)>Math.max(900,expected/5)?2:0;
+    }
     static final class Option {
         final Provider provider;
         final String key,voice,url;
-        final int height;
+        final int height,seconds;
         Option(Provider provider,String key,String voice,int height,String url){
+            this(provider,key,voice,height,url,0);
+        }
+        Option(Provider provider,String key,String voice,int height,String url,int seconds){
+            this.seconds=seconds;
             this.provider=provider;this.key=key;this.voice=voice;this.height=height;this.url=url;
+        }
+        int tier(){
+            return height>=1800?2160:height>=1260?1440:height>=900?1080:height>=600?720:height>=420?480:height>=300?360:height>=200?240:144;
+        }
+        String preference(){return provider.name()+"|"+height+"|"+voice;}
+        String display(StreamTarget t){
+            return label()+(runtimeRank(t,seconds)==2?" · "+(seconds+30)/60+" мин (другая длительность)":"");
         }
         String label(){
             return provider.label+" · "+height+"p"+(voice.isEmpty()?"":" · "+voice);

@@ -45,6 +45,10 @@ public class AnimeCatalogTest {
         assertEquals("Death Note",CinemaWeb.original(f));
         assertEquals("https://shikimori.io/system/animes/original/1535.jpg",f.poster);
         assertTrue(CoverCache.publicImage(f.poster));
+        String path="/uploads/poster/animes/1535/main_alt-5e0687e9cc73c52696a235efdb7cb75e.jpeg";
+        JSONObject updated=death().put("image",new JSONObject().put("original",path));
+        assertTrue(CoverCache.publicImage(AnimeCatalog.parseTitle(updated).poster));
+        assertEquals("",AnimeCatalog.parseTitle(updated.put("id",999)).poster);
         assertEquals("",AnimeCatalog.parseTitle(death().put("image",new JSONObject().put("original","https://other.invalid/img.jpg"))).poster);
         assertNull(AnimeCatalog.parseTitle(death().put("status","anons")));
         assertNull(AnimeCatalog.parseTitle(death().put("rating","rx")));

@@ -17,6 +17,10 @@ public final class Watch extends Stage {
     static final String PARENT="parent";
     PlayerView surface;
     ExoPlayer player;
+    private final String playbackSession=UUID.randomUUID().toString();
+    void setVideo(MediaItem item,long at){
+        player.setMediaSource(app.rewind.source(item,direct(),playbackSession),at);
+    }
     FrameLayout overlay;
     TextView status;
     Transport controls;
@@ -72,19 +76,19 @@ public final class Watch extends Stage {
         source=new Source(item.url,item.label(),item.height,-1);
         getIntent().putExtra("source",item.url).putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label()).putExtra("hls",
             item.provider==DirectVideo.Provider.RUTUBE||item.provider==DirectVideo.Provider.MOSFILM);
-        player.setMediaItem(videoItem(),position);
+        setVideo(videoItem(),position);
         player.prepare();
     }
     private void restoreVideo(){
         setIntent(previousVideo);
         previousVideo=null;
         source=new Source(getIntent().getStringExtra("source"),getIntent().getStringExtra("videoLabel"),0,-1);
-        player.setMediaItem(videoItem(),previousPosition);
+        setVideo(videoItem(),previousPosition);
         player.prepare();
         message("Вариант недоступен. Возвращаемся к предыдущему видео.");
     }
     void refreshVideos(){
-        setResult(RESULT_OK,new Intent().putExtra("film",film).putExtra("key",id).putExtra("providers",true));
+        setResult(RESULT_OK,new Intent().putExtra("film",film).putExtra("key",id).putExtra("providers",true).putExtra("reuse",!direct()));
         finish();
     }
     private List<Source> published=Collections.emptyList();
@@ -322,7 +326,7 @@ public final class Watch extends Stage {
         status.setText("Открываем фильм\u2003"+item.label);
         MediaItem media=new MediaItem.Builder().setUri(item.uri)
             .setMimeType(item.label.endsWith("HLS")?MimeTypes.APPLICATION_M3U8:MimeTypes.VIDEO_MP4).build();
-        player.setMediaItem(media,Math.max(0,at));
+        setVideo(media,Math.max(0,at));
         player.prepare();
     }
     private static int httpCode(PlaybackException ex){
@@ -350,7 +354,7 @@ public final class Watch extends Stage {
         boolean play=player.getPlayWhenReady();
         MediaItem.Builder item=new MediaItem.Builder().setUri(Uri.parse(alternative.uri));
         if(online.progressive())item.setMimeType(MimeTypes.VIDEO_MP4);
-        player.setMediaItem(item.build(),at);
+        setVideo(item.build(),at);
         player.prepare();
         player.setPlayWhenReady(play);
         session.position=at;
@@ -371,17 +375,10 @@ public final class Watch extends Stage {
         animeFallbackSource=null;
         try {
             ExoPlayer.Builder builder=new ExoPlayer.Builder(this);
-            if(direct()){
-                androidx.media3.datasource.DefaultHttpDataSource.Factory http=
-                    new androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(VideoHttp.AGENT);
-                builder.setMediaSourceFactory(new DefaultMediaSourceFactory(http));
-            }
             checkingAudio=russianAudioOnly();
             if(checkingAudio)builder.setTrackSelector(new RussianAudio.Selector(this,session.selection,getIntent().getStringExtra("studio")));
             builder.setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000);
-            builder.setLoadControl(new DefaultLoadControl.Builder()
-              .setBufferDurationsMs(12000,33000,1000,2200).setTargetBufferBytes(32*1024*1024)
-              .setPrioritizeTimeOverSizeThresholds(false).build());
+            builder.setLoadControl(app.rewind.buffers());
             player=builder.build();surface.setPlayer(player);
             player.addAnalyticsListener(new androidx.media3.exoplayer.analytics.PlaybackStatsListener(false,
                 (event,stats)->android.util.Log.i("VesperPlayback","native joinMs="+stats.totalValidJoinTimeMs+
@@ -412,6 +409,14 @@ public final class Watch extends Stage {
                 }
                 @Override public void onIsPlayingChanged(boolean playing){
                     if(valid(run)&&playing&&release!=null)remoteStarted=true;
+                    if(valid(run)&&playing&&direct()&&app.video!=null&&app.video.target.key.equals(id)){
+                        for(DirectVideo.Option item:app.video.options)
+                            if(item.identity().equals(getIntent().getStringExtra("videoKey"))){
+                                app.video.saved=item.preference();
+                                app.prefs.edit().putString("lastDirect",app.video.saved).apply();
+                                break;
+                            }
+                    }
                     if(valid(run)&&controls!=null)controls.updateStatus();
                 }
                 @Override public void onPlaybackStateChanged(int state){
@@ -454,14 +459,14 @@ public final class Watch extends Stage {
             });
             if(release!=null){
                 if(remote==null||remoteSession==null){error("Не удалось открыть раздачу.");return;}
-                player.setMediaSource(new ProgressiveMediaSource.Factory(remote.factory())
+                player.setMediaSource(new ProgressiveMediaSource.Factory(app.rewind.wrap(remote.factory(),playbackSession))
                     .createMediaSource(MediaItem.fromUri(remote.uri(remoteSession))));
             }else if(!published.isEmpty()){
                 long at=session.startAt(start,app.pos(id));
                 selectPublished(at);
                 return;
             }else{
-                player.setMediaItem(videoItem());
+                setVideo(videoItem(),C.TIME_UNSET);
             }
             long pos=session.startAt(start,release==null?app.pos(id):app.streamPos(id,release));
             if(pos>0)player.seekTo(pos);
@@ -513,6 +518,10 @@ public final class Watch extends Stage {
             btn(root,"Назад",BACK,null,670,333,135,this::finish);
         }else if(direct()){
             focus(btn(root,"Сменить источник",TUNE,null,49,333,220,this::refreshVideos));
+            btn(root,"Повторить",AGAIN,null,281,333,153,this::begin);
+            btn(root,"Назад",BACK,null,446,333,130,this::finish);
+        }else if("legacy".equals(getIntent().getStringExtra("route"))||"published".equals(getIntent().getStringExtra("route"))){
+            focus(btn(root,"Другие источники",TUNE,null,49,333,220,this::refreshVideos));
             btn(root,"Повторить",AGAIN,null,281,333,153,this::begin);
             btn(root,"Назад",BACK,null,446,333,130,this::finish);
         }else if(source.uri.startsWith("content:")){

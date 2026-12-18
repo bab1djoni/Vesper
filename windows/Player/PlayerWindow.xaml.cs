@@ -60,6 +60,8 @@ public partial class PlayerWindow : UserControl
     private LibVLC? _libVlc;
     private VlcMediaPlayer? _player;
     private Media? _media;
+    private readonly CancellationTokenSource _opening = new();
+    private RewindSession? _rewind;
     private Window? _overlayWindow;
     private Window? _hostWindow;
     private HwndSource? _overlaySource;
@@ -335,7 +337,7 @@ public partial class PlayerWindow : UserControl
         RefreshUiState();
     }
 
-    private void PlayerWindow_Loaded(object sender, RoutedEventArgs e)
+    private async void PlayerWindow_Loaded(object sender, RoutedEventArgs e)
     {
         if (_loaded || _closing)
             return;
@@ -359,6 +361,17 @@ public partial class PlayerWindow : UserControl
                 return;
             }
 
+            var info = PlayerMedia.Resolve(_source.Url);
+            if (info.Kind is PlayerSourceKind.Http or PlayerSourceKind.Hls)
+            {
+                var session = await RewindSession.TryOpenAsync(info, _opening.Token);
+                if (_closing || _disposed)
+                {
+                    if (session != null) await session.DisposeAsync();
+                    return;
+                }
+                _rewind = session;
+            }
             StartPlaybackOnUi(_startMs);
         }
         catch (Exception ex)
@@ -708,8 +721,18 @@ public partial class PlayerWindow : UserControl
             return;
 
         SaveProgress(force: true);
+        if (RetryWithoutCache()) return;
         ShowError(ErrorTitleForKind(_sourceKind), ErrorTextForKind(_sourceKind));
     });
+
+    private bool RetryWithoutCache()
+    {
+        if (_rewind is not { } cache) return false;
+        _rewind = null;
+        _ = cache.DisposeAsync();
+        _ = RestartPlaybackAsync(Math.Max(_positionMs, _pendingResumeMs));
+        return true;
+    }
 
     private void OnPlayerBuffering(object? sender, MediaPlayerBufferingEventArgs e)
     {
@@ -777,7 +800,7 @@ public partial class PlayerWindow : UserControl
         try
         {
             var options = PlayerMedia.BuildMediaOptions(info.Kind, fromMs);
-            var media = new Media(libVlc, info.Location, FromType.FromLocation, options);
+            var media = new Media(libVlc, _rewind?.Url ?? info.Location, FromType.FromLocation, options);
             _media = media;
 
             Interlocked.Exchange(ref _latestPlayerTimeMs, -1);
@@ -932,11 +955,14 @@ public partial class PlayerWindow : UserControl
         ShowChrome();
     }
 
+    internal bool PlaybackStarted { get; private set; }
+
     private void HandlePlaying()
     {
         if (_closing || _restarting)
             return;
 
+        PlaybackStarted = true;
         _isOpening = false;
         _isPlaying = true;
         _isPaused = false;
@@ -1076,6 +1102,8 @@ public partial class PlayerWindow : UserControl
         // мгновенно через EndReached с нулевой длительностью — это ошибка,
         // а не конец просмотра.
         var observedTime = Interlocked.Read(ref _latestPlayerTimeMs);
+        if (_rewind?.ReadFailed == true && (length <= 0 || Math.Max(_positionMs, observedTime) < length - 2000)
+            && RetryWithoutCache()) return;
         if (length <= 0 && observedTime <= 0)
         {
             SaveProgress(force: true);
@@ -1134,6 +1162,7 @@ public partial class PlayerWindow : UserControl
 
     private void ShowError(string title, string text)
     {
+        ErrorCloseButton.Content = Window.GetWindow(this) is ISourcePicker ? "Другие источники" : "Закрыть";
         if (_closing)
             return;
 
@@ -3459,6 +3488,14 @@ public partial class PlayerWindow : UserControl
         _ = RetryPlaybackAsync();
     }
 
+    internal bool OtherSourcesRequested { get; private set; }
+
+    private void ErrorClose_Click(object sender, RoutedEventArgs e)
+    {
+        OtherSourcesRequested = Window.GetWindow(this) is ISourcePicker;
+        RequestClose();
+    }
+
     private void CloseButton_Click(object sender, RoutedEventArgs e) => RequestClose();
 
     // ---------------------------------------------------------------------
@@ -3647,6 +3684,13 @@ public partial class PlayerWindow : UserControl
 
     private void StartNativeCleanup()
     {
+        _opening.Cancel();
+        _opening.Dispose();
+        if (_rewind != null)
+        {
+            _ = _rewind.DisposeAsync();
+            _rewind = null;
+        }
         var player = _player;
         var media = _media;
         var libVlc = _libVlc;

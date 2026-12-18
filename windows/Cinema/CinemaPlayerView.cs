@@ -380,6 +380,8 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
     private readonly TextBlock _statusText;
     private readonly ProgressBar _progressBar;
     private readonly Button _exitButton;
+    private readonly Button _otherSources;
+    internal bool OtherSourcesRequested { get; private set; }
 
     private CoreWebView2? _core;
     private CoreWebView2Environment? _environment;
@@ -535,6 +537,17 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         stack.Children.Add(_progressBar);
         _exitButton = CreateExitButton();
         _exitButton.Click += (_, _) => RequestUserExit();
+        _otherSources = CreateExitButton();
+        _otherSources.Content = "Другие источники";
+        _otherSources.MinWidth = 210;
+        _otherSources.Visibility = Visibility.Collapsed;
+        _otherSources.Click += (_, _) =>
+        {
+            OtherSourcesRequested = true;
+            _browserFailure = null;
+            RequestUserExit();
+        };
+        stack.Children.Add(_otherSources);
         stack.Children.Add(_exitButton);
         _loadingPanel.Children.Add(stack);
         _loadingPanel.MouseLeftButtonDown += (_, e) =>
@@ -1528,7 +1541,8 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _progressBar.Visibility = Visibility.Collapsed;
         _exitButton.Content = "Закрыть";
         _loadingPanel.Visibility = Visibility.Visible;
-        try { _exitButton.Focus(); } catch { }
+        if (_owner is ISourcePicker) _otherSources.Visibility = Visibility.Visible;
+        try { (_otherSources.IsVisible ? _otherSources : _exitButton).Focus(); } catch { }
     }
 
     private void CompleteFinished()

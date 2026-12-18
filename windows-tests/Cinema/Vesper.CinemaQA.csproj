@@ -34,6 +34,9 @@
     <Compile Include="Program.cs" />
     <Compile Include="OfflineOptionsFixture.cs" />
     <Compile Include="../../windows/GlobalUsings.cs" Link="GlobalUsings.cs" />
+    <Compile Include="../../windows/AppTheme.cs" Link="AppTheme.cs" />
+    <Compile Include="../../windows/Downloads/DownloadHttp.cs" Link="DownloadHttp.cs" />
+    <Compile Include="../../windows/Downloads/DownloadSources.cs" Link="DownloadSources.cs" />
     <Compile Include="../../windows/Models.cs" Link="Models.cs" />
     <Compile Include="../../windows/Catalog/*.cs" Link="Catalog/%(Filename)%(Extension)" />
     <Compile Include="../../windows/Player/*.cs" Link="Player/%(Filename)%(Extension)" />

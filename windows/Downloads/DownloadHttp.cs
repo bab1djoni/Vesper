@@ -6,7 +6,7 @@ namespace Vesper;
 /// <summary>HTTP-обработчики загрузок: без прокси, cookies, авторизации и автоматических редиректов.</summary>
 internal static class DownloadHttp
 {
-    internal const string UserAgent = "Vesper/1.8.4";
+    internal const string UserAgent = "Vesper/1.8.6";
 
     internal static HttpMessageHandler CreatePublicHandler()
     {

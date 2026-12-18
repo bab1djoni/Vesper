@@ -224,7 +224,7 @@ internal sealed class SegmentedTransport : IDisposable
                 ConnectCallback = ConnectAsync
             };
             _client = new HttpClient(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
-            _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/1.8.4 Windows");
+            _client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/1.8.6 Windows");
         }
     }
 
@@ -407,7 +407,7 @@ internal sealed class SegmentedTransport : IDisposable
                 using HttpRequestMessage request = new(HttpMethod.Get, current);
                 request.Headers.TryAddWithoutValidation("Accept", "*/*");
                 request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
-                request.Headers.TryAddWithoutValidation("User-Agent", "Vesper/1.8.4 Windows");
+                request.Headers.TryAddWithoutValidation("User-Agent", "Vesper/1.8.6 Windows");
                 response = await SendCoreAsync(request, timeout.Token, ct).ConfigureAwait(false);
                 int status = (int)response.StatusCode;
                 if (status is 301 or 302 or 303 or 307 or 308)

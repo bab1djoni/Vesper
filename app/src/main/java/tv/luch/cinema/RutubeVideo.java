@@ -83,7 +83,9 @@ final class RutubeVideo {
         List<Option> out=new ArrayList<>();
         Set<String> done=new HashSet<>();
         int count=0;
-        for(Hit h:search(query(t),http)){
+        List<Hit> hits=search(query(t),http);
+        Collections.sort(hits,Comparator.comparingInt(h->runtimeRank(t,h.seconds)));
+        for(Hit h:hits){
             if(!h.matches(t)||done.contains(Film.fold(h.voice)))continue;
             if(++count>6||done.size()>=4)break;
             try{
@@ -148,7 +150,7 @@ final class RutubeVideo {
             try{
                 String url=URI.create(master).resolve(lines[++i].trim()).toString();
                 if(allowed(url,CDN)&&media(http.get(url),url,seconds)){
-                    out.add(new Option(source,id,voice,height,url));seen.add(height);
+                    out.add(new Option(source,id,voice,height,url,seconds));seen.add(height);
                 }
             }catch(IllegalArgumentException|java.io.IOException ignored){}
         }

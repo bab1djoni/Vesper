@@ -340,6 +340,12 @@ internal static class CinemaPlayback
             await PlaybackHost.ShowAsync(owner, view, view.Finished, ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
 
+            if (view.OtherSourcesRequested && owner is ISourcePicker picker)
+            {
+                picker.ShowOtherSources();
+                return;
+            }
+
             switch (view.Outcome)
             {
                 case CinemaPlaybackOutcome.Failed:
@@ -771,7 +777,7 @@ internal static class CinemaPlayback
             MaxConnectionsPerServer = 8
         };
         HttpClient client = new(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/1.8.4 Windows");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/1.8.6 Windows");
         return client;
     }
 

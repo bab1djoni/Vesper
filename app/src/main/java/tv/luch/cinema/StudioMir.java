@@ -473,7 +473,7 @@ final class StudioMir {
             c.setReadTimeout(7000);
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
-            c.setRequestProperty("User-Agent","VesperTV/1.8 Android TV");
+            c.setRequestProperty("User-Agent","VesperTV/"+BuildConfig.VERSION_NAME+" Android TV");
             c.setRequestProperty("Accept",accept);
             c.setRequestProperty("Accept-Encoding","identity");
             if("POST".equals(method)){

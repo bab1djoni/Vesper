@@ -28,6 +28,14 @@ internal sealed class SourceTests(string name) : IVideoProvider
     internal static async Task RunAsync(Film film, Film series, Action<bool, string> check)
     {
         var movie = VideoRequest.From(film, 0, 0);
+        var duration = new SourceTests("Film")
+        {
+            Search = request => [new(request, "Film", "pack", "", 208 * 60), new(request, "Film", "single", "", 106 * 60)]
+        };
+        var preferred = await new DirectStreams(new VideoSourceCatalog(duration))
+            .ResolveAsync(movie with { Minutes = 106 }, default);
+        check(preferred.Single().Source?.Key == "single" && duration.Extractions == 1,
+            "select the film before probing a longer compilation of the same voice");
         var first = VideoRequest.From(series, 1, 1);
         var second = VideoRequest.From(series, 1, 2);
         var a = new SourceTests("A");

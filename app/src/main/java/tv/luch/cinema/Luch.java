@@ -16,6 +16,7 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public final class Luch extends Application {
+    final RewindCache rewind=new RewindCache(this);
     final ReleaseFeed feed=new ReleaseFeed(this);
     final AnimeCatalog anime=new AnimeCatalog(this);
     private static final int PICTURE_SLOTS=3;
@@ -35,6 +36,7 @@ public final class Luch extends Application {
     int libraryVersion;
     @Override public void onCreate(){
         super.onCreate();
+        io.execute(rewind::initialize);
         prefs=getSharedPreferences("cinema",MODE_PRIVATE);
         streamsHistory=getSharedPreferences("stream_bookmarks",MODE_PRIVATE);
         font=type("onest",440);bold=type("onest",675);display=type("unbounded",710);
@@ -207,7 +209,7 @@ public final class Luch extends Application {
         if(!"https".equals(url.getProtocol())||url.getUserInfo()!=null)throw new IOException("Нужен адрес HTTPS");
         HttpURLConnection conn=(HttpURLConnection)url.openConnection();
         conn.setConnectTimeout(7000);conn.setReadTimeout(11000);
-        conn.setRequestProperty("User-Agent",uri.startsWith(AnimeCatalog.SHIKI+"/")||uri.startsWith(AnimeCatalog.LIB+"/")||uri.startsWith(AnimeBackup.SITE+"/")?"VesperTV/1.8.1 Android TV":"VesperTV/1.1 Android");
+        conn.setRequestProperty("User-Agent",uri.startsWith(AnimeCatalog.SHIKI+"/")||uri.startsWith(AnimeCatalog.LIB+"/")||uri.startsWith(AnimeBackup.SITE+"/")?"VesperTV/"+BuildConfig.VERSION_NAME+" Android TV":"VesperTV/"+BuildConfig.VERSION_NAME+" Android");
         return conn;
     }
     static byte[] get(String uri,int max)throws IOException{

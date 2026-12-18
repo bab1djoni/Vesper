@@ -61,7 +61,8 @@ public final class SitePlayer extends Stage {
         if(delay==2){
             TextView back=btn(loading,"Назад",BACK,null,48,330,140,this::finish);
             TextView again=btn(loading,"Повторить",AGAIN,null,200,330,170,this::retryOpening);
-            route(back,null,null,null,again);route(again,null,null,back,null);
+            TextView more=btn(loading,"Другие источники",TUNE,null,382,330,225,this::providers);
+            route(back,null,null,null,again);route(again,null,null,back,more);route(more,null,null,again,null);
             focus(back);
         }
     }
@@ -485,13 +486,18 @@ public final class SitePlayer extends Stage {
         if(replaced)fit(generation);
         else if(!waitForFrame)confirmPlayer();
     }
+    private void providers(){
+        setResult(RESULT_OK,new Intent().putExtra("film",filmId).putExtra("key",filmId).putExtra("providers",true).putExtra("reuse",true));
+        finish();
+    }
     private void failed(){
         release();root.removeAllViews();
         root.setBackgroundColor(INK);
         logo(root,44,21);
         label(root,"Плеер Кино не загрузился",46,177,867,60,25,PAPER,2);
         label(root,"Проверьте подключение и доступность видео на сайте.",48,245,865,48,16,MILK,1);
-        focus(btn(root,"Повторить",AGAIN,null,48,330,170,this::open));
+        btn(root,"Повторить",AGAIN,null,48,330,170,this::open);
+        focus(btn(root,"Другие источники",TUNE,null,377,330,225,this::providers));
         btn(root,"Назад",BACK,null,230,330,135,this::finish);
     }
     void retryOpening(){

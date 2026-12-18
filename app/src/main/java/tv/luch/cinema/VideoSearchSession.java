@@ -21,6 +21,7 @@ final class VideoSearchSession {
         return !cancelled&&target.key.equals(key)&&System.nanoTime()-created<TimeUnit.MINUTES.toNanos(5);
     }
     void start(Luch app){
+        saved=app.prefs.getString("lastDirect","");
         for(Provider provider:Provider.values()){
             if(!provider.supports(target))continue;
             pending++;
@@ -39,6 +40,7 @@ final class VideoSearchSession {
         else if(!rows.isEmpty()){
             found.addAll(rows);
             options=merge(found);
+            Collections.sort(options,Comparator.comparingInt(o->runtimeRank(target,o.seconds)));
         }
         if(changed!=null)changed.run();
     }
@@ -56,13 +58,21 @@ final class VideoSearchSession {
         }
         return failures>0?"Часть источников не ответила":"Нет подходящих видео";
     }
+    String saved="";
     Option preferred(int limit,Provider filter){
         Option best=null;
         for(Option item:options){
             if(filter!=null&&item.provider!=filter)continue;
-            if(item.height<=limit)return item;
-            if(best==null||item.height<best.height)best=item;
+            if(best==null||compare(item,best,limit)<0)best=item;
         }
         return best;
+    }
+    private int compare(Option a,Option b,int limit){
+        int rank=Integer.compare(runtimeRank(target,a.seconds),runtimeRank(target,b.seconds));
+        if(rank!=0)return rank;
+        if((a.height>limit)!=(b.height>limit))return a.height>limit?1:-1;
+        int previous=Boolean.compare(b.preference().equals(saved),a.preference().equals(saved));
+        if(previous!=0)return previous;
+        return a.height>limit?Integer.compare(a.height,b.height):Integer.compare(b.height,a.height);
     }
 }

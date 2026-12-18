@@ -87,7 +87,7 @@ final class AnimeCatalog {
         if(!series){if(!"released".equals(status))return null;count=1;}
         if(!RussianReleases.enough(series,count))return null;
         String poster=text(row.optJSONObject("image"),"original");
-        if(!poster.matches("/system/animes/original/"+id+"\\.(?:jpg|jpeg|png|webp)(?:\\?\\d+)?"))poster="";
+        if(!poster.matches("(?:/system/animes/original/"+id+"|/uploads/poster/animes/"+id+"/main(?:_alt)?-[a-f0-9]{32})\\.(?:jpg|jpeg|png|webp)(?:\\?\\d+)?"))poster="";
         else poster=SHIKI+poster.split("\\?",2)[0];
         JSONArray genres=new JSONArray().put("Аниме"),data=row.optJSONArray("genres");
         if(data!=null)for(int i=0;i<Math.min(8,data.length());i++){

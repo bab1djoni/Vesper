@@ -26,7 +26,7 @@ final class RussianReleases {
     private static JSONArray get(String path)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(AnimeBackup.SITE+"/api/"+path).openConnection();
         c.setConnectTimeout(2200);c.setReadTimeout(3000);c.setInstanceFollowRedirects(false);
-        c.setRequestProperty("User-Agent","VesperTV/1.8.3 Android TV");
+        c.setRequestProperty("User-Agent","VesperTV/"+BuildConfig.VERSION_NAME+" Android TV");
         try{
             if(c.getResponseCode()!=200)throw new IOException();
             return new JSONObject(new String(Luch.read(c.getInputStream(),2048*1024),StandardCharsets.UTF_8)).getJSONArray("data");

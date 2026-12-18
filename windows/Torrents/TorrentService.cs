@@ -430,7 +430,7 @@ public static class TorrentService
         byte[] request = query.BuildPlayRequest(Origin, choice.Id, selection, allowFileChoice);
         TorrentEngineProcess? engine = null;
         TorrentPlayback? playback = null;
-        TorrentBridge? bridge = null;
+        PlaybackBridge? bridge = null;
         try
         {
             engine = TorrentEngineProcess.Start();
@@ -460,7 +460,7 @@ public static class TorrentService
             ct.ThrowIfCancellationRequested();
             playback = new TorrentPlayback(engine, ready.Length);
             engine = null;
-            bridge = new TorrentBridge(playback);
+            bridge = new PlaybackBridge(new PlaybackBridge.Resource(playback.Length, playback.ReadAsync));
             ct.ThrowIfCancellationRequested();
             var session = new TorrentSession(playback, bridge, ready.FileExtension);
             playback = null;

@@ -24,8 +24,16 @@ internal sealed class OkTests : HttpMessageHandler
     }
 
     private bool corrupt;
+    private int pageLoads;
+    private bool expired;
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
     {
+        if (req.RequestUri!.AbsolutePath == "/video/123") pageLoads++;
+        if (req.RequestUri.AbsolutePath == "/video.m3u8" && expired)
+        {
+            expired = false;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest));
+        }
         var text = req.RequestUri!.GetLeftPart(UriPartial.Path) switch
         {
             "https://ok.ru/video/search" => Search,
@@ -57,6 +65,9 @@ internal sealed class OkTests : HttpMessageHandler
         var rows = await pipeline.ResolveAsync(request, default);
         check(rows.Count == 1 && rows[0].Height == 462 && rows[0].Url == FileUrl && rows[0].Studio == "Дубляж",
             "OK search to exact MP4, voice and playlist height");
+        handler.expired = true;
+        check((await pipeline.ResolveAsync(request, default)).Count == 1 && handler.pageLoads == 3,
+            "OK renews a stale playlist once for the same publication");
         handler.corrupt = true;
         check((await pipeline.ResolveAsync(request, default)).Count == 0, "OK rejects invalid MP4 bytes");
         check(OkStreams.Matches("Кино. Сезон 1. Серия 2", 1400, VideoRequest.From(series, 1, 2))

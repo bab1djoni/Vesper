@@ -5,11 +5,11 @@ namespace Vesper;
 /// </summary>
 public sealed class TorrentSession : IAsyncDisposable
 {
-    private readonly TorrentBridge bridge;
+    private readonly PlaybackBridge bridge;
     private readonly TorrentPlayback playback;
     private int disposed;
 
-    internal TorrentSession(TorrentPlayback playback, TorrentBridge bridge, string fileExtension)
+    internal TorrentSession(TorrentPlayback playback, PlaybackBridge bridge, string fileExtension)
     {
         this.playback = playback;
         this.bridge = bridge;

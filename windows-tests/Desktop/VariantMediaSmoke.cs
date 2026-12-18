@@ -857,6 +857,8 @@ namespace Vesper.DesktopSmoke
             var options = FindField(window.GetType(), "_onlineOptions")?.GetValue(window) as IList
                 ?? throw new MissingFieldException("_onlineOptions");
             options[index] = option;
+            var filtered = (IList)FindField(window.GetType(), "_filteredOnline")!.GetValue(window)!;
+            filtered[index] = option;
             if (!ReferenceEquals(ReadOptionObject(row), option))
                 throw new InvalidOperationException("row option binding did not stick");
         }
@@ -1271,7 +1273,7 @@ namespace Vesper.DesktopSmoke
                 && newRequests[0].Method == "GET"
                 && string.Equals(newRequests[0].Url, VariantChosenHttps, StringComparison.Ordinal)
                 && newRequests[0].Accept.Contains("video/mp4", StringComparison.OrdinalIgnoreCase)
-                && newRequests[0].UserAgent.Contains("Vesper/1.8.4", StringComparison.Ordinal)
+                && newRequests[0].UserAgent.Contains("Vesper/1.8.6", StringComparison.Ordinal)
                 && newRequests.All(r => !string.Equals(r.Url, VariantFirstHttps, StringComparison.Ordinal));
             Check("variant-download-https-transport-chosen-only", exactlyChosen,
                 $"new_requests=[{string.Join("; ", newRequests.Select(r => r.Method + " " + r.Url + " accept=\"" + r.Accept + "\" ua=\"" + r.UserAgent + "\""))}]");

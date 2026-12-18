@@ -89,6 +89,10 @@ internal static class DirectWindowTest
                                     throw new Exception($"Site error handling failed: calls={calls} visible={error.IsVisible}");
                             }
                             finally { CinemaPlayback.PageFetchOverride = null; }
+                            var other = (Button)window.FindName("SiteOtherButton");
+                            if (!other.IsVisible) throw new Exception("Missing alternate source action");
+                            other.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            if (providers.IsChecked != true) throw new Exception("Alternate source action did not return to providers");
                         }
                         providers.IsChecked = true;
                         window.UpdateLayout();
@@ -106,6 +110,16 @@ internal static class DirectWindowTest
                         var list = (ItemsControl)window.FindName("OnlineOptionsList");
                         for (int i = 0; i < 220 && list.Items.Count == 0; i++) await Task.Delay(100);
                         window.UpdateLayout();
+                        void Expand()
+                        {
+                            var more = (Button)window.FindName("ToggleOptions");
+                            if (more.IsVisible && more.Content.ToString()!.StartsWith("Все варианты"))
+                                more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        }
+                        int compactCount = list.Items.Count;
+                        Expand();
+                        if (list.Items.Count < compactCount) throw new Exception("Missing expanded choices");
+                        Console.WriteLine($"PASS {compactCount} groups, {list.Items.Count} exact options");
                         var rows = list.Items.Cast<OnlineOptionRow>().Select(r => r.Option).ToArray();
                         if (!list.IsVisible || rows.Length == 0)
                         {
@@ -119,11 +133,13 @@ internal static class DirectWindowTest
                             foreach (var filter in filters.Skip(1))
                             {
                                 filter.IsChecked = true;
+                                Expand();
                                 var expected = rows.Where(r => r.Source?.Provider == filter.Content.ToString());
                                 if (list.Items.Count == 0 || !list.Items.Cast<OnlineOptionRow>().Select(r => r.Option).SequenceEqual(expected))
                                     throw new Exception("Provider filter returned other sources");
                             }
                             filters[0].IsChecked = true;
+                            Expand();
                             if (filters.Length < 3 || list.Items.Count != rows.Length) throw new Exception("Provider filter reset failed");
                             Console.WriteLine("PASS WPF provider filters and reset");
                         }
@@ -143,7 +159,7 @@ internal static class DirectWindowTest
                         window.Close();
                         app.Shutdown();
                     }
-                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                }, System.Windows.Threading.DispatcherPriority.Loaded);
                 window.Show();
                 System.Windows.Threading.Dispatcher.Run();
             }
@@ -218,6 +234,11 @@ internal static class DirectWindowTest
                     Console.WriteLine($"PASS WPF selected OK {height}p time={mp.Time} video outputs={mp.VoutCount}");
                     PlaybackHost.Stop(window);
                     await Task.Delay(400);
+                    var info = (TextBlock)window.FindName("QuickWatchInfo");
+                    if (StateStore.LastDirect != row.Option.Preference || !info.Text.Contains($"{height}p")
+                        || !info.Text.Contains("Как в прошлый раз"))
+                        throw new Exception("Last played option was not restored to the quick action");
+                    Console.WriteLine($"PASS WPF remembers {height}p after playback");
                     return;
                 }
             }

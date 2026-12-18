@@ -32,7 +32,7 @@ internal static class CatalogText
         @"\A(?:https://[a-z0-9-]{1,40}\.imgzona\.video/\d{1,8}/\d{1,10}/frame\d{1,6}\.jpg|https://img\d{1,3}\.zonapic\.com/images/backdrop_(?:640|1280)/\d{1,8}/\d{1,10}\.jpg)\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ShikiPosterRx = new(
-        @"\A/system/animes/original/(?<id>\d{1,9})\.(?:jpg|jpeg|png|webp)(?:\?\d+)?\z",
+        @"\A(?:/system/animes/original/(?<id>\d{1,9})|/uploads/poster/animes/(?<id>\d{1,9})/main(?:_alt)?-[a-f0-9]{32})\.(?:jpg|jpeg|png|webp)(?:\?\d+)?\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     internal static string Fold(string? value)

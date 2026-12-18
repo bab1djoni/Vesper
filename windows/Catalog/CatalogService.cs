@@ -102,7 +102,8 @@ public static class CatalogService
     /// pages keep HasMore=true and a total failure throws IOException unless a stale cache exists.
     /// </summary>
     internal static async Task<CatalogPage> LoadPageAsync(
-        string section, string query, int page, CatalogFilter filter, CancellationToken ct)
+        string section, string query, int page, CatalogFilter filter, CancellationToken ct,
+        IProgress<IReadOnlyList<Film>>? preview = null)
     {
         ct.ThrowIfCancellationRequested();
         string name = NormalizeSection(section);
@@ -136,7 +137,7 @@ public static class CatalogService
         PageCore? core = null;
         try
         {
-            core = await LoadCorePageAsync(name, rawQuery, page, filter, ct).ConfigureAwait(false);
+            core = await LoadCorePageAsync(name, rawQuery, page, filter, ct, preview).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -238,7 +239,7 @@ public static class CatalogService
     }
 
     private static async Task<PageCore> LoadCorePageAsync(
-        string section, string query, int page, CatalogFilter filter, CancellationToken caller)
+        string section, string query, int page, CatalogFilter filter, CancellationToken caller, IProgress<IReadOnlyList<Film>>? preview)
     {
         int budgetMs = section switch
         {
@@ -257,7 +258,7 @@ public static class CatalogService
         {
             return section switch
             {
-                "home" => await LoadHomePageAsync(page, filter, caller, ct).ConfigureAwait(false),
+                "home" => await LoadHomePageAsync(page, filter, caller, ct, preview).ConfigureAwait(false),
                 "movies" => await LoadRegularPageAsync(false, page, filter, caller, ct).ConfigureAwait(false),
                 "series" => await LoadRegularPageAsync(true, page, filter, caller, ct).ConfigureAwait(false),
                 "anime" => await LoadAnimeBundlePageAsync(page, filter, caller, ct).ConfigureAwait(false),
@@ -535,7 +536,7 @@ public static class CatalogService
     }
 
     private static async Task<PageCore> LoadHomePageAsync(
-        int page, CatalogFilter filter, CancellationToken caller, CancellationToken ct)
+        int page, CatalogFilter filter, CancellationToken caller, CancellationToken ct, IProgress<IReadOnlyList<Film>>? preview)
     {
         Task<SourcePage> movieTask = RunSource(t => LoadZonaPageSourceAsync(false, page, filter, true, t), caller, ct);
         Task<SourcePage> seriesTask = RunSource(t => LoadZonaPageSourceAsync(true, page, filter, true, t), caller, ct);
@@ -547,6 +548,20 @@ public static class CatalogService
         Task<SourcePage> feedSeriesTask = page == 1
             ? RunSource(t => LoadFeedSupplementAsync(true, 4, filter, t), caller, ct)
             : Task.FromResult(new SourcePage(new List<Film>(), false, true));
+
+        if (page == 1 && preview != null)
+        {
+            var pending = new List<Task<SourcePage>> { feedMoviesTask, feedSeriesTask, movieTask, seriesTask, animeTask };
+            while (pending.Count > 0)
+            {
+                var ready = await Task.WhenAny(pending).ConfigureAwait(false);
+                pending.Remove(ready);
+                var first = FilterFilms((await ready.ConfigureAwait(false)).Films, filter);
+                if (first.Count == 0) continue;
+                preview.Report(first);
+                break;
+            }
+        }
 
         SourcePage movies = await movieTask.ConfigureAwait(false);
         SourcePage series = await seriesTask.ConfigureAwait(false);

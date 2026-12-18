@@ -76,6 +76,22 @@ public class DirectVideoTest {
         assertEquals(2,s.options.size());
         assertFalse(s.fresh("test"));
     }
+    @Test public void runtimeBeforeResolutionAndLastWorkingChoice()throws Exception{
+        Film f=new Film("{'id':'m','name':'Кино','runtime':'PT106M'}");
+        VideoSearchSession s=new VideoSearchSession(StreamTarget.of(f,"m"));
+        Option pack=new Option(Provider.OK,"1","",1080,"pack",208*60);
+        Option film=new Option(Provider.RUTUBE,"2","",1072,"film",106*60);
+        Option other=new Option(Provider.RUTUBE,"2","",720,"other",106*60);
+        s.pending=1;s.complete(Arrays.asList(pack,film,other));
+        assertEquals(1080,film.tier());
+        assertTrue(pack.display(s.target).contains("208 мин"));
+        s.saved=pack.preference();
+        assertSame(film,s.preferred(1080,null));
+        s.saved=other.preference();
+        assertSame(other,s.preferred(1080,null));
+        assertSame(pack,s.preferred(1080,Provider.OK));
+        assertEquals(0,runtimeRank(target(true),12000));
+    }
     @Test public void themeNamesRoundTripAndFallback(){
         for(TvTheme t:TvTheme.values())assertSame(t,TvTheme.from(t.name()));
         assertSame(TvTheme.GRAPHITE,TvTheme.from("old"));
