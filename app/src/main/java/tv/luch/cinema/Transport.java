@@ -100,6 +100,7 @@ final class Transport {
         boolean waiting=web!=null?web.waiting:player.getPlaybackState()==Player.STATE_BUFFERING;
         String text=!playing()?"На паузе":waiting?"Загрузка…":
                 web!=null||player.isPlaying()?"Сейчас идёт":"Ожидание…";
+        if(a.direct())text+=" · "+a.getIntent().getStringExtra("videoLabel");
         if(!text.contentEquals(state.getText()))state.setText(text);
     }
     void update(){
@@ -114,8 +115,12 @@ final class Transport {
         timeline.duration=dur;timeline.position=pos;timeline.loaded=web==null?player.getBufferedPosition():web.buffered;timeline.invalidate();
         Format fmt=web==null?player.getVideoFormat():null;
         int height=web!=null?web.height:fmt==null?0:fmt.height;
-        String q=height>0?height+"p":"Видео";
-        if(!q.contentEquals(quality.getText())){quality.setText(q);quality.setContentDescription("Качество "+q);paintOption(2,quality.hasFocus());}
+        String q=a.direct()?"Источник":height>0?height+"p":"Видео";
+        if(!q.contentEquals(quality.getText())){
+            quality.setText(q);
+            quality.setContentDescription(a.direct()?"Источник и качество":"Качество "+q);
+            paintOption(2,quality.hasFocus());
+        }
         String rate=speedLabel(rate());
         if(!rate.contentEquals(speed.getText())){speed.setText(rate);speed.setContentDescription("Скорость "+rate);paintOption(3,speed.hasFocus());}
     }
@@ -191,7 +196,7 @@ final class Transport {
         if(ok){if(pos<0)toggle();else open(pos);return true;}
         show();
         if(k==19)a.focus(play);
-        else if(k==20)a.focus(options[Math.max(0,pos)]);
+        else if(k==20)a.focus(options[pos>=0?pos:a.direct()?2:0]);
         else if(!hidden&&pos>=0){
             int next=pos+(k==21?-1:1);a.focus(next<0?play:options[Math.min(3,next)]);
         }
@@ -309,6 +314,15 @@ final class Transport {
         }
     }
     void qualityOptions(){
+        if(a.direct()){
+            VideoSearchSession session=a.app.video;
+            if(session!=null&&!session.cancelled&&session.target.key.equals(a.id)){
+                for(DirectVideo.Option item:session.options)
+                    option(item.label(),item.identity().equals(a.getIntent().getStringExtra("videoKey")),()->a.chooseVideo(item));
+            }
+            option("Обновить список",false,a::refreshVideos);
+            return;
+        }
         Film film=a.app.byId.get(a.film);
         if(player!=null&&film!=null&&!a.source.uri.isEmpty()&&!a.source.torrent()){
             for(Source alternative:a.animeSources.isEmpty()?film.media:a.animeSources)if(!alternative.torrent()&&alternative.height>0){
@@ -343,8 +357,8 @@ final class Transport {
         menu=a.put(a.root,a.frame(),0,0,960,540);
         a.wash(menu,960,540,false,0x00000000,0x13000000,0x80000000,0xc5000000);
         FrameLayout drawer=a.put(menu,a.frame(),572,0,388,540);
-        drawer.setBackgroundColor(0xf517151f);
-        String[] title={"Звук","Субтитры","Качество","Скорость"};
+        drawer.setBackgroundColor(alpha(DRAWER,245));
+        String[] title={"Звук","Субтитры",a.direct()?"Источник и качество":"Качество","Скорость"};
         a.label(drawer,title[index],30,32,325,55,22,PAPER,2);
         if(labels.isEmpty()){
             a.paragraph(drawer,emptyReason,31,104,315,92,16,3);
@@ -366,6 +380,7 @@ final class Transport {
                 actions.get(n).run();close();
             });
             button.setSelected(n==chosen);
+            if(a.direct()&&index==2)a.fitLabel(button,chosen==n?260:285);
             button.setAccessibilityDelegate(CHOICE);
             buttons.add(button);
             button.setOnKeyListener((v,k,e)->{

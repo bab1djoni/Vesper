@@ -29,6 +29,7 @@ public final class Luch extends Application {
         protected int sizeOf(String key,Bitmap b){return b.getByteCount();}
     };
     final CinemaWeb cinema=new CinemaWeb(this);
+    VideoSearchSession video;
     SharedPreferences prefs,streamsHistory;
     Typeface font,bold,display;
     int libraryVersion;
@@ -251,6 +252,19 @@ public final class Luch extends Application {
     // Only the main thread touches views and the pending queues.
     private final Map<String,ArtJob> pending=new HashMap<>();
     private final ArrayDeque<ArtJob> downloads=new ArrayDeque<>();
+    private final Set<String> upcoming=new HashSet<>();
+    void preparePosters(List<Film> films,int start,int count){
+        upcoming.clear();
+        for(int i=start;i<Math.min(films.size(),start+count);i++){
+            String uri=feed.poster(films.get(i)),key="p"+uri;
+            if(uri.isEmpty()||images.get(key)!=null)continue;
+            upcoming.add(key);
+            if(pending.containsKey(key))continue;
+            ArtJob job=new ArtJob(uri,key,false);
+            pending.put(key,job);
+            localArt.execute(job::local);
+        }
+    }
     private final ExecutorService localArt=Executors.newSingleThreadExecutor();
     private final CoverCache covers=new CoverCache(this);
     private final PosterSource posterSource=new PosterSource();
@@ -297,8 +311,12 @@ public final class Luch extends Application {
         // Recheck interest at the moment a network slot is free. Paging past a
         // grid must not put its remaining covers ahead of the visible ones.
         while(downloading<PICTURE_SLOTS&&!downloads.isEmpty()){
-            ArtJob job=downloads.removeFirst();
-            if(!job.wanted()){pending.remove(job.key);continue;}
+            ArtJob job=downloads.peekFirst();
+            for(ArtJob next:downloads)if(next.wanted()){job=next;break;}
+            boolean ahead=!job.wanted()&&upcoming.contains(job.key);
+            if(ahead&&downloading>=PICTURE_SLOTS-1)return;
+            downloads.remove(job);
+            if(!ahead&&!job.wanted()){pending.remove(job.key);continue;}
             downloading++;
             pictures.execute(job::download);
         }
