@@ -13,7 +13,7 @@ using System.Windows.Threading;
 
 namespace Vesper;
 
-public partial class MainWindow : Window, INotifyPropertyChanged
+public partial class MainWindow : Window, INotifyPropertyChanged, ISourcePicker
 {
     private const string BlankStudioKey = "Другая озвучка";
     private const double PosterGap = 18;
@@ -253,15 +253,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _suppressNav = false;
         }
 
+        if (!IsKeyboardFocusWithin) NavHome.Focus();
         StartPrefetchOnWindowLoaded();
         await LoadCatalogAsync("home", string.Empty);
         EnqueueHomePrefetchAfterLoad();
-        if (IsLoaded && _currentSection == "home")
-            _ = Dispatcher.BeginInvoke(() =>
-            {
-                if (NavHome.IsLoaded && _currentSection == "home")
-                    NavHome.Focus();
-            }, DispatcherPriority.Input);
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
@@ -401,9 +396,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (viewport <= 0)
             viewport = Math.Max(420, (ActualHeight > 0 ? ActualHeight : Height) - 88);
 
-        const double posterTarget = 150;
+        double posterTarget = viewport < 660 ? 225 : 150;
         const double toolbarHeight = 42;
-        var denseViewport = viewport < 625;
+        var denseViewport = viewport < 660;
         double heroMargin = denseViewport ? 18 : (narrow ? 22 : 28);
         double headerReserve = denseViewport ? 34 : (narrow ? 42 : 46);
         double maxHero = viewport - (heroMargin + headerReserve + toolbarHeight + posterTarget);
@@ -1093,6 +1088,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 string message = OnlineErrorPanel.Visibility == Visibility.Visible
                     ? (OnlineErrorHint.Visibility == Visibility.Visible ? OnlineErrorHint.Text : OnlineErrorTitle.Text)
                     : _onlineOptions.Count == 0 ? OnlineEmptyTitle.Text : "Сбросьте фильтры качества и озвучки.";
+                DetailJumpToPlayerButton_Click(this, new RoutedEventArgs());
                 ShowToast(message, ToastKind.Info, 5000);
                 return;
             }
@@ -1114,6 +1110,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 SiteError.Text = ex.Message == CinemaPlayback.LegalUnavailableMessage ? ex.Message
                     : ShortError(ex.Message) + " Другие варианты доступны на вкладке «Провайдеры».";
                 SiteError.Visibility = Visibility.Visible;
+                SiteOtherButton.BringIntoView();
+                SiteOtherButton.Focus();
                 ShowToast(SiteError.Text, ToastKind.Error, 5600);
             }
             else if (!site && !_isClosing)
@@ -1149,6 +1147,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!_uiReady)
             return;
 
+        UpdateLocalFavorites();
         _continueItems.Clear();
         foreach (var entry in StateStore.GetProgressEntries().DistinctBy(p => p.Film!.Id).Take(8))
             _continueItems.Add(new ContinueItemVm(entry));
@@ -1201,8 +1200,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    private void UpdateLocalFavorites()
+    {
+        var items = StateStore.GetFavorites().Take(5).Select(f => new FilmCardVm(f)).ToArray();
+        if (HomeFavoriteList.ItemsSource is FilmCardVm[] current &&
+            current.Select(c => c.Film.Id).SequenceEqual(items.Select(c => c.Film.Id))) return;
+        HomeFavoriteList.ItemsSource = items;
+        HomeFavorites.Visibility = items.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void RefreshCardStates()
     {
+        UpdateLocalFavorites();
         foreach (var card in _homeItems)
             card.Refresh();
         foreach (var card in _catalogItems)
@@ -1296,7 +1305,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
             if (DetailOverlay.Visibility == Visibility.Visible)
-                DetailCloseButton.Focus();
+                QuickWatchButton.Focus();
         }), DispatcherPriority.Input);
 
         _ = EnsureOnlineLoadedAsync();
@@ -2884,7 +2893,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             OnlineErrorTitle.Text = "Не удалось получить варианты озвучки и качества.";
             OnlineErrorHint.Text = "Повторите попытку позже.";
             OnlineEmptyTitle.Text = "Доступных видеопотоков не найдено.";
-            OnlineEmptyHint.Text = "Повторите поиск позже или откройте «Торренты».";
+            OnlineEmptyHint.Text = "Повторите поиск или выберите другой источник.";
         }
         OnlineErrorHint.Visibility = Visibility.Visible;
         OnlineEmptyHint.Visibility = Visibility.Visible;
@@ -2901,6 +2910,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _onlineLoadTask = null;
         _onlineOptions.Clear();
         _filteredOnline = Array.Empty<StreamOption>();
+        UpdateQuickWatchInfo();
         _onlineRows.Clear();
         _voiceFilter = null;
         _qualityFilter = null;
@@ -2967,6 +2977,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _onlineLoading = true;
         _onlineOptions.Clear();
         _filteredOnline = Array.Empty<StreamOption>();
+        UpdateQuickWatchInfo();
         _onlineRows.Clear();
         _voiceFilter = null;
         _qualityFilter = null;
@@ -3196,7 +3207,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 OnlineContentPanel.Visibility = Visibility.Collapsed;
                 OnlineEmptyTitle.Text = "Доступных видеопотоков не найдено.";
-                OnlineEmptyHint.Text = "Повторите поиск позже или откройте «Торренты».";
+                OnlineEmptyHint.Text = "Повторите поиск или выберите другой источник.";
                 OnlineEmptyHint.Visibility = Visibility.Visible;
                 OnlineEmptyPanel.Visibility = Visibility.Visible;
                 return;
@@ -3336,7 +3347,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var heights = options
                 .Select(UiText.QualityHeight)
                 .Where(h => h.HasValue)
-                .Select(h => h!.Value)
+                .Select(h => QualityTier(h!.Value))
                 .Distinct()
                 .OrderByDescending(h => h)
                 .ToList();
@@ -3355,7 +3366,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
                 foreach (var height in heights)
                 {
-                    var key = $"{height}p";
+                    var key = $"≈{height}p";
                     var chip = CreateFilterChip(key, style, false, "QualityFilter");
                     chip.Checked += (_, _) =>
                     {
@@ -3390,12 +3401,41 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (VoiceFilterSection.Visibility == Visibility.Visible && _voiceFilter is not null)
             query = query.Where(o => string.Equals(OnlineStudioKey(o), _voiceFilter, StringComparison.OrdinalIgnoreCase));
         if (QualityFilterSection.Visibility == Visibility.Visible && _qualityFilter is not null)
-            query = query.Where(o => string.Equals(UiText.Quality(o), _qualityFilter, StringComparison.OrdinalIgnoreCase));
+            query = query.Where(o => UiText.QualityHeight(o) is int h && $"≈{QualityTier(h)}p" == _qualityFilter);
 
-        var list = query.ToList();
+        var saved = StateStore.LastDirect;
+        var list = query.OrderBy(o => o.Source?.RuntimeRank ?? 0)
+            .ThenByDescending(o => saved != null && o.Preference == saved).ToList();
         _filteredOnline = list;
+        UpdateQuickWatchInfo();
+        _showAllOptions = false;
+        RenderOnlineOptions();
+    }
+
+    internal static int QualityTier(int h) => h switch
+    {
+        >= 1800 => 2160, >= 1260 => 1440, >= 900 => 1080, >= 600 => 720,
+        >= 420 => 480, >= 300 => 360, >= 200 => 240, _ => 144
+    };
+
+    private bool _showAllOptions;
+    private void ToggleOptions_Click(object sender, RoutedEventArgs e)
+    {
+        _showAllOptions = !_showAllOptions;
+        RenderOnlineOptions();
+    }
+
+    private void RenderOnlineOptions()
+    {
+        var list = _filteredOnline;
+        var grouped = list.GroupBy(o => (OnlineStudioKey(o).ToUpperInvariant(),
+            UiText.QualityHeight(o) is int h ? QualityTier(h) : 0)).Select(g => g.First()).ToList();
+        bool compact = list.Count > 3 && grouped.Count < list.Count && list.Any(o => o.Source != null);
+        ToggleOptions.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        ToggleOptions.Content = _showAllOptions ? "Свернуть варианты" : $"Все варианты ({list.Count})";
+        OnlineOptionsScroll.ScrollToTop();
         _onlineRows.Clear();
-        foreach (var option in list)
+        foreach (var option in compact && !_showAllOptions ? grouped : list)
             _onlineRows.Add(new OnlineOptionRow(option));
 
         OnlineOptionsList.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -4084,6 +4124,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void RefreshAfterPlayback()
     {
+        if (_currentSourceTab == "online" && _filteredOnline.Count > 1 && StateStore.LastDirect is { } saved)
+        {
+            _filteredOnline = _filteredOnline.OrderBy(o => o.Source?.RuntimeRank ?? 0)
+                .ThenByDescending(o => o.Preference == saved).ToArray();
+        }
         UpdateContinueShelf();
         RefreshCardStates();
         RefreshBrowseAfterPlayback();

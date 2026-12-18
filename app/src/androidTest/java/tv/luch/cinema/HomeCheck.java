@@ -66,6 +66,20 @@ final class HomeCheck {
                 m.panels.get(m.panels.size()-1).list.getChildAt(2).performClick();
                 if(!"ОК · 480p".equals(focused(m))||providers.list.getChildCount()!=3)
                     throw new AssertionError("Wrong provider filter "+focused(m));
+                app.video.pending=1;
+                app.video.complete(java.util.Arrays.asList(
+                    new DirectVideo.Option(DirectVideo.Provider.OK,"2","",1072,"https://example.invalid/c"),
+                    new DirectVideo.Option(DirectVideo.Provider.OK,"3","",1080,"https://example.invalid/d"),
+                    new DirectVideo.Option(DirectVideo.Provider.OK,"4","",720,"https://example.invalid/e")));
+                if(!focused(m).startsWith("Смотреть")||providers.list.getChildCount()!=7)
+                    throw new AssertionError("Groups "+providers.list.getChildCount()+" "+focused(m));
+                providers.list.findViewWithTag("expand").performClick();
+                if(providers.list.getChildCount()!=8)throw new AssertionError("Missing exact options");
+                providers.list.findViewWithTag("expand").performClick();
+                providers.list.getChildAt(3).performClick();
+                if(m.panels.get(m.panels.size()-1).list.getChildCount()!=2)
+                    throw new AssertionError("Expected 1080p and 1072p");
+                m.pop();
                 m.pop();
                 if(!focused(m).startsWith("Провайдеры"))throw new AssertionError("Lost focus after providers");
                 m.pop();

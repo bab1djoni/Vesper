@@ -35,6 +35,10 @@ class VideoHttp {
         c.setRequestProperty("User-Agent",AGENT);
         return c;
     }
+    static final class StatusException extends IOException {
+        final int code;
+        StatusException(int code){super("HTTP "+code);this.code=code;}
+    }
     String get(String url)throws IOException{
         HttpURLConnection c=open(url);
         try{
@@ -43,7 +47,7 @@ class VideoHttp {
                 c.setRequestProperty("X-Zona-Ts",Long.toString(System.currentTimeMillis()/1000));
             }
             int code=c.getResponseCode();
-            if(code!=200)throw new IOException("HTTP "+code);
+            if(code!=200)throw new StatusException(code);
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buffer=new byte[16384];
                 for(int n;(n=in.read(buffer))!=-1;){

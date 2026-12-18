@@ -1895,7 +1895,7 @@ internal static class Program
     {
         string quoted = JsonSerializer.Serialize(key);
         await EvalFrameAsync(view,
-            "(function(){window.dispatchEvent(new KeyboardEvent('keydown',{key:" + quoted + ",bubbles:true,cancelable:true}));return 'ok';})()");
+            "(function(){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:" + quoted + ",bubbles:true,cancelable:true}));return 'ok';})()");
     }
 
     private static JsonDocument? ParseJson(string raw)

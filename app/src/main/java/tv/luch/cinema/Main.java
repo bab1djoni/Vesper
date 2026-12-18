@@ -780,8 +780,31 @@ public final class Main extends Stage {
         if(!panels.isEmpty()||tab==HOME)return;
         rememberSection();showGrid(-2);
     }
+    String recentKey(){return anime?"recentAnime":"recentCinema";}
+    List<String> recentSearches(){
+        List<String> list=new ArrayList<>();
+        try{
+            JSONArray saved=new JSONArray(app.prefs.getString(recentKey(),"[]"));
+            for(int i=0;i<Math.min(8,saved.length());i++)list.add(saved.getString(i));
+        }catch(JSONException ignored){}
+        return list;
+    }
+    void showRecent(){
+        Panel p=panel("Последние запросы",anime?"Аниме":"Фильмы и сериалы");
+        for(String q:recentSearches())p.item(q,null,()->{pop();find(q);});
+        p.item("Очистить список",null,()->{
+            app.prefs.edit().remove(recentKey()).apply();
+            pop();showGrid(-2);focus(firstTool);
+        });
+    }
     void find(String q){
         term=q.trim();search.clear();page=0;sections[SEARCH].resetPosition();
+        if(!term.isEmpty()&&term.length()<=160){
+            List<String> list=recentSearches();
+            list.removeIf(term::equalsIgnoreCase);list.add(0,term);
+            if(list.size()>8)list.remove(8);
+            app.prefs.edit().putString(recentKey(),new JSONArray(list).toString()).apply();
+        }
         requestSearch(false);
     }
     void requestSearch(boolean retry){
@@ -890,9 +913,14 @@ public final class Main extends Stage {
         final String catalog=catalogName();
         ArrayList<View> tools=new ArrayList<>();
         if(tab==SEARCH){
-            int width=offline?194:anime?237:305;
+            boolean hasHistory=!term.isEmpty()&&!recentSearches().isEmpty();
+            int width=(offline?194:anime?237:305)-(hasHistory?54:0);
             tools.add(tool("query",btn(toolbar,term.isEmpty()?(anime?"Название или год":"Введите название"):term,null,term.isEmpty()?"Поиск":"Поиск, "+term,42,5,width,this::inputSearch)));
             tools.add(tool("mic",btn(toolbar,"",MIC,"Голосовой поиск",50+width,5,46,this::voice)));
+            if(hasHistory){
+                tools.add(tool("recent",btn(toolbar,"",RECENT,"Последние запросы",104+width,5,46,this::showRecent)));
+                width+=54;
+            }
             tools.add(tool("catalog",btn(toolbar,catalog,null,"Каталог, "+catalog,105+width,5,offline?118:anime?102:158,this::changeCatalog)));
             if(anime&&!offline){
                 TextView toggle=tool("available",action(toolbar,"С видео",videoSearch?CHECK:null,
@@ -949,6 +977,9 @@ public final class Main extends Stage {
             label(toolbar,tip,60,223,840,38,15,MUTED,0).setGravity(Gravity.CENTER);
             if(!loading&&tab==SEARCH&&anime&&videoSearch&&!emptyQuery&&filter.count()==0){
                 emptyAction=btn(toolbar,"Искать во всём каталоге",null,null,333,277,294,()->{videoSearch=false;find(term);});
+                emptyAction.setTag("empty");route(emptyAction,firstTool,null,null,null);
+            }else if(emptyQuery&&!recentSearches().isEmpty()){
+                emptyAction=btn(toolbar,"Последние запросы",null,null,345,277,270,this::showRecent);
                 emptyAction.setTag("empty");route(emptyAction,firstTool,null,null,null);
             }else if(!loading&&!offline&&!emptyQuery){
                 if(filter.count()>0)emptyAction=btn(toolbar,"Сбросить фильтры",null,null,355,277,250,()->{filter=new Film.Filter();page=0;showGrid(0);});
@@ -1519,7 +1550,7 @@ public final class Main extends Stage {
         String key=ep==0?f.id:f.id+":"+season+":"+ep;
         String title=ep==0?f.name:f.name+"\u2003Сезон "+season+", серия "+ep;
         if(ep==0&&!f.series&&PublishedVideo.validPage(url)){
-            startActivity(new Intent(this,SitePlayer.class).putExtra("card",url).putExtra("film",f.id).putExtra("name",f.name));
+            startActivityForResult(new Intent(this,SitePlayer.class).putExtra("card",url).putExtra("film",f.id).putExtra("name",f.name),13);
             return;
         }
         String link=CinemaWebMedia.PREFIX+url+(ep>0?"#"+ep:"");
@@ -1824,7 +1855,11 @@ public final class Main extends Stage {
             Film f=app.byId.get(data.getStringExtra("film"));
             if(data.getBooleanExtra("providers",false)){
                 StreamTarget target=StreamTarget.of(f,data.getStringExtra("key"));
-                if(target!=null)streams.refreshProviders(target);
+                if(target!=null){
+                    if(app.video!=null&&app.video.fresh(target.key)&&!app.video.options.isEmpty()
+                        &&data.getBooleanExtra("reuse",false))streams.providers(target);
+                    else streams.refreshProviders(target);
+                }
                 return;
             }
             if(data.getBooleanExtra("chooseFile",false)){

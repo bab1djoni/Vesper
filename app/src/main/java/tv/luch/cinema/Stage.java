@@ -37,6 +37,7 @@ abstract class Stage extends Activity {
       PLUS="M4,12 H20 M12,4 V20",CROSS="M5,5 L19,19 M19,5 L5,19",
       FOLDER="M3,5 H10 L12,7 H21 V20 H3 Z",
       LINK="M9,14 L15,8 M8,9 L5,12 A5,5 0 0,0 12,19 L15,16 M9,8 L12,5 A5,5 0 0,1 19,12 L16,15",
+      RECENT="M3,11 A9,9 0 1,1 6,19 M3,5 V11 H9 M12,7 V12 L16,15",
       AGAIN="M3,11 A9,9 0 1,1 6,19 M3,5 V11 H9";
     @Override public void onCreate(Bundle b){
         super.onCreate(b);

@@ -180,7 +180,17 @@ public partial class MainWindow
         {
             if (initialHomeLoad)
             {
-                ShowLoadingState("home", string.Empty);
+                if (_continueItems.Count == 0 && HomeFavorites.Visibility != Visibility.Visible)
+                    ShowLoadingState("home", string.Empty);
+                else
+                {
+                    HideContentOverlays();
+                    HomeView.Visibility = Visibility.Visible;
+                    SectionView.Visibility = HeroCard.Visibility = Visibility.Collapsed;
+                    BrowseToolbar.Visibility = Visibility.Visible;
+                    HomeCountText.Text = "Загружаем подборку…";
+                    SyncBrowseToolbar(state);
+                }
             }
             else
             {
@@ -523,7 +533,19 @@ public partial class MainWindow
                 CatalogPage? page;
                 try
                 {
-                    page = await CatalogService.LoadPageAsync(state.Section, state.Query, pageNumber, state.Filter, cts.Token);
+                    IProgress<IReadOnlyList<Film>>? preview = null;
+                    if (state.Section == "home" && pageNumber == 1 && !state.CompletedFirstLoad)
+                        preview = new Progress<IReadOnlyList<Film>>(first =>
+                        {
+                            if (_isClosing || state.CompletedFirstLoad || state.LoadGeneration != generation
+                                || !pager.IsLoading || cts.IsCancellationRequested || !IsCurrentBrowse(state)) return;
+                            _homeItems.Clear();
+                            foreach (var film in first) _homeItems.Add(new FilmCardVm(film));
+                            _homeFilms = first.ToList();
+                            ShowHomeContent(state, first);
+                            HomeCountText.Text = $"Показано {first.Count} · загружаем ещё…";
+                        });
+                    page = await CatalogService.LoadPageAsync(state.Section, state.Query, pageNumber, state.Filter, cts.Token, preview);
                 }
                 catch (OperationCanceledException) when (cts.IsCancellationRequested)
                 {
@@ -537,7 +559,7 @@ public partial class MainWindow
                     if (IsCurrentBrowse(state))
                     {
                         pager.Fail("Не удалось загрузить каталог. Проверьте подключение к интернету и попробуйте ещё раз.");
-                        if (state.Section == "home" && pager.PagesLoaded == 0)
+                        if (state.Section == "home" && pager.PagesLoaded == 0 && HomeView.Visibility != Visibility.Visible)
                             ShowCatalogError("home", ex);
                         else
                             UpdateBrowseFooter(state);
@@ -548,8 +570,14 @@ public partial class MainWindow
                 if (_isClosing || cts.IsCancellationRequested || state.LoadGeneration != generation
                     || !ReferenceEquals(state.Pager, pager) || !IsCurrentBrowse(state))
                     return;
-                if (DetailOverlay.Visibility == Visibility.Visible
-                    || detailVersion != _detailOpenVersion)
+                if (state.Section == "home" && pageNumber == 1 && !state.CompletedFirstLoad)
+                {
+                    // Keep the first visible cards in place while the rest arrive.
+                    var order = _homeItems.Select((item, index) => (item.Film.Id, index))
+                        .ToLookup(x => x.Id, x => x.index);
+                    page = page with { Items = page.Items.OrderBy(f => order[f.Id].DefaultIfEmpty(int.MaxValue).First()).ToArray() };
+                }
+                else if (DetailOverlay.Visibility == Visibility.Visible || detailVersion != _detailOpenVersion)
                     return;
 
                 var added = pager.ApplyPage(page);

@@ -30,6 +30,7 @@ internal static class CatalogCache
         public string Backdrop { get; set; } = string.Empty;
         public string Overview { get; set; } = string.Empty;
         public double Rating { get; set; }
+        public int Minutes { get; set; }
         public int Episodes { get; set; }
         public int Season { get; set; }
         public int Shiki { get; set; }
@@ -83,6 +84,7 @@ internal static class CatalogCache
                     item.Poster ?? string.Empty, item.Backdrop ?? string.Empty, item.Overview ?? string.Empty,
                     item.Rating, item.Episodes, item.Season, item.Shiki, item.Liberty)
                 {
+                    Minutes = item.Minutes,
                     Genres = CleanLabels(item.Genres),
                     Countries = CleanLabels(item.Countries)
                 });
@@ -135,6 +137,7 @@ internal static class CatalogCache
                     Season = film.Season,
                     Shiki = film.Shiki,
                     Liberty = film.Liberty,
+                    Minutes = film.Minutes,
                     Genres = CleanLabels(film.Genres),
                     Countries = CleanLabels(film.Countries)
                 }).ToList()

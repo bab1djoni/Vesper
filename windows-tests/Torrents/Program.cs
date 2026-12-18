@@ -1326,6 +1326,7 @@ internal static class Program
             Equal(full.AcceptRanges, "bytes", "GET Accept-Ranges");
             Equal(full.Body.Length, (int)TotalLength, "GET полное тело");
             AssertBytes(full.Body, 0, "полный поток");
+            int readsAfterFull = Commands().Count;
 
             // Перемотки в произвольном порядке.
             (string Range, long Start, long End)[] ranges =
@@ -1348,6 +1349,8 @@ internal static class Program
                 Equal(reply.Body.Length, (int)(end - start + 1), "размер тела для " + header);
                 AssertBytes(reply.Body, start, "тело для " + header);
             }
+
+            Equal(Commands().Count, readsAfterFull, "повторное чтение с диска без запросов к движку");
 
             // 416 для недопустимых/неудовлетворимых диапазонов.
             string[] badRanges =

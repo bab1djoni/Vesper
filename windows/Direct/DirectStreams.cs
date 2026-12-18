@@ -18,7 +18,7 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSourc
         if (mobile != null) jobs.Add(ResolveMobileAsync(mobile));
         var results = await Task.WhenAll(jobs).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        var rows = results.SelectMany(r => r.Rows).OrderByDescending(o => o.Height)
+        var rows = results.SelectMany(r => r.Rows).OrderBy(o => o.Source?.RuntimeRank ?? 0).ThenByDescending(o => o.Height)
             .DistinctBy(o => o.Url, StringComparer.Ordinal)
             // The studio and the general RUTUBE index can return the same publication with different signed URLs.
             .DistinctBy(o => o.Source is { Provider: "Мосфильм" or "RUTUBE" } s ? ("RUTUBE", s.Key, o.Height)
@@ -42,7 +42,7 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSourc
                 var result = await api.FindAsync(request, timeout.Token).ConfigureAwait(false);
                 var groups = result.Publications.Where(s => catalog.Providers.Any(p => p.Name == s.Provider))
                     .GroupBy(s => s.Provider);
-                var batches = await Task.WhenAll(groups.Select(g => ResolveVoiceAsync(g.Take(3), timeout.Token)))
+                var batches = await Task.WhenAll(groups.Select(g => ResolveVoiceAsync(g.OrderBy(s => s.RuntimeRank).Take(3), timeout.Token)))
                     .ConfigureAwait(false);
                 return (batches.SelectMany(b => b.Rows).ToArray(),
                     batches.Select(b => b.Error).OfType<Exception>().FirstOrDefault(IsLegal));
@@ -60,8 +60,8 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSourc
             try
             {
                 var sources = await catalog.GetVideoSourcesAsync(request, provider, timeout.Token).ConfigureAwait(false);
-                var voices = sources.GroupBy(s => CatalogText.Normalized(s.Voice)).Take(4);
-                var batches = await Task.WhenAll(voices.Select(g => ResolveVoiceAsync(g.Take(3), timeout.Token)))
+                var voices = sources.OrderBy(s => s.RuntimeRank).GroupBy(s => CatalogText.Normalized(s.Voice)).Take(4);
+                var batches = await Task.WhenAll(voices.Select(g => ResolveVoiceAsync(g.OrderBy(s => s.RuntimeRank).Take(3), timeout.Token)))
                     .ConfigureAwait(false);
                 var options = batches.SelectMany(b => b.Rows).ToArray();
                 if (options.Length == 0) catalog.Forget(request, provider, sources);

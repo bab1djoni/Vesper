@@ -27,20 +27,32 @@ internal sealed class OkStreams(HttpClient? client = null) : IVideoProvider
             : $"{request.Title} {request.Year}";
         var search = await (client ?? DirectFiles.Client).GetStringAsync("https://ok.ru/video/search?st.v.sq=" + Uri.EscapeDataString(query), ct)
             .ConfigureAwait(false);
-        var candidates = Candidates(search, request).DistinctBy(s => s.Key).ToArray();
+        var candidates = Candidates(search, request).OrderBy(s => s.RuntimeRank).DistinctBy(s => s.Key).ToArray();
         // Keep a second publication for fallback, and prefer a distinct voice when available.
         return candidates.GroupBy(s => CatalogText.Normalized(s.Voice)).Select(g => g.First())
-            .Concat(candidates).DistinctBy(s => s.Key).Take(2).ToArray();
+            .Concat(candidates).DistinctBy(s => s.Key).Take(3).ToArray();
     }
 
     public async Task<IReadOnlyList<StreamOption>> ExtractAsync(VideoSource source, CancellationToken ct)
     {
         if (source.Key.Length is 0 or > 20 || !source.Key.All(char.IsAsciiDigit)) return [];
         var http = client ?? DirectFiles.Client;
+        return await ExtractPageAsync(http, source, true, ct).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<StreamOption>> ExtractPageAsync(HttpClient http, VideoSource source,
+        bool retry, CancellationToken ct)
+    {
         var page = await http.GetStringAsync("https://ok.ru/video/" + source.Key, ct).ConfigureAwait(false);
         var data = ReadPlayer(page, source);
         if (data == null) return [];
-        string playlist = await http.GetStringAsync(data.Master, ct).ConfigureAwait(false);
+        string playlist;
+        try { playlist = await http.GetStringAsync(data.Master, ct).ConfigureAwait(false); }
+        catch (HttpRequestException ex) when (retry && ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Gone)
+        {
+            // A signed playlist can expire before the page does. Revalidate this publication once.
+            return await ExtractPageAsync(http, source, false, ct).ConfigureAwait(false);
+        }
         var heights = ParseHeights(playlist);
         var probes = data.Files.Where(f => heights.ContainsKey(f.Key))
             .Select(f => DirectFiles.ProbeAsync(http, f.Value, Name, heights[f.Key], data.Voice, ct));

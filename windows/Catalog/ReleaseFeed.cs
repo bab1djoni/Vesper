@@ -152,6 +152,7 @@ internal static class CatalogReleaseFeed
         return new Film(item.FilmId, title, art.Original, item.Year, item.Series, false,
             art.Poster, art.Backdrop, art.Overview, rating, item.Series ? art.Episodes : 0, 1, 0, 0)
         {
+            Minutes = art.Minutes,
             Genres = art.Genres,
             Countries = art.Countries
         };

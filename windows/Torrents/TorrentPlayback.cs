@@ -14,6 +14,7 @@ internal sealed class TorrentPlayback : IAsyncDisposable
     internal const int MaxBlock = 128 * 1024;
 
     private readonly TorrentEngineProcess engine;
+    private readonly RewindStore rewind = new();
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private string? fault;
@@ -31,10 +32,14 @@ internal sealed class TorrentPlayback : IAsyncDisposable
     {
         if (offset < 0 || offset >= Length) throw new IOException("Поток прерван");
         if (destination.Length == 0) return 0;
-        int want = (int)Math.Min(Math.Min(destination.Length, MaxBlock), Length - offset);
+        int within = (int)(offset % MaxBlock);
+        int want = (int)Math.Min(Math.Min(destination.Length, MaxBlock - within), Length - offset);
         if (want <= 0) return 0;
         ThrowIfFaulted();
         if (lifetime.IsCancellationRequested) throw new OperationCanceledException();
+        connectionToken.ThrowIfCancellationRequested();
+        int cached = rewind.ReadSlice(offset - within, within, destination.Span[..want]);
+        if (cached > 0) return cached;
         await gate.WaitAsync(connectionToken).ConfigureAwait(false);
         try
         {
@@ -64,6 +69,8 @@ internal sealed class TorrentPlayback : IAsyncDisposable
                     throw new IOException("Встроенный движок вернул неверный ответ");
                 }
                 await engine.Reader.ReadExactAsync(destination[..(int)count], timeout.Token).ConfigureAwait(false);
+                if (within == 0 && (count == MaxBlock || offset + count == Length))
+                    rewind.Write(offset, destination.Span[..(int)count]);
                 return (int)count;
             }
             catch (TorrentProtocolException ex)
@@ -114,6 +121,7 @@ internal sealed class TorrentPlayback : IAsyncDisposable
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         lifetime.Cancel();
         engine.Kill();
+        rewind.Dispose();
         await engine.DisposeAsync().ConfigureAwait(false);
     }
 }

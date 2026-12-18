@@ -10,14 +10,17 @@ namespace Vesper;
 
 /// <summary>
 /// Локальный HTTP-мост для LibVLC: только 127.0.0.1, случайный порт и секретный путь.
-/// Поддерживает HEAD/GET и Range (200/206/416), перемотка идёт через общий шлюз чтения движка.
+/// Поддерживает HEAD/GET и Range (200/206/416) для видеофайлов и фрагментов HLS.
 /// </summary>
-internal sealed class TorrentBridge : IAsyncDisposable
+internal sealed class PlaybackBridge : IAsyncDisposable
 {
+    internal sealed record Resource(long Length, Func<long, Memory<byte>, CancellationToken, Task<int>> ReadAsync,
+        string ContentType = "application/octet-stream");
+    private const int Block = 128 * 1024;
     private const int MaxHeaderBytes = 16 * 1024;
     private static readonly TimeSpan HeaderTimeout = TimeSpan.FromSeconds(15);
 
-    private readonly TorrentPlayback playback;
+    private readonly Func<string, CancellationToken, Task<Resource?>> open;
     private readonly TcpListener listener;
     private readonly byte[] secretPath;
     private readonly CancellationTokenSource stopping = new();
@@ -28,9 +31,12 @@ internal sealed class TorrentBridge : IAsyncDisposable
     public int Port { get; }
     public string Url { get; }
 
-    public TorrentBridge(TorrentPlayback playback)
+    public PlaybackBridge(Resource file) : this((path, _) =>
+        Task.FromResult(path.Length == 0 ? file : null)) { }
+
+    public PlaybackBridge(Func<string, CancellationToken, Task<Resource?>> open)
     {
-        this.playback = playback;
+        this.open = open;
         string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         secretPath = Encoding.UTF8.GetBytes("/" + secret);
         listener = new TcpListener(IPAddress.Loopback, 0);
@@ -67,6 +73,7 @@ internal sealed class TorrentBridge : IAsyncDisposable
             }
             Task task = HandleClientAsync(client, ct);
             clients[client] = task;
+            if (task.IsCompleted) clients.TryRemove(client, out _);
         }
     }
 
@@ -156,8 +163,8 @@ internal sealed class TorrentBridge : IAsyncDisposable
         }
 
         byte[] targetBytes = Encoding.UTF8.GetBytes(target);
-        bool secret = targetBytes.Length == secretPath.Length &&
-            CryptographicOperations.FixedTimeEquals(targetBytes, secretPath);
+        bool secret = targetBytes.Length >= secretPath.Length &&
+            CryptographicOperations.FixedTimeEquals(targetBytes.AsSpan(0, secretPath.Length), secretPath);
         if (!secret)
         {
             await TryStatusAsync(stream, "404 Not Found", sessionToken).ConfigureAwait(false);
@@ -170,6 +177,12 @@ internal sealed class TorrentBridge : IAsyncDisposable
             return;
         }
 
+        var playback = await open(target[secretPath.Length..], sessionToken).ConfigureAwait(false);
+        if (playback == null)
+        {
+            await TryStatusAsync(stream, "404 Not Found", sessionToken).ConfigureAwait(false);
+            return;
+        }
         headers.TryGetValue("Range", out string? rangeHeader);
         long length = playback.Length;
         RangeSelection range = ParseRange(rangeHeader, length);
@@ -196,7 +209,7 @@ internal sealed class TorrentBridge : IAsyncDisposable
                 "bytes " + start.ToString(CultureInfo.InvariantCulture) + "-" +
                 end.ToString(CultureInfo.InvariantCulture) + "/" + length.ToString(CultureInfo.InvariantCulture)));
         }
-        responseHeaders.Add(("Content-Type", "application/octet-stream"));
+        responseHeaders.Add(("Content-Type", playback.ContentType));
         responseHeaders.Add(("Content-Length", count.ToString(CultureInfo.InvariantCulture)));
         responseHeaders.Add(("Accept-Ranges", "bytes"));
         responseHeaders.Add(("Cache-Control", "no-store"));
@@ -204,7 +217,7 @@ internal sealed class TorrentBridge : IAsyncDisposable
         await WriteResponseHeadersAsync(stream, status, responseHeaders, sessionToken).ConfigureAwait(false);
         if (method == "HEAD" || count == 0) return;
 
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(TorrentPlayback.MaxBlock);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(Block);
         try
         {
             long position = start;
@@ -212,7 +225,7 @@ internal sealed class TorrentBridge : IAsyncDisposable
             while (remaining > 0)
             {
                 sessionToken.ThrowIfCancellationRequested();
-                int want = (int)Math.Min(TorrentPlayback.MaxBlock, remaining);
+                int want = (int)Math.Min(Block, remaining);
                 int read = await playback.ReadAsync(position, buffer.AsMemory(0, want), sessionToken).ConfigureAwait(false);
                 if (read <= 0) throw new IOException("Поток прерван");
                 await stream.WriteAsync(buffer.AsMemory(0, read), sessionToken).ConfigureAwait(false);

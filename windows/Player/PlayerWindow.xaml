@@ -1090,7 +1090,7 @@
                                     FontSize="14.5"
                                     FontWeight="SemiBold"
                                     Content="Закрыть"
-                                    Click="CloseButton_Click" />
+                                    Click="ErrorClose_Click" />
                         </StackPanel>
                     </StackPanel>
                 </Border>

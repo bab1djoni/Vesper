@@ -14,6 +14,11 @@ static Film Movie(string name, int year, bool series = false) =>
 
 var film = Movie("Кино", 2021);
 var series = Movie("Кино", 2021, true);
+var runtime = new VideoSource(VideoRequest.From(film with { Minutes = 106 }, 0, 0), "ОК", "1", "", 106 * 60);
+Check(runtime.RuntimeRank < (runtime with { DurationSeconds = 208 * 60 }).RuntimeRank &&
+    (runtime with { DurationSeconds = 116 * 60 }).RuntimeRank == 0, "prefer matching runtime, tolerate alternate cuts");
+Check(MainWindow.QualityTier(1072) == MainWindow.QualityTier(1080)
+    && MainWindow.QualityTier(720) != MainWindow.QualityTier(1080), "group close resolutions");
 string id = new string('a', 32);
 string Fixture(string title, bool paid = false, string kind = "Фильм") => JsonSerializer.Serialize(new
 {
@@ -44,6 +49,7 @@ await OkTests.RunAsync(film, series, Check);
 await SourceTests.RunAsync(film, series, Check);
 await ProviderTests.RunAsync(Check);
 await MobileSourcesTests.RunAsync(Check);
+await RewindTests.RunAsync(Check);
 if (args.Contains("--mobile-live"))
 {
     await MobileSourcesTests.LiveAsync(Check);
@@ -107,7 +113,13 @@ try
                         await CheckSampleAsync(native, uri, selected.Height, Path.Combine(temp, "sample.part"));
                     else await OkTests.CheckDownloadAsync(uri, temp, Check);
                 }
-                await PlayAsync(native, selected);
+                if (args.Contains("--rewind"))
+                {
+                    await using var cached = await RewindSession.TryOpenAsync(PlayerMedia.Resolve(selected.Url), default);
+                    Console.WriteLine($"rewind {kind} active={cached != null}");
+                    await PlayAsync(native, cached == null ? selected : selected with { Url = cached.Url });
+                }
+                else await PlayAsync(native, selected);
             }
             catch (Exception ex)
             {
@@ -137,6 +149,15 @@ try
         var groups = options.GroupBy(o => o.Source?.Provider).ToArray();
         foreach (var group in groups) Console.WriteLine($"{target.Title} {group.Key}={string.Join(",", group.Select(o => o.Height))}");
         if (options.Count == 0) { Environment.ExitCode = 1; continue; }
+        if (target == found && !options.Any(o => o.Source?.Provider == "ОК"))
+        {
+            var ok = new OkStreams();
+            foreach (var candidate in await ok.FindAsync(VideoRequest.From(target, 0, 0), CancellationToken.None))
+            {
+                try { Console.WriteLine($"OK {candidate.Key}: {(await ok.ExtractAsync(candidate, CancellationToken.None)).Count} files"); }
+                catch (Exception ex) { Console.WriteLine($"OK {candidate.Key}: {ex.GetType().Name} {(ex as HttpRequestException)?.StatusCode}"); }
+            }
+        }
         if (target == found || target.Title == "Высокая кухня")
             Check(options.Any(o => DownloadSources.IsOkVideoFile(new Uri(o.Url))), "OK returned direct MP4");
         foreach (var group in groups)

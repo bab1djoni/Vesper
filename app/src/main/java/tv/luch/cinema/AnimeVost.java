@@ -149,7 +149,7 @@ final class AnimeVost {
             c.setConnectTimeout(4000);c.setReadTimeout(7000);
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);
             c.setDoInput(true);c.setDoOutput(true);c.setRequestMethod("POST");
-            c.setRequestProperty("User-Agent","VesperTV/1.8 Android TV");
+            c.setRequestProperty("User-Agent","VesperTV/"+BuildConfig.VERSION_NAME+" Android TV");
             c.setRequestProperty("Accept","application/json");
             c.setRequestProperty("Accept-Encoding","identity");
             c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");

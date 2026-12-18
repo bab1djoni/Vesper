@@ -46,6 +46,13 @@ if (args.Length >= 2 && args[0] == "--probe-search")
     Stopwatch sw = Stopwatch.StartNew();
     IReadOnlyList<Film> rows = await CatalogService.LoadAsync("search", args[1], CancellationToken.None);
     sw.Stop();
+    if (rows.Count == 0)
+    {
+        var (titles, ok, _) = await ShikimoriCatalog.SearchPageAsync(args[1], 0, 1, null, CancellationToken.None);
+        Console.WriteLine($"Shikimori OK={ok} candidates={titles.Count}");
+        foreach (var item in titles.Take(3))
+            Console.WriteLine($"{item.Id} poster={item.Poster} ru={await ShikimoriCatalog.ConfirmRussianAsync(item, CancellationToken.None)}");
+    }
     Console.WriteLine($"search '{args[1]}': {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
     foreach (Film f in rows)
         Console.WriteLine($"{f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} | P={(f.Poster.Length > 0)} B={(f.Backdrop.Length > 0)}");
@@ -190,6 +197,9 @@ await Check("query parser and text helpers", () =>
     Assert(CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/episodes/previews/10359/5/n5FD4m1y3rMX4pCI.jpg"), "liberty preview");
     Assert(!CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/posters/10359/../../evil.jpg"), "liberty traversal");
     Assert(CatalogText.IsAllowedImageUrl("https://shikimori.io/system/animes/original/1535.jpg"), "shiki poster");
+    const string modern = "/uploads/poster/animes/64459/main_alt-5e0687e9cc73c52696a235efdb7cb75e.jpeg";
+    Assert(CatalogText.IsAllowedImageUrl(CatalogText.ShikiPosterUrl(64459, modern)) &&
+        CatalogText.ShikiPosterUrl(64458, modern) == "", "new poster URL is tied to title");
     Assert(!CatalogText.IsAllowedImageUrl("http://img1.zonapic.com/images/film_240/1/1.jpg"), "http image");
     Assert(CatalogText.Overview("Текст https://spam.example/x дальше") == "Текст дальше", "overview strips links");
     Assert(CatalogText.Normalized("Тетрадь смерти!") == "тетрадь смерти", "normalized");

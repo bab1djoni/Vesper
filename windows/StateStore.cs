@@ -31,6 +31,7 @@ internal sealed class StoreData
     public int Version { get; set; } = 1;
     public string? DownloadDirectory { get; set; }
     public bool? HideZeroSeeders { get; set; }
+    public string? LastDirect { get; set; }
     public string? Theme { get; set; }
     public List<Film> Favorites { get; set; } = new();
     public List<ProgressEntry> Progress { get; set; } = new();
@@ -133,6 +134,7 @@ internal static class StateStore
     private static StoreData Sanitize(StoreData source)
     {
         var clean = new StoreData { Version = 1, HideZeroSeeders = source.HideZeroSeeders, Theme = KnownTheme(source.Theme) };
+        if (source.LastDirect is { Length: > 0 and <= 200 }) clean.LastDirect = source.LastDirect;
         if (source.DownloadDirectory is { Length: > 0 } directory && Path.IsPathFullyQualified(directory)
             && directory.IndexOfAny(Path.GetInvalidPathChars()) < 0)
             clean.DownloadDirectory = directory;
@@ -569,6 +571,18 @@ internal static class StateStore
             EnsureLoaded();
             lock (Gate) return _data.HideZeroSeeders ?? true;
         }
+    }
+
+    internal static string? LastDirect
+    {
+        get { EnsureLoaded(); lock (Gate) return _data.LastDirect; }
+    }
+
+    internal static void RememberDirect(StreamOption option)
+    {
+        if (option.Preference is not { Length: > 0 and <= 200 } value) return;
+        EnsureLoaded();
+        lock (Gate) _data.LastDirect = value;
     }
 
     internal static string Theme

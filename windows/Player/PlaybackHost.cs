@@ -11,6 +11,12 @@ using System.Windows.Threading;
 
 namespace Vesper;
 
+internal interface ISourcePicker
+{
+    void RememberSource(StreamOption option);
+    void ShowOtherSources();
+}
+
 /// <summary>Встраивает view в страницу фильма и управляет полноэкранным режимом главного окна.</summary>
 internal static class PlaybackHost
 {
@@ -51,9 +57,13 @@ internal static class PlaybackHost
         try
         {
             await ShowViewAsync(owner, view, finished.Task, ct, isPlayerView: true).ConfigureAwait(true);
+            if (view.OtherSourcesRequested && !ct.IsCancellationRequested && owner is ISourcePicker picker)
+                picker.ShowOtherSources();
         }
         finally
         {
+            if (view.PlaybackStarted && source.Source != null && owner is ISourcePicker host)
+                host.RememberSource(source);
             view.CloseRequested -= OnCloseRequested;
             try
             {

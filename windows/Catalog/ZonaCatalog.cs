@@ -15,6 +15,7 @@ internal sealed record ZonaDetail(
     double Rating,
     int Episodes)
 {
+    public int Minutes { get; init; }
     public string[] Genres { get; init; } = Array.Empty<string>();
     public string[] Countries { get; init; } = Array.Empty<string>();
 }
@@ -453,8 +454,15 @@ internal static class ZonaCatalog
         string[] countries = LabelsFromAnchors(html, CountryAnchorRx, 8);
         if (countries.Length == 0) countries = LabelsFromPlain(html, CountryDdRx, 8);
 
+        var meta = Regex.Match(html, @"<meta\b[^>]*\bitemprop=[""']duration[""'][^>]*>", RegexOptions.IgnoreCase);
+        var runtime = CatalogText.Attr(meta.Value, "content").Trim();
+        var span = Regex.Match(runtime, @"^PT(?:(\d{1,2})H)?(?:(\d{1,3})M)?(?:\d+S)?$", RegexOptions.IgnoreCase);
+        int.TryParse(span.Groups[1].Value, out var hours);
+        int.TryParse(span.Success ? span.Groups[2].Value : runtime, out var minutes);
+        minutes += hours * 60;
         return new ZonaDetail(title, original, poster, backdrop, overview, rating, episodes)
         {
+            Minutes = minutes is > 0 and <= 1440 ? minutes : 0,
             Genres = genres,
             Countries = countries
         };
@@ -478,6 +486,7 @@ internal static class ZonaCatalog
             0,
             0)
         {
+            Minutes = detail.Minutes,
             Genres = detail.Genres,
             Countries = detail.Countries
         };

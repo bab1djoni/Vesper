@@ -86,9 +86,20 @@ final class StreamMenu {
     void providers(StreamTarget target){
         Main.Panel p=a.panel("Провайдеры",target.title());
         choicesPanel=p;
-        p.reloadOnReturn=false;
         class Choices {
             Provider filter;
+            boolean expanded;
+            void play(Option item){
+                if(!session.fresh(target.key)){
+                    a.message("Обновляем список. Выберите вариант ещё раз.");
+                    show(true);return;
+                }
+                a.app.remember(target.film);
+                a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
+                    .putExtra("key",target.key).putExtra("name",target.title()).putExtra("source",item.url)
+                    .putExtra("route","direct").putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label())
+                    .putExtra("hls",item.provider==Provider.RUTUBE||item.provider==Provider.MOSFILM),13);
+            }
             VideoSearchSession session;
             void show(boolean refresh){
                 session=prepare(p,target,refresh);
@@ -108,6 +119,17 @@ final class StreamMenu {
                 java.util.Set<Provider> available=new java.util.LinkedHashSet<>();
                 for(Option option:session.options)available.add(option.provider);
                 if(filter!=null&&!available.contains(filter))filter=null;
+                Option best=session.preferred(a.app.quality(),filter);
+                List<Option> visible=new ArrayList<>();
+                for(Option item:session.options)if(filter==null||item.provider==filter)visible.add(item);
+                boolean grouped=visible.size()>3;
+                TextView selected=null;
+                if(grouped){
+                    String action=a.app.pos(target.key)>5000?"Продолжить":"Смотреть";
+                    if(best.preference().equals(session.saved))action+=" · как в прошлый раз";
+                    selected=row(p,action,best.display(target),PLAY,()->play(best));
+                    selected.setTag("quick");
+                }
                 if(available.size()>1){
                     p.item(filter==null?"Все источники":filter.label,TUNE,()->{
                         Main.Panel pick=a.panel("Источник",target.title());
@@ -118,23 +140,29 @@ final class StreamMenu {
                         }
                     }).setTag("filter");
                 }
-                Option best=session.preferred(a.app.quality(),filter);
-                TextView selected=null;
-                for(Option item:session.options){
-                    if(filter!=null&&item.provider!=filter)continue;
-                    TextView button=p.item(item.label(),PLAY,()->{
-                        if(!session.fresh(target.key)){
-                            a.message("Обновляем список. Выберите вариант ещё раз.");
-                            show(true);return;
-                        }
-                        a.app.remember(target.film);
-                        a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
-                            .putExtra("key",target.key).putExtra("name",target.title()).putExtra("source",item.url)
-                            .putExtra("route","direct").putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label())
-                            .putExtra("hls",item.provider==Provider.RUTUBE||item.provider==Provider.MOSFILM),13);
-                    });
+                if(grouped){
+                    p.item(expanded?"Свернуть варианты":"Все варианты · "+visible.size(),TUNE,()->{
+                        expanded=!expanded;render(false);
+                    }).setTag("expand");
+                }
+                if(grouped&&!expanded){
+                    java.util.Map<String,List<Option>> groups=new java.util.LinkedHashMap<>();
+                    for(Option item:visible){
+                        String voice=item.voice.isEmpty()?"Без указания озвучки":item.voice;
+                        String group=voice+" · ~"+item.tier()+"p";
+                        groups.computeIfAbsent(group,k->new ArrayList<>()).add(item);
+                    }
+                    for(var entry:groups.entrySet()){
+                        List<Option> items=entry.getValue();
+                        p.item(entry.getKey()+" ("+items.size()+")",RIGHT,()->{
+                            Main.Panel pick=a.panel(entry.getKey(),target.title());
+                            for(Option item:items)pick.item(item.display(target),PLAY,()->{a.pop();play(item);});
+                        }).setTag("group:"+entry.getKey());
+                    }
+                }else for(Option item:visible){
+                    TextView button=p.item(item.display(target),PLAY,()->play(item));
                     button.setTag(item.identity());
-                    if(item==best)selected=button;
+                    if(!grouped&&item==best)selected=button;
                 }
                 if(session.pending==0){
                     p.item("Обновить список",AGAIN,()->show(true)).setTag("refresh");
@@ -149,7 +177,7 @@ final class StreamMenu {
                 else if(p.list.getChildCount()==0)a.focus(p.back);
             }
             void select(Provider provider){
-                filter=provider;a.pop();render(true);
+                expanded=false;filter=provider;a.pop();render(true);
             }
         }
         Choices choices=new Choices();

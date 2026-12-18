@@ -12,7 +12,7 @@ final class CoverCache {
     private static final int COUNT=200, MAX_ENTRY=2*1024*1024;
     private static final Pattern PUBLIC=Pattern.compile("https://(?:"+
         "smotret-anime\\.org/posters/[0-9]{1,10}\\.[0-9]{1,20}\\.(?:jpg|jpeg|png|webp)|"+
-        "shikimori\\.io/system/animes/original/[0-9]{1,10}\\.(?:jpg|jpeg|png|webp)|"+
+        "shikimori\\.io/(?:system/animes/original/[0-9]{1,10}|uploads/poster/animes/[0-9]{1,9}/main(?:_alt)?-[a-f0-9]{32})\\.(?:jpg|jpeg|png|webp)|"+
         "aniliberty\\.top/storage/releases/posters/[0-9]{1,10}/[A-Za-z0-9_-]{1,95}\\.(?:jpg|webp|png)|"+
         "image\\.tmdb\\.org/t/p/(?:w92|w154|w185|w342|w500|w780|original)/[A-Za-z0-9_-]{1,90}\\.(?:jpg|png|webp)|"+
         "img[1-4]\\."+CatalogContract.WEB+"pic\\.com/images/film_[0-9]{2,4}/[0-9]{1,8}/[0-9]{1,12}\\.jpg|"+

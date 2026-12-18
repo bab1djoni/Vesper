@@ -2,6 +2,7 @@ package tv.luch.cinema;
 
 import android.app.*;
 import android.os.*;
+import androidx.media3.datasource.*;
 import java.io.*;
 import java.util.*;
 
@@ -83,6 +84,36 @@ public class StreamCheck extends Instrumentation {
         if(before.optInt("height")<=0||before.optLong("position")<=0||!after.optBoolean("paused")||after.optDouble("speed")!=1.25)
             throw new AssertionError("HTML media state "+Arrays.toString(result));
     }
+    private String checkRewind() throws Exception{
+        Luch app=(Luch)getTargetContext().getApplicationContext();
+        byte[] bytes=new byte[5*1024*1024];
+        new Random(7).nextBytes(bytes);
+        java.util.concurrent.atomic.AtomicInteger reads=new java.util.concurrent.atomic.AtomicInteger();
+        DataSource.Factory network=()->{
+            reads.incrementAndGet();
+            return new ByteArrayDataSource(bytes);
+        };
+        String session=UUID.randomUUID().toString();
+        DataSpec spec=new DataSpec(android.net.Uri.parse("https://fixture.invalid/movie.mp4"));
+        DataSource first=app.rewind.wrap(network,session).createDataSource();
+        try{
+            first.open(spec);
+            for(int i=0;i<64;i++)DataSourceUtil.readExactly(first,65536);
+        }finally{first.close();}
+        int before=reads.get();
+        DataSource.Factory offline=()->new ByteArrayDataSource(new byte[]{0});
+        DataSource second=app.rewind.wrap(offline,session).createDataSource();
+        try{
+            second.open(spec.subrange(1048576,65536));
+            if(!Arrays.equals(DataSourceUtil.readExactly(second,65536),Arrays.copyOfRange(bytes,1048576,1114112)))
+                throw new AssertionError("Wrong video bytes");
+        }finally{second.close();}
+        DataSource next=app.rewind.wrap(network,UUID.randomUUID().toString()).createDataSource();
+        try{next.open(spec.subrange(1048576,65536));}finally{next.close();}
+        if(reads.get()<=before)throw new AssertionError("Cache crossed sessions");
+        return "PASS: 4 MiB read, replay at 1 MiB with upstream disabled, new session isolated";
+    }
+
     @Override public void onStart(){
         Bundle result=new Bundle();
         if(checkJacRed){
@@ -110,6 +141,8 @@ public class StreamCheck extends Instrumentation {
             return;
         }
         try{result.putString("home",new HomeCheck(this).run());}
+        catch(Throwable ex){result.putString("failure",android.util.Log.getStackTraceString(ex));}
+        try{result.putString("rewind",checkRewind());}
         catch(Throwable ex){result.putString("failure",android.util.Log.getStackTraceString(ex));}
         try{result.putString("session",new MediaSessionCheck().run());}
         catch(Throwable ex){result.putString("sessionFailure",android.util.Log.getStackTraceString(ex));}

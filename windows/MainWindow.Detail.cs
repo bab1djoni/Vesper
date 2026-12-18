@@ -113,6 +113,58 @@ public partial class MainWindow
             DetailScroll.ScrollToVerticalOffset(target);
     }
 
+    private void QuickWatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentSourceTab == "torrents") DetailJumpToPlayerButton_Click(sender, e);
+        else DetailWatch_Click(sender, e);
+    }
+
+    void ISourcePicker.RememberSource(StreamOption option) => StateStore.RememberDirect(option);
+
+    void ISourcePicker.ShowOtherSources()
+    {
+        if (_isClosing || _detailClosing || _detailFilm == null) return;
+        if (_currentSourceTab == "site") SetSourceTab("online");
+        if (_currentSourceTab == "online")
+        {
+            BuildOnlineFilterControls();
+            _showAllOptions = true;
+            RenderOnlineOptions();
+            _ = EnsureOnlineLoadedAsync();
+        }
+        DetailJumpToPlayerButton_Click(this, new RoutedEventArgs());
+    }
+
+    private void ChooseSite_Click(object sender, RoutedEventArgs e)
+    {
+        if (_detailFilm is not { Anime: false } || _currentSourceTab != "online") return;
+        SetSourceTab("site");
+        SiteWatchButton.BringIntoView();
+        SiteWatchButton.Focus();
+    }
+
+    private void SiteOther_Click(object sender, RoutedEventArgs e)
+    {
+        if (_detailFilm == null || _currentSourceTab != "site") return;
+        SetSourceTab("online");
+        DetailJumpToPlayerButton_Click(sender, e);
+        _ = EnsureOnlineLoadedAsync();
+    }
+
+    private void UpdateQuickWatchInfo()
+    {
+        var option = _filteredOnline.FirstOrDefault();
+        QuickWatchInfo.Text = _currentSourceTab switch
+        {
+            "site" => "Плеер сайта",
+            "online" when option != null => string.Join(" · ", new[] {
+                option.Preference != null && option.Preference == StateStore.LastDirect ? "Как в прошлый раз" : "",
+                option.Source?.Provider, option.Studio, UiText.Quality(option), option.RuntimeWarning
+            }.Where(s => !string.IsNullOrWhiteSpace(s))),
+            _ => ""
+        };
+    }
+
     private void DetailJumpToPlayerButton_Click(object sender, RoutedEventArgs e)
     {
         if (_detailFilm is null)
@@ -189,6 +241,9 @@ public partial class MainWindow
             : "Смотреть";
         var playerVisible = DetailPlayerSlot.Visibility == Visibility.Visible;
         var torrentsMode = string.Equals(_currentSourceTab, "torrents", StringComparison.Ordinal);
+        QuickWatchButton.Content = torrentsMode ? "К раздачам" : label;
+        QuickWatchButton.IsEnabled = !playerVisible;
+        UpdateQuickWatchInfo();
         if (torrentsMode)
         {
             DetailWatchLabel.Text = "Выберите раздачу выше";
@@ -545,6 +600,8 @@ internal sealed class OnlineOptionRow
             parts.Add(studio);
         if (quality.Length > 0 && !Label.Contains(quality, StringComparison.OrdinalIgnoreCase))
             parts.Add(quality);
+        if (option.RuntimeWarning.Length > 0) parts.Add(option.RuntimeWarning);
+        if (option.Source is { } source && !Label.Contains(source.Provider)) parts.Insert(0, source.Provider);
         Secondary = parts.Count == 0 ? "Онлайн-поток" : string.Join(" · ", parts);
         AutomationName = string.Equals(Secondary, "Онлайн-поток", StringComparison.Ordinal)
             ? Label
