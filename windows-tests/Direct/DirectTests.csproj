@@ -15,6 +15,8 @@
     <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Desktop/LoopbackRangeServer.cs" Link="LoopbackRangeServer.cs" />
+    <Content Include="../Segmented/fixtures/fmp4/*" Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../windows/Vesper.csproj" />
   </ItemGroup>
 </Project>

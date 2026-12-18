@@ -37,6 +37,7 @@ public partial class MainWindow
     private CancellationTokenSource? _browseLoadCts;
     private BrowseState? _browseLoadOwner;
     private bool _browseChromeInHome;
+    private double _posterRefreshOffset = double.NaN;
     private bool _suppressBrowseBringIntoView;
     private bool _suppressBrowseToolbar;
     private int _detailOpenVersion;
@@ -45,10 +46,10 @@ public partial class MainWindow
     private BrowseEmptyAction _browseEmptyAction = BrowseEmptyAction.Retry;
 
     private static bool IsBrowseSection(string section) =>
-        section is "home" or "movies" or "series" or "anime" or "anime-movies" or "anime-series" or "search";
+        section is "home" or "movies" or "series" or "anime-movies" or "anime-series" or "search";
 
     private static bool IsSearchReturnSection(string section) =>
-        section is "home" or "favorites" or "settings" or "movies" or "series" or "anime" or "anime-movies" or "anime-series";
+        section is "home" or "favorites" or "settings" or "movies" or "series" or "anime-movies" or "anime-series";
 
     private bool IsCurrentBrowse(BrowseState? state) =>
         state is not null && ReferenceEquals(_currentBrowse, state) && !_isClosing
@@ -127,9 +128,6 @@ public partial class MainWindow
 
         HeroCard.Visibility = display.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         EnsureHomeHero(state, display);
-        HomeCountText.Text = display.Count > 0
-            ? $"Показано {display.Count}"
-            : string.Empty;
         PosterGate.ScheduleRefresh();
     }
 
@@ -188,7 +186,6 @@ public partial class MainWindow
                     HomeView.Visibility = Visibility.Visible;
                     SectionView.Visibility = HeroCard.Visibility = Visibility.Collapsed;
                     BrowseToolbar.Visibility = Visibility.Visible;
-                    HomeCountText.Text = "Загружаем подборку…";
                     SyncBrowseToolbar(state);
                 }
             }
@@ -349,7 +346,7 @@ public partial class MainWindow
     {
         if (_suppressBrowseToolbar || _isClosing)
             return;
-        if (section is not ("movies" or "series" or "anime" or "anime-movies" or "anime-series"))
+        if (section is not ("movies" or "series" or "anime-movies" or "anime-series"))
             return;
         if (string.Equals(section, _currentSection, StringComparison.Ordinal))
             return;
@@ -391,7 +388,6 @@ public partial class MainWindow
             {
                 _homeItems.Clear();
                 _homeFilms = new List<Film>();
-                HomeCountText.Text = string.Empty;
             }
             else
             {
@@ -543,7 +539,6 @@ public partial class MainWindow
                             foreach (var film in first) _homeItems.Add(new FilmCardVm(film));
                             _homeFilms = first.ToList();
                             ShowHomeContent(state, first);
-                            HomeCountText.Text = $"Показано {first.Count} · загружаем ещё…";
                         });
                     page = await CatalogService.LoadPageAsync(state.Section, state.Query, pageNumber, state.Filter, cts.Token, preview);
                 }
@@ -832,13 +827,21 @@ public partial class MainWindow
 
     private void MainScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (e.OriginalSource != MainScroll) return;
         if (!_uiReady || _isClosing || _browseViewRestoring)
             return;
         if (_currentBrowse is not { } state || !IsCurrentBrowse(state))
             return;
 
         state.ScrollOffset = MainScroll.VerticalOffset;
-        PosterGate.ScheduleRefresh();
+        // Posters preload 600 DIPs beyond the viewport. Avoid walking every
+        // unloaded card on every intermediate frame of a wheel animation.
+        if (double.IsNaN(_posterRefreshOffset) || Math.Abs(_posterRefreshOffset - state.ScrollOffset) >= 120 ||
+            e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0 || e.ViewportWidthChange != 0)
+        {
+            _posterRefreshOffset = state.ScrollOffset;
+            PosterGate.ScheduleRefresh();
+        }
         if (DetailOverlay.Visibility == Visibility.Visible)
             return;
         if (!state.CompletedFirstLoad || !state.Pager.CanAutoLoad)

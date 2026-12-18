@@ -21,6 +21,7 @@ internal static class SitePlayerControls
           '#vesper-bottom{position:absolute;inset:auto 0 0;padding:52px var(--pad) 18px;background:linear-gradient(transparent,#000a 48%,#000e)}',
           '#vesper-ui #vesper-play{width:44px;height:44px;border-radius:50%;background:#faf9f7;color:#151619;margin-right:4px}',
           '#vesper-ui #vesper-play:hover{background:var(--beam)}',
+          '#vesper-ui #vesper-fullscreen{width:44px;height:44px;padding:0;margin-left:auto}',
           '#vesper-ui #vesper-options{background:#ffffff18;padding:0 12px;margin-left:auto}',
           '#vesper-ui #vesper-options:hover,#vesper-ui #vesper-options[aria-expanded=true]{background:#ffffff30}',
           '#vesper-time{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px;margin-left:10px}',
@@ -52,9 +53,16 @@ internal static class SitePlayerControls
             b.innerHTML=icon(body);
             return b;
         }
-        const close=mkbtn('vesper-close','<path d="M6 6l12 12M6 18L18 6"/>','Закрыть (Esc)');
-        find('top').append(close);
-        const fullscreen=mkbtn('vesper-fullscreen','<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>','Во весь экран (F)');
+        const close=mkbtn('vesper-close','<path d="M20 12H4m7-7-7 7 7 7"/>','Вернуться к описанию');
+        find('top').prepend(close);
+        const fullscreen=mkbtn('vesper-fullscreen','','');
+        function setFullscreen(active){
+            fullscreen.innerHTML=icon(active?'<path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/>':
+                '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>');
+            fullscreen.title=active?'Выйти из полноэкранного режима (Esc)':'Во весь экран (F11)';
+            fullscreen.setAttribute('aria-label',fullscreen.title);
+        }
+        setFullscreen(__FULLSCREEN__);
         const play=mkbtn('vesper-play','','Пауза (Пробел)');
         const skip=mirror=>'<path transform="'+(mirror?'translate(24 0) scale(-1 1)':'')+'" d="M4 9a9 9 0 1 1-.5 5M4 4v5h5"/>'+
             '<text x="12" y="15.7" fill="currentColor" stroke="none" text-anchor="middle" style="font:700 9px Segoe UI">10</text>';

@@ -400,9 +400,7 @@ public partial class DetailGallery : UserControl
     private void ScrollStrip(int direction)
     {
         var step = Math.Max(180, DetailGalleryScroll.ViewportWidth * ThumbStepFraction);
-        var target = Math.Clamp(DetailGalleryScroll.HorizontalOffset + direction * step,
-            0, DetailGalleryScroll.ScrollableWidth);
-        DetailGalleryScroll.ScrollToHorizontalOffset(target);
+        ScrollMotion.Slide(DetailGalleryScroll, direction * step);
     }
 
     private void GalleryScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)

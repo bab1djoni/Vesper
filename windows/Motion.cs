@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -36,6 +35,7 @@ internal static class Motion
     private sealed class CardParts
     {
         public bool Prepared;
+        public FrameworkElement? Poster;
         public UIElement? HoverShade;
         public UIElement? FocusRing;
     }
@@ -78,7 +78,11 @@ internal static class Motion
 
         var from = target.Opacity;
         if (Math.Abs(from - value) < 0.001)
+        {
+            // A fast enter/leave can reverse before the first animation frame.
+            SnapOpacity(target, value);
             return;
+        }
 
         target.BeginAnimation(UIElement.OpacityProperty, Make(from, value, ms), HandoffBehavior.SnapshotAndReplace);
     }
@@ -322,6 +326,17 @@ internal static class Motion
         if (control is Button button && IsCardButton(button))
         {
             var parts = PrepareCard(button);
+            if (parts.Poster is { } poster)
+            {
+                var scale = EnsureScale(poster);
+                var from = scale.ScaleX;
+                var to = hovered && Enabled ? 1.015 : 1;
+                scale.ScaleX = scale.ScaleY = to;
+                var zoom = animate && Enabled ? Make(from, to, 180) : null;
+                if (zoom != null) zoom.FillBehavior = FillBehavior.Stop;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
+            }
             if (parts.HoverShade is null)
                 return;
             parts.HoverShade.SetValue(UIElement.VisibilityProperty, Visibility.Visible);
@@ -426,6 +441,7 @@ internal static class Motion
         if (parts.Prepared)
             return parts;
 
+        parts.Poster = FindNamed<FrameworkElement>(card, "PosterBox");
         parts.HoverShade = FindNamed<FrameworkElement>(card, "HoverShade");
         parts.FocusRing = FindNamed<FrameworkElement>(card, "FocusRing");
         if (parts.HoverShade is not null)
@@ -467,13 +483,9 @@ public partial class MainWindow
     private void InitializeMotion()
     {
         Motion.EnsureHooks();
+        ScrollMotion.Attach(MainScroll);
+        ScrollMotion.Attach(DetailScroll);
         BrowseToolbar.IsVisibleChanged += BrowseToolbar_MotionIsVisibleChanged;
-        DependencyPropertyDescriptor.FromProperty(UIElement.VisibilityProperty, typeof(UIElement))
-            ?.AddValueChanged(DetailPlayerSlot, (_, _) =>
-            {
-                if (_uiReady)
-                    UpdateDetailSizing();
-            });
         PreviewMouseDown += MainWindow_MotionPreviewMouseDown;
         Closed += (_, _) =>
         {

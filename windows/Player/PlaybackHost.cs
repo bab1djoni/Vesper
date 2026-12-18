@@ -11,13 +11,16 @@ using System.Windows.Threading;
 
 namespace Vesper;
 
-internal interface ISourcePicker
+internal interface IPlaybackShell
 {
+    Grid PlaybackSurface { get; }
+    IReadOnlyList<StreamOption> Sources { get; }
+    Task<StreamOption> RefreshSourceAsync(StreamOption option, CancellationToken ct);
     void RememberSource(StreamOption option);
     void ShowOtherSources();
 }
 
-/// <summary>Встраивает view в страницу фильма и управляет полноэкранным режимом главного окна.</summary>
+/// <summary>Размещает видео и управляет полноэкранным режимом главного окна.</summary>
 internal static class PlaybackHost
 {
     private static readonly object Sync = new();
@@ -57,13 +60,13 @@ internal static class PlaybackHost
         try
         {
             await ShowViewAsync(owner, view, finished.Task, ct, isPlayerView: true).ConfigureAwait(true);
-            if (view.OtherSourcesRequested && !ct.IsCancellationRequested && owner is ISourcePicker picker)
+            if (view.OtherSourcesRequested && !ct.IsCancellationRequested && owner is IPlaybackShell picker)
                 picker.ShowOtherSources();
         }
         finally
         {
-            if (view.PlaybackStarted && source.Source != null && owner is ISourcePicker host)
-                host.RememberSource(source);
+            if (view.LastPlayedSource is { Source: not null } played && owner is IPlaybackShell host)
+                host.RememberSource(played);
             view.CloseRequested -= OnCloseRequested;
             try
             {
@@ -248,13 +251,9 @@ internal static class PlaybackHost
         private IntPtr _hwnd;
         private IntPtr _originalStyle;
         private IntPtr _originalExStyle;
-        private PlayerNative.RECT _originalRect;
         private PlayerNative.RECT _windowedRect;
-        private WindowState _originalState = WindowState.Normal;
         private WindowState _windowedState = WindowState.Normal;
-        private bool _originalRectValid;
         private bool _windowedRectValid;
-        private bool _ownerStyleCaptured;
         private volatile bool _isFullscreen;
         private bool _fullscreenApplied;
         private bool _ownerBoundsTouched;
@@ -284,9 +283,15 @@ internal static class PlaybackHost
             if (_hwnd == IntPtr.Zero)
                 throw new InvalidOperationException("Главное окно ещё не создано.");
 
-            CaptureOriginalOwnerState();
             _originalFocus = Keyboard.FocusedElement;
-            _slot = FindPlayerSlot(_owner, _root);
+            var shell = _owner as IPlaybackShell;
+            _slot = shell?.PlaybackSurface ?? FindPlayerSlot(_owner, _root);
+            if (shell != null)
+            {
+                foreach (UIElement child in _root.Children)
+                    if (!ReferenceEquals(child, _slot))
+                        MuteElement(child);
+            }
 
             if (_slot != null)
             {
@@ -316,7 +321,10 @@ internal static class PlaybackHost
                 player.CloseRequested += OnViewCloseRequested;
 
             _attached = true;
-            FocusView();
+            if (shell != null)
+                EnterFullscreen();
+            if (!_isFullscreen)
+                FocusView();
         }
 
         public void Start()
@@ -402,23 +410,6 @@ internal static class PlaybackHost
                 ExitFullscreen();
             else
                 EnterFullscreen();
-        }
-
-        private void CaptureOriginalOwnerState()
-        {
-            _originalState = _owner.WindowState;
-            _windowedState = _originalState;
-            if (PlayerNative.GetWindowRect(_hwnd, out var rect) && !rect.IsEmpty)
-            {
-                _originalRect = rect;
-                _originalRectValid = true;
-                _windowedRect = rect;
-                _windowedRectValid = true;
-            }
-
-            _originalStyle = PlayerNative.GetWindowLongPtr(_hwnd, PlayerNative.GWL_STYLE);
-            _originalExStyle = PlayerNative.GetWindowLongPtr(_hwnd, PlayerNative.GWL_EXSTYLE);
-            _ownerStyleCaptured = true;
         }
 
         private void MuteElement(UIElement element)
@@ -628,14 +619,7 @@ internal static class PlaybackHost
             if (_stopped || _fullscreenApplied || _hwnd == IntPtr.Zero)
                 return;
 
-            _windowedState = _owner.WindowState;
-            _windowedRectValid = PlayerNative.GetWindowRect(_hwnd, out var currentRect) && !currentRect.IsEmpty;
-            if (_windowedRectValid)
-                _windowedRect = currentRect;
-
-            if (_owner.WindowState != WindowState.Normal)
-                _owner.WindowState = WindowState.Normal;
-            if (!PlayerNative.GetWindowRect(_hwnd, out currentRect) || currentRect.IsEmpty)
+            if (!PlayerNative.GetWindowRect(_hwnd, out var currentRect) || currentRect.IsEmpty)
                 return;
 
             var monitor = PlayerNative.MonitorFromWindow(_hwnd, PlayerNative.MONITOR_DEFAULTTONEAREST);
@@ -656,7 +640,16 @@ internal static class PlaybackHost
             if (target.IsEmpty)
                 return;
 
-            MoveViewToFullscreenLayer();
+            // Сохраняем обычные границы отдельно от состояния «Развёрнуто».
+            _windowedState = _owner.WindowState;
+            if (_windowedState != WindowState.Normal)
+                _owner.WindowState = WindowState.Normal;
+            _windowedRectValid = PlayerNative.GetWindowRect(_hwnd, out _windowedRect) && !_windowedRect.IsEmpty;
+            _originalStyle = PlayerNative.GetWindowLongPtr(_hwnd, PlayerNative.GWL_STYLE);
+            _originalExStyle = PlayerNative.GetWindowLongPtr(_hwnd, PlayerNative.GWL_EXSTYLE);
+            _ownerBoundsTouched = true;
+            if (_owner is not IPlaybackShell)
+                MoveViewToFullscreenLayer();
 
             var popupStyle = (_originalStyle.ToInt64() & ~PlayerNative.WS_OVERLAPPEDWINDOW) |
                              PlayerNative.WS_POPUP |
@@ -675,7 +668,6 @@ internal static class PlaybackHost
                 PlayerNative.SWP_NOOWNERZORDER);
 
             _fullscreenApplied = true;
-            _ownerBoundsTouched = true;
             _isFullscreen = true;
             if (!offscreen)
             {
@@ -684,6 +676,8 @@ internal static class PlaybackHost
 
             if (_view is PlayerWindow player)
                 player.NotifyFullscreenChanged(true);
+            else if (_view is CinemaPlayerView site)
+                site.NotifyFullscreenChanged(true);
             FocusView();
         }
 
@@ -694,10 +688,14 @@ internal static class PlaybackHost
 
             RestoreOwnerBounds(_windowedState, _windowedRect, _windowedRectValid);
             _fullscreenApplied = false;
-            MoveViewBackToInlineHost();
+            _ownerBoundsTouched = false;
+            if (_owner is not IPlaybackShell)
+                MoveViewBackToInlineHost();
             _isFullscreen = false;
             if (_view is PlayerWindow player)
                 player.NotifyFullscreenChanged(false);
+            else if (_view is CinemaPlayerView site)
+                site.NotifyFullscreenChanged(false);
             FocusView();
         }
 
@@ -784,7 +782,7 @@ internal static class PlaybackHost
 
         private void RestoreOwnerBounds(WindowState state, PlayerNative.RECT rect, bool rectValid)
         {
-            if (!_ownerStyleCaptured || _hwnd == IntPtr.Zero)
+            if (!_ownerBoundsTouched || _hwnd == IntPtr.Zero)
                 return;
 
             PlayerNative.SetWindowLongPtr(_hwnd, PlayerNative.GWL_STYLE, _originalStyle);
@@ -922,8 +920,8 @@ internal static class PlaybackHost
 
             if (restoreOwner)
             {
-                if (_ownerBoundsTouched || _owner.WindowState != _originalState)
-                    RestoreOwnerBounds(_originalState, _originalRect, _originalRectValid);
+                if (_ownerBoundsTouched)
+                    RestoreOwnerBounds(_windowedState, _windowedRect, _windowedRectValid);
                 RestoreOriginalFocus();
             }
 
