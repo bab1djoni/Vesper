@@ -134,6 +134,39 @@ internal static class Program
                 RunPhase(dataDir, "catalog-update-verify-visible");
                 RunPhase(dataDir, "catalog-update-verify-complete");
             });
+
+            Test("theme defaults to graphite and keeps a known choice across restart", () =>
+            {
+                string dataDir = Path.Combine(root, "theme");
+                Directory.CreateDirectory(dataDir);
+                RunPhase(dataDir, "theme-default");
+                File.WriteAllText(Path.Combine(dataDir, "state.json"),
+                    "{\"Version\":1,\"Theme\":\"nope\",\"HideZeroSeeders\":false,\"DownloadDirectory\":\"C:\\\\VesperThemeKeep\",\"Favorites\":[{\"Id\":\"zona/movie/kept\",\"Title\":\"Kept\",\"Original\":\"\",\"Year\":2020,\"Series\":false,\"Anime\":false,\"Poster\":\"\",\"Backdrop\":\"\",\"Overview\":\"\",\"Rating\":0}]}");
+                RunPhase(dataDir, "theme-unknown");
+                RunPhase(dataDir, "theme-warm");
+                RunPhase(dataDir, "theme-verify-warm");
+                RunPhase(dataDir, "theme-cool");
+                RunPhase(dataDir, "theme-verify-cool");
+                RunPhase(dataDir, "theme-black");
+                RunPhase(dataDir, "theme-verify-black");
+            });
+
+            Test("seedless torrent filter defaults to hidden and survives restart", () =>
+            {
+                string dataDir = Path.Combine(root, "seeders");
+                Directory.CreateDirectory(dataDir);
+                RunPhase(dataDir, "seeders-default");
+                RunPhase(dataDir, "seeders-off");
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(dataDir, "state.json")));
+                if (!doc.RootElement.TryGetProperty("HideZeroSeeders", out JsonElement flag) || flag.ValueKind != JsonValueKind.False)
+                    throw new Exception("expected HideZeroSeeders false in state.json");
+                RunPhase(dataDir, "seeders-verify-off");
+                RunPhase(dataDir, "seeders-on");
+                using JsonDocument onDisk = JsonDocument.Parse(File.ReadAllText(Path.Combine(dataDir, "state.json")));
+                if (!onDisk.RootElement.TryGetProperty("HideZeroSeeders", out JsonElement onFlag) || onFlag.ValueKind != JsonValueKind.True)
+                    throw new Exception("expected HideZeroSeeders true in state.json");
+                RunPhase(dataDir, "seeders-verify-on");
+            });
         }
         finally
         {
@@ -263,6 +296,34 @@ internal static class Program
                 case "catalog-update-seed": CatalogUpdateSeed(); break;
                 case "catalog-update-verify-visible": CatalogUpdateVerifyVisible(); break;
                 case "catalog-update-verify-complete": CatalogUpdateVerifyComplete(); break;
+                case "theme-default": Check(StateStore.Theme == "graphite", "missing theme must be graphite"); break;
+                case "theme-unknown":
+                    Check(StateStore.Theme == "graphite", "unknown theme must fall back to graphite");
+                    Check(!StateStore.HideZeroSeeders, "unknown theme must keep the torrent filter");
+                    Check(StateStore.IsFavorite("zona/movie/kept"), "unknown theme must keep favorites");
+                    Check(StateStore.DownloadDirectory == "C:\\VesperThemeKeep", "unknown theme must keep the download folder");
+                    break;
+                case "theme-warm":
+                    Check(StateStore.SaveTheme("warm"), "could not save warm");
+                    Check(!StateStore.SaveTheme("pine"), "removed theme was saved");
+                    Check(StateStore.Theme == "warm", "theme did not change");
+                    break;
+                case "theme-verify-warm": Check(StateStore.Theme == "warm", "warm theme did not survive restart"); break;
+                case "theme-cool": Check(StateStore.SaveTheme("cool"), "could not save cool"); break;
+                case "theme-verify-cool": Check(StateStore.Theme == "cool", "cool theme did not survive restart"); break;
+                case "theme-black": Check(StateStore.SaveTheme("black"), "could not save black"); break;
+                case "theme-verify-black": Check(StateStore.Theme == "black", "black theme did not survive restart"); break;
+                case "seeders-default": Check(StateStore.HideZeroSeeders, "missing filter must hide seedless torrents"); break;
+                case "seeders-off":
+                    Check(StateStore.SaveHideZeroSeeders(false), "could not save hidden seeders off");
+                    Check(!StateStore.HideZeroSeeders, "filter stayed on");
+                    break;
+                case "seeders-verify-off": Check(!StateStore.HideZeroSeeders, "cleared filter did not survive restart"); break;
+                case "seeders-on":
+                    Check(StateStore.SaveHideZeroSeeders(true), "could not save hidden seeders on");
+                    Check(StateStore.HideZeroSeeders, "filter stayed off");
+                    break;
+                case "seeders-verify-on": Check(StateStore.HideZeroSeeders, "enabled filter did not survive restart"); break;
                 default: throw new Exception("unknown scenario: " + scenario);
             }
             Console.WriteLine("PASS " + scenario);
@@ -280,6 +341,8 @@ internal static class Program
         StateStore.EnsureLoaded();
         Check(string.IsNullOrEmpty(StateStore.LoadWarning), "unexpected load warning: " + StateStore.LoadWarning);
         Check(StateStore.IsFavorite("zona/movie/old-fav"), "legacy favorite lost");
+        Check(StateStore.HideZeroSeeders, "legacy state must keep the default torrent filter");
+        Check(StateStore.Theme == "graphite", "legacy state must keep the graphite theme");
         ProgressEntry? oldProgress = StateStore.GetProgress("zona/movie/old-progress");
         Check(oldProgress is not null && oldProgress.PositionMs == 120_000 && oldProgress.DurationMs == 600_000,
             "legacy progress lost");

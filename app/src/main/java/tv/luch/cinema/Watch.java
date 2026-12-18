@@ -163,10 +163,10 @@ public final class Watch extends Stage {
             surface.setFocusable(true);surface.setFocusableInTouchMode(true);focus(surface);
         }
         overlay=put(root,frame(),0,0,960,540);
-        wash(overlay,960,540,true,0xec131415,INK);
+        wash(overlay,960,540,true,0xec100f16,INK);
         logo(overlay,43,20);
         label(overlay,name,47,190,850,66,28,PAPER,2);
-        status=label(overlay,"Открываем видео…",49,266,846,44,17,GOLD,1);
+        status=label(overlay,"Открываем видео…",49,266,846,44,17,FOCUS_COLOR,1);
         focus(btn(overlay,"Назад",BACK,null,49,342,132,this::finish));
         if(release!=null){
             remoteStarted=false;

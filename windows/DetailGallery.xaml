@@ -16,7 +16,7 @@
             <Setter Property="Height" Value="135" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="0,0,12,0" />
-            <Setter Property="Background" Value="#161719" />
+            <Setter Property="Background" Value="{DynamicResource PanelDeepBrush}" />
             <Setter Property="BorderBrush" Value="#1FFFFFFF" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
@@ -31,7 +31,7 @@
                             <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
                             <Border x:Name="MotionHover" Background="#1AFFFFFF" CornerRadius="8"
                                     Opacity="0" IsHitTestVisible="False" />
-                            <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2.5"
+                            <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2.5"
                                     CornerRadius="8" Opacity="0" IsHitTestVisible="False" />
                         </Grid>
                     </ControlTemplate>
@@ -95,7 +95,7 @@
             </Button>
         </Grid>
 
-        <Border x:Name="ZoomView" Visibility="Collapsed" Background="{StaticResource PanelDeepBrush}"
+        <Border x:Name="ZoomView" Visibility="Collapsed" Background="{DynamicResource PanelDeepBrush}"
                 BorderBrush="{StaticResource HairlineBrush}" BorderThickness="1" CornerRadius="12" Padding="16"
                 local:ViewHelpers.RoundedClip="12">
             <StackPanel>
@@ -128,7 +128,7 @@
 
                 <Grid x:Name="ZoomStageHost" HorizontalAlignment="Center">
                     <Grid x:Name="ZoomStage" HorizontalAlignment="Center" VerticalAlignment="Center"
-                          Background="#0B0C0E" local:ViewHelpers.RoundedClip="10">
+                          Background="{DynamicResource InkBrush}" local:ViewHelpers.RoundedClip="10">
                         <Image x:Name="ZoomImage" Stretch="Uniform" HorizontalAlignment="Stretch"
                                VerticalAlignment="Stretch" />
                         <Border BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="10"

@@ -30,6 +30,8 @@ internal sealed class StoreData
 {
     public int Version { get; set; } = 1;
     public string? DownloadDirectory { get; set; }
+    public bool? HideZeroSeeders { get; set; }
+    public string? Theme { get; set; }
     public List<Film> Favorites { get; set; } = new();
     public List<ProgressEntry> Progress { get; set; } = new();
     public List<WatchedEntry> Watched { get; set; } = new();
@@ -130,7 +132,7 @@ internal static class StateStore
 
     private static StoreData Sanitize(StoreData source)
     {
-        var clean = new StoreData { Version = 1 };
+        var clean = new StoreData { Version = 1, HideZeroSeeders = source.HideZeroSeeders, Theme = KnownTheme(source.Theme) };
         if (source.DownloadDirectory is { Length: > 0 } directory && Path.IsPathFullyQualified(directory)
             && directory.IndexOfAny(Path.GetInvalidPathChars()) < 0)
             clean.DownloadDirectory = directory;
@@ -555,6 +557,60 @@ internal static class StateStore
             _data.DownloadDirectory = directory;
             if (SaveNow(out _)) return true;
             _data.DownloadDirectory = previous;
+            return false;
+        }
+    }
+
+    /// <summary>Скрывать раздачи с нулём сидов. Если настройка ещё не сохранялась, она включена.</summary>
+    internal static bool HideZeroSeeders
+    {
+        get
+        {
+            EnsureLoaded();
+            lock (Gate) return _data.HideZeroSeeders ?? true;
+        }
+    }
+
+    internal static string Theme
+    {
+        get
+        {
+            EnsureLoaded();
+            lock (Gate) return string.IsNullOrEmpty(_data.Theme) ? "graphite" : _data.Theme;
+        }
+    }
+
+    internal static bool SaveTheme(string theme)
+    {
+        EnsureLoaded();
+        var known = KnownTheme(theme);
+        if (known is null)
+            return false;
+        lock (Gate)
+        {
+            string? previous = _data.Theme;
+            _data.Theme = known;
+            if (SaveNow(out _)) return true;
+            _data.Theme = previous;
+            return false;
+        }
+    }
+
+    private static string? KnownTheme(string? theme) => theme switch
+    {
+        "graphite" or "black" or "cool" or "soft" or "warm" or "indigo" => theme,
+        _ => null,
+    };
+
+    internal static bool SaveHideZeroSeeders(bool hide)
+    {
+        EnsureLoaded();
+        lock (Gate)
+        {
+            bool? previous = _data.HideZeroSeeders;
+            _data.HideZeroSeeders = hide;
+            if (SaveNow(out _)) return true;
+            _data.HideZeroSeeders = previous;
             return false;
         }
     }

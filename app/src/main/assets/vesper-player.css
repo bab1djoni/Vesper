@@ -3,7 +3,7 @@ html[data-vesper] .vjs-settings-popup[data-v-menu] {
     --v-unit: 0.104166667vw; /* 960 × 540 */
     --v-gap: calc(7 * var(--v-unit));
     --v-radius: calc(6 * var(--v-unit));
-    --v-mark: #ffbd76;
+    --v-mark: #ff947f;
     box-sizing: border-box;
     position: fixed !important;
     top: 0 !important;
@@ -14,10 +14,10 @@ html[data-vesper] .vjs-settings-popup[data-v-menu] {
     height: 100vh !important;
     max-height: none !important;
     padding: 3vw 3.25vw 2.5vw 2.9vw !important;
-    background: #191a1c !important;
+    background: #17151f !important;
     border-radius: 0 !important;
     box-shadow: none !important;
-    color: #f9f8f5 !important;
+    color: #f9f7ff !important;
     font: 600 1.55vw/1.3 Onest, Roboto, sans-serif;
     text-align: left;
     -webkit-text-size-adjust: 100%;
@@ -52,7 +52,7 @@ html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-quality-block {
     gap: 0;
     margin: 0 0 1.35vw !important;
     padding: 0 0 1.35vw !important;
-    border-bottom: 1px solid #383a3f !important;
+    border-bottom: 1px solid #39354a !important;
     overflow: auto hidden;
 }
 
@@ -78,8 +78,8 @@ html[data-vesper] .vjs-settings-popup[data-v-menu][data-v-caption]:not([data-v-c
     overflow-wrap: anywhere;
     padding-top: 1.1vw;
     margin-top: .75vw;
-    border-top: 1px solid #383a3f;
-    color: #c1c4cb;
+    border-top: 1px solid #39354a;
+    color: #c4bfd2;
     font: 600 1.45vw/1.3 Onest, Roboto, sans-serif;
 }
 
@@ -99,18 +99,18 @@ html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] bu
     opacity: 1;
     border-radius: var(--v-radius);
     box-shadow: none;
-    background: #27282b !important;
-    color: #e8e9eb !important;
+    background: #2b2838 !important;
+    color: #e9e6f1 !important;
     font: 675 1.55vw/1.3 Onest, Roboto, sans-serif;
-    --v-detail: #c1c4cb;
+    --v-detail: #c4bfd2;
 }
 
 html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] button[data-v-focus] {
-    outline: .28vw solid #bcdcff;
+    outline: .28vw solid #cdbbff;
     outline-offset: -.28vw;
-    background: #29394b !important;
-    color: #f9f8f5 !important;
-    --v-detail: #c9e2ff;
+    background: #39304e !important;
+    color: #f9f7ff !important;
+    --v-detail: #dfd2ff;
 }
 
 html[data-vesper] .vjs-settings-popup[data-v-menu] button .vjs-button-option-text {
@@ -156,7 +156,7 @@ html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-quality-option-active::a
     left: 31%;
     border-radius: .2vw;
     background: var(--v-mark);
-    box-shadow: 0 0 0 1px #131415;
+    box-shadow: 0 0 0 1px #100f16;
 }
 
 html[data-vesper] .vjs-settings-popup[data-v-menu] button.vjs-audio-option {
@@ -219,7 +219,7 @@ html[data-vesper] .video-js.vjs-default-skin .vjs-settings-popup[data-v-menu] bu
     width: .88vw;
     height: .88vw;
     background: var(--v-mark) !important;
-    box-shadow: 0 0 0 1px #131415;
+    box-shadow: 0 0 0 1px #100f16;
 }
 
 html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-audio-option-error .vjs-button-option-text,
@@ -240,7 +240,7 @@ html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-settings-loader {
     position: static;
     flex: none;
     padding: 1.1vw 0 0;
-    background: #191a1c;
-    color: #c1c4cb;
+    background: #17151f;
+    color: #c4bfd2;
     font-size: 1.4vw;
 }

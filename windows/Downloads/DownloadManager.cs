@@ -56,6 +56,8 @@ internal sealed class DownloadManager
 
     internal string DownloadDirectory { get; private set; }
 
+    internal event EventHandler? DownloadDirectoryChanged;
+
     internal static string DefaultDownloadsDirectory => DownloadFiles.DefaultDirectory;
 
     internal async Task ChangeDownloadDirectoryAsync(string? directory)
@@ -69,6 +71,7 @@ internal sealed class DownloadManager
         if (!StateStore.SaveDownloadDirectory(directory))
             throw new DownloadException("Не удалось сохранить настройку. Папка загрузок не изменилась.");
         DownloadDirectory = directory ?? DefaultDownloadsDirectory;
+        DownloadDirectoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private sealed class Job
