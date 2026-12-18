@@ -292,6 +292,7 @@ $requiredFiles = @(
     'Unbounded.ttf',
     'THIRD-PARTY-NOTICES.md',
     'LICENSE-ENGINE.txt',
+    'LICENSE-RUST.txt',
     'LICENSE-LIBVLC.txt',
     'LICENSE-ONEST.txt',
     'LICENSE-UNBOUNDED.txt'

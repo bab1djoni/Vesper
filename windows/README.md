@@ -74,6 +74,7 @@ MSI не подписан сертификатом Vesper, поэтому Window
 - Windows 10 1903+ или Windows 11 (x64);
 - .NET 8 SDK. В репозитории используется подготовленный SDK `../tools/dotnet-win8/dotnet.exe` относительно корня репозитория, то есть `tools/dotnet-win8/dotnet.exe` рядом с папкой репозитория;
 - Go 1.24+ в `PATH` или в `../tools/go/bin/go.exe` для сборки `vesper-engine.exe`; путь можно указать параметром `-Go C:\path\to\go.exe`;
+- Rust stable с целью `x86_64-pc-windows-gnu` и MinGW-w64 x64. Команды `cargo`, `gcc` и `dlltool` должны быть в `PATH`.
 - доступ к NuGet для восстановления зафиксированных пакетов `LibVLCSharp.WPF 3.10.2` и `VideoLAN.LibVLC.Windows 3.0.24`.
 - для упаковки нужен переносимый WiX Toolset 6.0.2 в `../tools/wix/wix.exe` и расширение `WixToolset.UI.wixext.dll` в `../tools/wix-ext`.
 
@@ -83,7 +84,7 @@ MSI не подписан сертификатом Vesper, поэтому Window
 .\build.ps1
 ```
 
-Скрипт делает `dotnet publish` проекта `Vesper.csproj` в `windows\out` в режиме self-contained для `win-x64` с `-p:Platform=x64`, без single-file, с детерминированной сборкой. В `Vesper.csproj` отключены x86- и arm64-компоненты LibVLC, поэтому в `out\libvlc` копируется только `win-x64`. Затем скрипт собирает Go-движок из `engine\` в `out\vesper-engine.exe` и проверяет наличие обязательных файлов.
+Скрипт публикует автономную сборку `win-x64` в `windows\out`. Затем Cargo собирает статическую библиотеку из `engine\torrent`, а Go связывает её с каталогом и протоколом плеера в `out\vesper-engine.exe`. Инструкции по проверке движка есть в [engine/README.md](../engine/README.md).
 
 Параметры `build.ps1`: `-Configuration Release|Debug`, `-OutputDirectory <путь>`, `-DotNet <путь к dotnet.exe>`, `-Go <путь к go.exe>`, `-SkipEngine` только для локальной отладки интерфейса без движка.
 

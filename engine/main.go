@@ -13,7 +13,6 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/anacrolix/torrent"
 	"vesper/catalog"
 )
 
@@ -95,20 +94,20 @@ func run(input io.Reader, out io.Writer) {
 		if ctx.Err() != nil {
 			return
 		}
-		client, err := torrent.NewClient(settings("."))
+		client, err := openTorrent(row.Hash)
 		if err != nil {
-			fail("generic")
+			fail(err.Error())
 			return
 		}
 		defer client.Close()
 		wait, stop := context.WithTimeout(ctx, metadataTimeout)
-		files, names, sizes, err := loadTorrent(wait, client, row)
+		src, err := client.source(wait)
 		stop()
 		if err != nil {
 			fail(err.Error())
 			return
 		}
-		playSession(ctx, cancel, in, row, out, lines, torrentFileSource(files, names, sizes), fileChoiceTimeout)
+		playSession(ctx, cancel, in, row, out, lines, src, fileChoiceTimeout)
 	default:
 		fail("generic")
 	}
