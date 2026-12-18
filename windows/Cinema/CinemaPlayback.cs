@@ -340,7 +340,7 @@ internal static class CinemaPlayback
             await PlaybackHost.ShowAsync(owner, view, view.Finished, ct).ConfigureAwait(true);
             ct.ThrowIfCancellationRequested();
 
-            if (view.OtherSourcesRequested && owner is ISourcePicker picker)
+            if (view.OtherSourcesRequested && owner is IPlaybackShell picker)
             {
                 picker.ShowOtherSources();
                 return;

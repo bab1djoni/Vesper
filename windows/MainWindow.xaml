@@ -385,14 +385,6 @@
                                 <TextBlock x:Name="NavSeriesText" Text="Сериалы" Style="{StaticResource NavTextStyle}" />
                             </StackPanel>
                         </RadioButton>
-                        <RadioButton x:Name="NavAnime" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
-                                     Tag="anime" Checked="Nav_Checked" ToolTip="Аниме">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Style="{StaticResource NavIconStyle}"
-                                      Data="M12 3.2 C12.7 7.7 14.7 9.7 19.2 10.4 C14.7 11.1 12.7 13.1 12 17.6 C11.3 13.1 9.3 11.1 4.8 10.4 C9.3 9.7 11.3 7.7 12 3.2 Z M18.8 15.5 C19.1 17.3 20.2 18.4 22 18.7 C20.2 19 19.1 20.1 18.8 21.9 C18.5 20.1 17.4 19 15.6 18.7 C17.4 18.4 18.5 17.3 18.8 15.5 Z" />
-                                <TextBlock x:Name="NavAnimeText" Text="Аниме" Style="{StaticResource NavTextStyle}" />
-                            </StackPanel>
-                        </RadioButton>
                         <RadioButton x:Name="NavFavorites" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
                                      Tag="favorites" Checked="Nav_Checked" ToolTip="Избранное">
                             <StackPanel Orientation="Horizontal">
@@ -489,11 +481,8 @@
                                 <StackPanel x:Name="LocalShelves">
                                     <!-- Продолжить просмотр -->
                                     <StackPanel x:Name="ContinueShelf" Visibility="Collapsed" Margin="0,0,0,26">
-                                        <Grid x:Name="ContinueShelfHeader" Margin="2,0,0,14">
-                                            <TextBlock x:Name="ContinueShelfTitle" Text="Продолжить просмотр" Style="{StaticResource ShelfTitleStyle}" />
-                                            <TextBlock x:Name="ContinueCountText" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                       Style="{StaticResource CaptionStyle}" />
-                                        </Grid>
+                                        <TextBlock x:Name="ContinueShelfTitle" Text="Продолжить просмотр"
+                                                   Margin="2,0,0,14" Style="{StaticResource ShelfTitleStyle}" />
                                         <ItemsControl x:Name="ContinueList">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
@@ -622,11 +611,8 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <Grid x:Name="HomeCatalogHeader" Margin="2,0,0,16">
-                                    <TextBlock x:Name="HomeCatalogTitle" Text="В каталоге" Style="{StaticResource ShelfTitleStyle}" />
-                                    <TextBlock x:Name="HomeCountText" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                               Style="{StaticResource CaptionStyle}" />
-                                </Grid>
+                                <TextBlock x:Name="HomeCatalogTitle" Text="В каталоге"
+                                           Margin="2,0,0,16" Style="{StaticResource ShelfTitleStyle}" />
                                 <Grid x:Name="HomeToolbarHost" />
                                 <ItemsControl x:Name="HomeGrid" ItemContainerStyle="{StaticResource PosterItemContainerStyle}"
                                               ItemTemplate="{StaticResource PosterCardTemplate}">
@@ -644,7 +630,7 @@
                             <StackPanel x:Name="SectionView" Visibility="Collapsed">
                                 <Grid Margin="2,0,0,20">
                                     <TextBlock x:Name="SectionTitle" Style="{StaticResource DisplayTitleStyle}" />
-                                    <TextBlock x:Name="SectionCount" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                    <TextBlock x:Name="SectionCount" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                Style="{StaticResource CaptionStyle}" FontSize="13" />
                                 </Grid>
                                 <Grid x:Name="SectionToolbarHost">
@@ -985,8 +971,7 @@
                                             </Button>
                                             <ScrollViewer x:Name="SeasonScrollViewer" Grid.Column="1" Focusable="False"
                                                           HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
-                                                          CanContentScroll="False" ScrollChanged="SeasonScroll_ScrollChanged"
-                                                          PreviewMouseWheel="SeasonScroll_PreviewMouseWheel">
+                                                          CanContentScroll="False" ScrollChanged="SeasonScroll_ScrollChanged">
                                                 <StackPanel x:Name="SeasonTabsPanel" Orientation="Horizontal" />
                                             </ScrollViewer>
                                             <Button x:Name="SeasonScrollNextButton" Grid.Column="2" Style="{StaticResource IconButton}"
@@ -1177,7 +1162,7 @@
                                                             HorizontalAlignment="Left" Click="ToggleOptions_Click" Height="36" />
                                                     <ScrollViewer x:Name="OnlineOptionsScroll" MaxHeight="252" VerticalScrollBarVisibility="Auto"
                                                                   HorizontalScrollBarVisibility="Disabled" Focusable="False"
-                                                                  PreviewMouseWheel="NestedList_PreviewMouseWheel" Margin="0,2,0,0">
+                                                                  Margin="0,2,0,0">
                                                     <ItemsControl x:Name="OnlineOptionsList">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
@@ -1279,8 +1264,7 @@
                                                                 AutomationProperties.Name="Показать все раздачи" />
                                                     </StackPanel>
                                                     <ScrollViewer x:Name="TorrentListScroll" MaxHeight="276" VerticalScrollBarVisibility="Auto"
-                                                                  HorizontalScrollBarVisibility="Disabled" Focusable="False"
-                                                                  PreviewMouseWheel="NestedList_PreviewMouseWheel">
+                                                                  HorizontalScrollBarVisibility="Disabled" Focusable="False">
                                                     <ItemsControl x:Name="TorrentList" Focusable="True">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate>
@@ -1352,7 +1336,7 @@
                                 </StackPanel>
                             </StackPanel>
 
-                            <!-- Плеер строго в самом низу страницы: превью до старта и слот PlaybackHost в одной ячейке -->
+                            <!-- Превью фильма в конце карточки -->
                             <Grid x:Name="DetailBackdropHost" Height="540" Margin="0,24,0,36" Background="{DynamicResource InkBrush}" ClipToBounds="True">
                                 <local:VesperPoster x:Name="DetailBackdropAmbient" DecodeWidth="700" Stretch="UniformToFill" IsHitTestVisible="False" />
                                 <Rectangle IsHitTestVisible="False" Fill="{DynamicResource InkBrush}">
@@ -1420,10 +1404,6 @@
                                     <Border BorderBrush="#1FFFFFFF" BorderThickness="1" CornerRadius="12"
                                             IsHitTestVisible="False" Panel.ZIndex="4" />
 
-                                    <!-- Слот PlaybackHost: та же ячейка и геометрия, без видео остаётся Collapsed -->
-                                    <Grid x:Name="DetailPlayerSlot" Visibility="Collapsed" Background="#000000"
-                                          Panel.ZIndex="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                          ClipToBounds="True" SnapsToDevicePixels="True" />
                                 </Grid>
                             </Grid>
                         </StackPanel>
@@ -1431,6 +1411,10 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- Один и тот же видеохост в оконном и полноэкранном режимах. -->
+        <Grid x:Name="DetailPlayerSlot" Visibility="Collapsed" Background="Black"
+              Panel.ZIndex="50" ClipToBounds="True" SnapsToDevicePixels="True" />
 
         <!-- Всплывающее уведомление -->
         <Border x:Name="ToastHost" Grid.ColumnSpan="2" Panel.ZIndex="30" HorizontalAlignment="Center" VerticalAlignment="Bottom"

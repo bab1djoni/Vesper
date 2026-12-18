@@ -37,10 +37,12 @@ public partial class PlayerWindow : UserControl
     private const double ChromeSlideOffset = 20.0;
     private const int ChromeShowDurationMs = 180;
     private const int ChromeHideDurationMs = 220;
-    private static readonly TimeSpan AutoHideDelay = TimeSpan.FromSeconds(3.8);
+    private static readonly TimeSpan AutoHideDelay = TimeSpan.FromSeconds(2.5);
 
     private readonly string _title;
-    private readonly StreamOption _source;
+    private StreamOption _source;
+    private CancellationTokenSource? _sourceChange;
+    private long _sourcesClosedTick;
     private readonly long _startMs;
     private readonly Action<long, long> _progressCallback;
 
@@ -181,7 +183,8 @@ public partial class PlayerWindow : UserControl
         _seekApplyTimer.Tick += SeekApplyTimer_Tick;
 
         ApplyFonts();
-        InitializeUi();
+        InitializeTitle();
+        InitializeControls();
 
         Loaded += PlayerWindow_Loaded;
         PreviewKeyDown += PlayerWindow_PreviewKeyDown;
@@ -202,12 +205,12 @@ public partial class PlayerWindow : UserControl
         // OverlayRoot переносится в отдельное окно-оверлей, поэтому шрифт задаём
         // ему самому, а не наследуем от PlayerWindow.
         TextElement.SetFontFamily(OverlayRoot, _bodyFont);
-        LogoText.FontFamily = _displayFont;
         TitleText.FontFamily = _displayFont;
         ErrorTitleText.FontFamily = _displayFont;
         EndedTitleText.FontFamily = _displayFont;
 
         // Popup не наследует шрифты окна, поэтому задаём их явно.
+        TextElement.SetFontFamily(SourcesPanel, _bodyFont);
         TextElement.SetFontFamily(AudioMenuPanel, _bodyFont);
         TextElement.SetFontFamily(SubtitlesMenuPanel, _bodyFont);
         AudioMenuTitle.FontFamily = _displayFont;
@@ -302,23 +305,33 @@ public partial class PlayerWindow : UserControl
         return new FontFamily(fallbackName);
     }
 
-    private void InitializeUi()
+    private void InitializeTitle()
     {
         var titleText = _title.Length > 0 ? _title : "Просмотр";
         TitleText.Text = titleText;
         TitleText.ToolTip = titleText;
 
+        MetaText.Text = FormatSource(_source);
+    }
+
+    private static string FormatSource(StreamOption option)
+    {
         var parts = new List<string>(3);
-        var studio = (_source.Studio ?? string.Empty).Trim();
-        var label = (_source.Label ?? string.Empty).Trim();
+        var studio = (option.Studio ?? string.Empty).Trim();
+        var label = (option.Label ?? string.Empty).Trim();
         if (studio.Length > 0)
             parts.Add(studio);
         if (label.Length > 0 && !label.Equals(studio, StringComparison.OrdinalIgnoreCase))
             parts.Add(label);
-        if (parts.Count == 0 && _source.Height > 0)
-            parts.Add(_source.Height + "p");
-        MetaText.Text = parts.Count > 0 ? string.Join("  ·  ", parts) : "Vesper";
+        if (option.Height > 0 && !label.Contains(option.Height + "p", StringComparison.OrdinalIgnoreCase))
+            parts.Insert(0, option.Height + "p");
+        if (option.RuntimeWarning.Length > 0)
+            parts.Add(option.RuntimeWarning);
+        return parts.Count > 0 ? string.Join("  ·  ", parts) : "Видео";
+    }
 
+    private void InitializeControls()
+    {
         var spin = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.95))
         {
             RepeatBehavior = RepeatBehavior.Forever,
@@ -373,6 +386,8 @@ public partial class PlayerWindow : UserControl
                 _rewind = session;
             }
             StartPlaybackOnUi(_startMs);
+            if (host is IPlaybackShell shell && shell.Sources.Any(IsCurrentSource))
+                SourcesButton.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
@@ -862,7 +877,7 @@ public partial class PlayerWindow : UserControl
         ShowChrome();
     }
 
-    private async Task RestartPlaybackAsync(long fromMs)
+    private async Task RestartPlaybackAsync(long fromMs, bool pauseOnStart = false)
     {
         if (_closing || _restarting)
             return;
@@ -915,6 +930,7 @@ public partial class PlayerWindow : UserControl
                 return;
 
             StartPlaybackOnUi(fromMs);
+            _wantPaused = pauseOnStart;
         }
         finally
         {
@@ -955,14 +971,14 @@ public partial class PlayerWindow : UserControl
         ShowChrome();
     }
 
-    internal bool PlaybackStarted { get; private set; }
+    internal StreamOption? LastPlayedSource { get; private set; }
 
     private void HandlePlaying()
     {
         if (_closing || _restarting)
             return;
 
-        PlaybackStarted = true;
+        LastPlayedSource = _source;
         _isOpening = false;
         _isPlaying = true;
         _isPaused = false;
@@ -1162,7 +1178,7 @@ public partial class PlayerWindow : UserControl
 
     private void ShowError(string title, string text)
     {
-        ErrorCloseButton.Content = Window.GetWindow(this) is ISourcePicker ? "Другие источники" : "Закрыть";
+        ErrorCloseButton.Content = Window.GetWindow(this) is IPlaybackShell ? "Другие источники" : "Закрыть";
         if (_closing)
             return;
 
@@ -1888,7 +1904,11 @@ public partial class PlayerWindow : UserControl
     {
         _trackRefreshTimer.Stop();
         if (!_closing && !_restarting)
+        {
+            // После смены источника аудиовыход может появиться позже события Playing.
+            ApplyVolumeToPlayer();
             RefreshTracksAndPreferences();
+        }
     }
 
     private void RefreshTracksAndPreferences()
@@ -2107,7 +2127,115 @@ public partial class PlayerWindow : UserControl
 
     private void SubtitlesButton_Click(object sender, RoutedEventArgs e) => OpenOrToggleMenu(subtitle: true);
 
-    private bool AnyMenuOpen => AudioMenuPopup.IsOpen || SubtitlesMenuPopup.IsOpen;
+    private bool AnyMenuOpen => SourcesPopup.IsOpen || AudioMenuPopup.IsOpen || SubtitlesMenuPopup.IsOpen;
+
+    private bool IsCurrentSource(StreamOption option) =>
+        option.Source == null ? option.Url == _source.Url :
+        option.Source == _source.Source && option.Height == _source.Height && option.Studio == _source.Studio;
+
+    private void SourcesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closing || _hostWindow is not IPlaybackShell shell || _sourceChange != null)
+            return;
+        if (SourcesPopup.IsOpen || Environment.TickCount64 - _sourcesClosedTick < MenuReopenGuardMs)
+        {
+            SourcesPopup.IsOpen = false;
+            return;
+        }
+
+        CloseMenusProgrammatically(returnFocus: false);
+        ShowChrome();
+        SourceList.Children.Clear();
+        SourceStatus.Visibility = Visibility.Collapsed;
+        Button? current = null;
+        foreach (var option in shell.Sources)
+        {
+            var selected = IsCurrentSource(option);
+            var label = FormatSource(option);
+            var item = new Button
+            {
+                Style = (Style)FindResource("TrackMenuItemStyle"),
+                Content = new TextBlock { Text = (selected ? "✓  " : "") + label, TextWrapping = TextWrapping.Wrap },
+                Tag = option,
+            };
+            AutomationProperties.SetName(item, selected ? "Сейчас играет " + label : label);
+            if (selected) current = item;
+            item.Click += SourceItem_Click;
+            SourceList.Children.Add(item);
+        }
+
+        SourcesScroll.MaxHeight = Math.Clamp(OverlayRoot.ActualHeight - 220, 100, 420);
+        SourcesPopup.PlacementTarget = SourcesButton;
+        SourcesPopup.HorizontalOffset = SourcesButton.ActualWidth - SourcesPanel.Width - SourcesPanel.Margin.Left;
+        SourcesPopup.IsOpen = true;
+        _autoHideTimer.Stop();
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+        {
+            if (_closing || !SourcesPopup.IsOpen) return;
+            current?.Focus();
+            current?.BringIntoView();
+        }));
+    }
+
+    private async void SourceItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closing || _restarting || _sourceChange != null || _hostWindow is not IPlaybackShell shell
+            || sender is not Button { Tag: StreamOption option }) return;
+        if (IsCurrentSource(option))
+        {
+            SourcesPopup.IsOpen = false;
+            SourcesButton.Focus();
+            return;
+        }
+
+        // Пока новая ссылка проверяется, старое видео продолжает играть.
+        using var change = CancellationTokenSource.CreateLinkedTokenSource(_opening.Token);
+        _sourceChange = change;
+        SourceStatus.Text = "Подключаем источник…";
+        SourceStatus.Visibility = Visibility.Visible;
+        RewindSession? next = null;
+        try
+        {
+            var ready = await shell.RefreshSourceAsync(option, change.Token);
+            var info = PlayerMedia.Resolve(ready.Url);
+            if (!info.IsValid) throw new InvalidOperationException(info.ErrorMessage);
+            if (info.Kind is PlayerSourceKind.Http or PlayerSourceKind.Hls)
+                next = await RewindSession.TryOpenAsync(info, change.Token);
+            if (_closing || change.IsCancellationRequested || _restarting || _player == null) return;
+
+            SyncPositionForSave();
+            SaveProgress(force: true);
+            var resume = Math.Max(_positionMs, _pendingResumeMs);
+            var previous = _rewind;
+            _rewind = next;
+            next = null;
+            _source = ready;
+            MetaText.Text = FormatSource(ready);
+            _sourceChange = null;
+            SourcesPopup.IsOpen = false;
+            SourcesButton.Focus();
+            if (previous != null) _ = previous.DisposeAsync();
+            await RestartPlaybackAsync(resume, _wantPaused || _isPaused);
+        }
+        catch (OperationCanceledException) when (change.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Source switch failed: " + ex.Message);
+            SourceStatus.Text = ex is CinemaPlayback.PageUnavailableException ? ex.Message : "Не удалось открыть источник. Выберите другой вариант.";
+        }
+        finally
+        {
+            if (next != null) _ = next.DisposeAsync();
+            if (ReferenceEquals(_sourceChange, change)) _sourceChange = null;
+        }
+    }
+
+    private void SourcesPopup_Closed(object? sender, EventArgs e)
+    {
+        _sourceChange?.Cancel();
+        _sourcesClosedTick = Environment.TickCount64;
+        if (!_closing) RestartAutoHideTimer();
+    }
 
     private void ApplyTrackMenuLayout(Border panel, TextBlock title, ScrollViewer scroll, StackPanel list)
     {
@@ -2382,6 +2510,7 @@ public partial class PlayerWindow : UserControl
         _suppressMenuClosed = true;
         try
         {
+            SourcesPopup.IsOpen = false;
             AudioMenuPopup.IsOpen = false;
             SubtitlesMenuPopup.IsOpen = false;
         }
@@ -2471,10 +2600,23 @@ public partial class PlayerWindow : UserControl
         }
 
         var key = PlaybackHost.NormalizeKey(e);
+        if (key is Key.F or Key.F11)
+        {
+            e.Handled = true;
+            CloseMenusProgrammatically(returnFocus: false);
+            if (!e.IsRepeat) ToggleFullscreen();
+            return;
+        }
         if (key == Key.Escape)
         {
             e.Handled = true;
-            CloseSingleMenu(ReferenceEquals(list, SubtitleTrackList), returnFocus: true);
+            if (ReferenceEquals(list, SourceList))
+            {
+                SourcesPopup.IsOpen = false;
+                SourcesButton.Focus();
+            }
+            else
+                CloseSingleMenu(ReferenceEquals(list, SubtitleTrackList), returnFocus: true);
             return;
         }
 
@@ -2595,7 +2737,12 @@ public partial class PlayerWindow : UserControl
             if (e.IsRepeat)
                 return true;
 
-            if (AnyMenuOpen)
+            if (SourcesPopup.IsOpen)
+            {
+                SourcesPopup.IsOpen = false;
+                SourcesButton.Focus();
+            }
+            else if (AnyMenuOpen)
                 CloseSingleMenu(SubtitlesMenuPopup.IsOpen, returnFocus: true);
             else if (_isFullscreen)
                 ToggleFullscreen();
@@ -2782,7 +2929,7 @@ public partial class PlayerWindow : UserControl
 
     private void OverlayRoot_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_closing)
+        if (_closing || AnyMenuOpen || e.Delta == 0)
             return;
 
         AdjustVolume(e.Delta >= 0 ? 5 : -5);
@@ -2912,9 +3059,6 @@ public partial class PlayerWindow : UserControl
         FullscreenButton.Width = fullscreenSize;
         FullscreenButton.Height = fullscreenSize;
         FullscreenButton.MinWidth = fullscreenSize;
-        var fullscreenIconSize = compact ? 22 : 21;
-        FullscreenIconBox.Width = fullscreenIconSize;
-        FullscreenIconBox.Height = fullscreenIconSize;
 
         var compactPanel = height < 500 || width < 600;
         UpdateCompactPanels(compactPanel, width, height);
@@ -3270,7 +3414,7 @@ public partial class PlayerWindow : UserControl
     }
 
     // ---------------------------------------------------------------------
-    // Видимость панелей, автоскрытие через 3,8 секунды
+    // Видимость панелей, автоскрытие через 2,5 секунды
     // ---------------------------------------------------------------------
 
     private bool CanAutoHideChrome()
@@ -3492,7 +3636,7 @@ public partial class PlayerWindow : UserControl
 
     private void ErrorClose_Click(object sender, RoutedEventArgs e)
     {
-        OtherSourcesRequested = Window.GetWindow(this) is ISourcePicker;
+        OtherSourcesRequested = Window.GetWindow(this) is IPlaybackShell;
         RequestClose();
     }
 
@@ -3634,6 +3778,7 @@ public partial class PlayerWindow : UserControl
         }
 
         StopTimers();
+        CloseMenusProgrammatically(returnFocus: false);
         DetachOverlayWindowEvents();
         SystemParameters.StaticPropertyChanged -= SystemParameters_StaticPropertyChanged;
 

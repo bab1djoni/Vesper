@@ -7,18 +7,18 @@ internal static class SiteOptionsMenu
     internal const string Script = """
         const optionsButton=mkbtn('vesper-options','<path d="M3 7h3m4 0h11M3 17h11m4 0h3"/><circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/>','Качество и озвучка');
         const caption=document.createElement('span');
-        caption.textContent='Качество и озвучка';
+        caption.textContent='Источники';
         optionsButton.append(caption);
         optionsButton.setAttribute('aria-expanded','false');
         optionsButton.setAttribute('aria-controls','vesper-choices');
-        row.insertBefore(optionsButton,fullscreen);
+        find('top').append(optionsButton);
         const choices=document.createElement('section');
         choices.id='vesper-choices';
         choices.hidden=true;
         choices.setAttribute('aria-label','Качество и озвучка');
         ui.appendChild(choices);
         style.textContent+=[
-          '#vesper-choices:not([hidden]){position:absolute;display:block;right:var(--pad);bottom:104px;width:min(395px,92vw);max-height:calc(100vh - 155px);overflow:auto;overscroll-behavior:contain;padding:16px;border:1px solid #ffffff30;border-radius:16px;background:__THEME_DRAWER__f7;color:__THEME_PAPER__;box-shadow:0 10px 32px #0007;font:14px/1.4 "Segoe UI",sans-serif;pointer-events:auto!important;text-align:left;scrollbar-color:#555 transparent;scrollbar-width:thin}',
+          '#vesper-choices:not([hidden]){position:absolute;display:block;right:var(--pad);top:68px;width:min(395px,92vw);max-height:calc(100vh - 94px);overflow:auto;overscroll-behavior:contain;padding:16px;border:1px solid #ffffff30;border-radius:16px;background:__THEME_DRAWER__f7;color:__THEME_PAPER__;box-shadow:0 10px 32px #0007;font:14px/1.4 "Segoe UI",sans-serif;pointer-events:auto!important;text-align:left;scrollbar-color:#555 transparent;scrollbar-width:thin}',
           '#vesper-choices h3{margin:0 0 8px;color:__THEME_MUTED__;font:600 13px "Segoe UI",sans-serif}',
           '#vesper-choices div{display:flex;flex-wrap:wrap;gap:6px}',
           '#vesper-choices div+h3{margin-top:16px}',

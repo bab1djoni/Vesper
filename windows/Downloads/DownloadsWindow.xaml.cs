@@ -15,6 +15,7 @@ internal partial class DownloadsWindow : Window
     {
         this.manager = manager;
         InitializeComponent();
+        ScrollMotion.Attach(DownloadsScroll);
         DownloadsList.ItemsSource = manager.Items;
         manager.Items.CollectionChanged += Items_CollectionChanged;
         UpdateDirectory();

@@ -163,7 +163,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 hideTimer=setTimeout(function(){
                     hideTimer=null;
                     if(!errorText&&video.readyState>=3&&!video.seeking&&!video.paused)setVisible(false);
-                },3200);
+                },2500);
             }
             function show(){setVisible(true);scheduleHide();}
             function loadingShow(){
@@ -283,6 +283,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             window.__vesper={
                 ready:true,
                 closeOptions:closeOptions,
+                setFullscreen:setFullscreen,
                 adjustVolume:adjustVolume,
                 toggleMute:()=>mute.click(),
                 state:function(){return JSON.stringify(stateObj());},
@@ -337,10 +338,10 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             var btn=document.createElement('button');
             btn.id='vesper-top-close';
             btn.type='button';
-            btn.textContent='✕';
-            btn.title='Закрыть (Esc)';
-            btn.setAttribute('aria-label','Закрыть (Esc)');
-            btn.style.cssText='all:initial!important;position:fixed!important;top:20px!important;right:22px!important;z-index:2147483647!important;box-sizing:border-box!important;width:44px!important;height:44px!important;border-radius:22px!important;border:1px solid rgba(255,255,255,.28)!important;background:__THEME_INK__e6!important;color:__THEME_PAPER__!important;font:600 18px/1 "Segoe UI",Arial,sans-serif!important;display:none!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;pointer-events:auto!important;visibility:visible!important;';
+            btn.textContent='←';
+            btn.title='Вернуться к описанию';
+            btn.setAttribute('aria-label','Вернуться к описанию');
+            btn.style.cssText='all:initial!important;position:fixed!important;top:20px!important;left:22px!important;z-index:2147483647!important;box-sizing:border-box!important;width:44px!important;height:44px!important;border-radius:22px!important;border:1px solid rgba(255,255,255,.28)!important;background:__THEME_INK__e6!important;color:__THEME_PAPER__!important;font:600 18px/1 "Segoe UI",Arial,sans-serif!important;display:none!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;pointer-events:auto!important;visibility:visible!important;';
             btn.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();post('close');});
             document.documentElement.appendChild(btn);
             window.__vesperTop={
@@ -1195,6 +1196,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             .Replace("__OPTIONS_MENU__", SiteOptionsMenu.Script, StringComparison.Ordinal)
             .Replace("__NONCE__", JsonSerializer.Serialize(_nonce), StringComparison.Ordinal)
             .Replace("__SEEK_DELAY__", Math.Max(50, (int)_seekDelay.TotalMilliseconds).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("__FULLSCREEN__", PlaybackHost.IsFullscreen(_owner) ? "true" : "false", StringComparison.Ordinal)
             .Replace("__PLAYBACK_TITLE__", JsonSerializer.Serialize(LoadingTitle(_film, _season, _episode)), StringComparison.Ordinal));
         string? controllerResult;
         try
@@ -1389,6 +1391,12 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         RequestUserExit();
     }
 
+    internal void NotifyFullscreenChanged(bool active)
+    {
+        if (_browserMode && !_done)
+            _ = ExecuteInVideoFrameAsync(active ? "window.__vesper?.setFullscreen(true)" : "window.__vesper?.setFullscreen(false)");
+    }
+
     private void ToggleFullscreen()
     {
         if (_done) return;
@@ -1541,7 +1549,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _progressBar.Visibility = Visibility.Collapsed;
         _exitButton.Content = "Закрыть";
         _loadingPanel.Visibility = Visibility.Visible;
-        if (_owner is ISourcePicker) _otherSources.Visibility = Visibility.Visible;
+        if (_owner is IPlaybackShell) _otherSources.Visibility = Visibility.Visible;
         try { (_otherSources.IsVisible ? _otherSources : _exitButton).Focus(); } catch { }
     }
 
