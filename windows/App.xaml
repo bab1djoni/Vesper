@@ -6,41 +6,41 @@
     <Application.Resources>
         <ResourceDictionary>
 
-            <!-- Палитра Vesper: графит, молочный текст, ледяной фокус и тёплый абрикос. -->
-            <SolidColorBrush x:Key="InkBrush" Color="#131415" />
-            <SolidColorBrush x:Key="DrawerBrush" Color="#191A1C" />
-            <SolidColorBrush x:Key="PanelBrush" Color="#1D1E20" />
-            <SolidColorBrush x:Key="PanelDeepBrush" Color="#161719" />
-            <SolidColorBrush x:Key="TileBrush" Color="#27282B" />
-            <SolidColorBrush x:Key="MutedBrush" Color="#C1C4CB" />
-            <SolidColorBrush x:Key="CaptionBrush" Color="#989DA6" />
-            <SolidColorBrush x:Key="MilkBrush" Color="#E8E9EB" />
-            <SolidColorBrush x:Key="PaperBrush" Color="#F9F8F5" />
-            <SolidColorBrush x:Key="FocusBrush" Color="#BCDCFF" />
-            <SolidColorBrush x:Key="FocusMutedBrush" Color="#667FB4EB" />
-            <SolidColorBrush x:Key="MarkedBrush" Color="#2A3440" />
-            <SolidColorBrush x:Key="ApricotBrush" Color="#FFBD76" />
-            <SolidColorBrush x:Key="ApricotDeepBrush" Color="#FFB367" />
-            <SolidColorBrush x:Key="ApricotLightBrush" Color="#FFDA9D" />
-            <SolidColorBrush x:Key="SandBrush" Color="#E1CEB7" />
-            <SolidColorBrush x:Key="DangerBrush" Color="#FF8E84" />
-            <SolidColorBrush x:Key="SuccessBrush" Color="#9CD8AB" />
-            <SolidColorBrush x:Key="HairlineBrush" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="InkBrush" Color="#100F16" />
+            <SolidColorBrush x:Key="DrawerBrush" Color="#17151F" />
+            <SolidColorBrush x:Key="PanelBrush" Color="#201E2A" />
+            <SolidColorBrush x:Key="PanelDeepBrush" Color="#14121C" />
+            <SolidColorBrush x:Key="TileBrush" Color="#2B2838" />
+            <SolidColorBrush x:Key="MutedBrush" Color="#C4BFD2" />
+            <SolidColorBrush x:Key="CaptionBrush" Color="#AAA4BC" />
+            <SolidColorBrush x:Key="MilkBrush" Color="#E9E6F1" />
+            <SolidColorBrush x:Key="PaperBrush" Color="#F9F7FF" />
+            <SolidColorBrush x:Key="MarkedBrush" Color="#39304E" />
+            <SolidColorBrush x:Key="ControlBrush" Color="#302C3D" />
+            <SolidColorBrush x:Key="ControlHoverBrush" Color="#413A54" />
+            <SolidColorBrush x:Key="ControlPressedBrush" Color="#262333" />
+            <SolidColorBrush x:Key="IconBrush" Color="#282533" />
+            <SolidColorBrush x:Key="IconHoverBrush" Color="#393449" />
+            <SolidColorBrush x:Key="IconPressedBrush" Color="#211E2C" />
+            <SolidColorBrush x:Key="NavSelectedBrush" Color="#352739" />
+            <SolidColorBrush x:Key="ChipBrush" Color="#252230" />
+            <SolidColorBrush x:Key="FieldBrush" Color="#1D1B26" />
+            <SolidColorBrush x:Key="LogoIceBrush" Color="#CDBBFF" />
+            <SolidColorBrush x:Key="LogoFoldBrush" Color="#8869CD" />
+            <SolidColorBrush x:Key="LogoWarmBrush" Color="#FF947F" />
+            <SolidColorBrush x:Key="LogoStarBrush" Color="#FFCFB8" />
+            <SolidColorBrush x:Key="FocusBrush" Color="#CDBBFF" />
+            <SolidColorBrush x:Key="FocusMutedBrush" Color="#66CDBBFF" />
+            <SolidColorBrush x:Key="AccentBrush" Color="#FF947F" />
+            <SolidColorBrush x:Key="AccentHoverBrush" Color="#FFAC9B" />
+            <SolidColorBrush x:Key="AccentPressedBrush" Color="#E08471" />
+            <SolidColorBrush x:Key="AccentWashBrush" Color="#22FF947F" />
+            <SolidColorBrush x:Key="AccentBorderBrush" Color="#80FF947F" />
+            <SolidColorBrush x:Key="DangerBrush" Color="#FF8896" />
+            <SolidColorBrush x:Key="SuccessBrush" Color="#9CDEBF" />
+            <SolidColorBrush x:Key="HairlineBrush" Color="#19FFFFFF" />
             <SolidColorBrush x:Key="HairlineStrongBrush" Color="#38FFFFFF" />
             <SolidColorBrush x:Key="OverlayBrush" Color="#B8000000" />
-
-            <LinearGradientBrush x:Key="WarmButtonBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#FFD6A0" Offset="0" />
-                <GradientStop Color="#FFB367" Offset="1" />
-            </LinearGradientBrush>
-            <LinearGradientBrush x:Key="WarmButtonHoverBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#FFE3BC" Offset="0" />
-                <GradientStop Color="#FFC486" Offset="1" />
-            </LinearGradientBrush>
-            <LinearGradientBrush x:Key="WarmButtonPressedBrush" StartPoint="0,0" EndPoint="1,1">
-                <GradientStop Color="#F5C48A" Offset="0" />
-                <GradientStop Color="#F2A75B" Offset="1" />
-            </LinearGradientBrush>
 
             <!-- Шрифты подставляются в App.OnStartup из Onest.ttf и Unbounded.ttf рядом с исполняемым файлом. -->
             <FontFamily x:Key="OnestFont">Segoe UI</FontFamily>
@@ -55,7 +55,7 @@
                 <Setter Property="FontFamily" Value="{DynamicResource UnboundedFont}" />
                 <Setter Property="FontSize" Value="32" />
                 <Setter Property="FontWeight" Value="Bold" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
                 <Setter Property="LineHeight" Value="40" />
                 <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
                 <Setter Property="TextWrapping" Value="Wrap" />
@@ -65,21 +65,21 @@
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="19" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
             </Style>
 
             <Style x:Key="EyebrowStyle" TargetType="{x:Type TextBlock}">
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="12.5" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
             </Style>
 
             <Style x:Key="CaptionStyle" TargetType="{x:Type TextBlock}">
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="12.5" />
                 <Setter Property="FontWeight" Value="Medium" />
-                <Setter Property="Foreground" Value="{StaticResource CaptionBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource CaptionBrush}" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
@@ -87,7 +87,7 @@
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="15" />
                 <Setter Property="FontWeight" Value="Normal" />
-                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource MilkBrush}" />
                 <Setter Property="LineHeight" Value="23" />
                 <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
                 <Setter Property="TextWrapping" Value="Wrap" />
@@ -97,15 +97,15 @@
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="13.5" />
                 <Setter Property="FontWeight" Value="SemiBold" />
-                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource MilkBrush}" />
             </Style>
 
             <!-- Кнопки -->
             <Style x:Key="PrimaryButton" TargetType="{x:Type Button}">
                 <Setter Property="Height" Value="44" />
                 <Setter Property="Padding" Value="20,0" />
-                <Setter Property="Foreground" Value="#1B150F" />
-                <Setter Property="Background" Value="{StaticResource WarmButtonBrush}" />
+                <Setter Property="Foreground" Value="#14101A" />
+                <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="14.5" />
                 <Setter Property="FontWeight" Value="SemiBold" />
@@ -117,16 +117,16 @@
                             <Grid Height="{TemplateBinding Height}">
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="Transparent"
                                         BorderThickness="0" CornerRadius="8" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="{StaticResource WarmButtonHoverBrush}" CornerRadius="8"
+                                <Border x:Name="MotionHover" Background="{DynamicResource AccentHoverBrush}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="8"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2" CornerRadius="11" Margin="-4"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Background" Value="{StaticResource WarmButtonPressedBrush}" />
-                                    <Setter TargetName="MotionHover" Property="Background" Value="{StaticResource WarmButtonPressedBrush}" />
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentPressedBrush}" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="{DynamicResource AccentPressedBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.4" />
@@ -140,9 +140,9 @@
             <Style x:Key="SecondaryButton" TargetType="{x:Type Button}">
                 <Setter Property="Height" Value="44" />
                 <Setter Property="Padding" Value="18,0" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
-                <Setter Property="Background" Value="#2B2C30" />
-                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
+                <Setter Property="BorderBrush" Value="#20FFFFFF" />
                 <Setter Property="BorderThickness" Value="1.5" />
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="14.5" />
@@ -155,18 +155,18 @@
                             <Grid Height="{TemplateBinding Height}">
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="#373A3F" BorderBrush="#55FFFFFF"
+                                <Border x:Name="MotionHover" Background="{DynamicResource ControlHoverBrush}" BorderBrush="#55FFFFFF"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Background" Value="#232529" />
-                                    <Setter TargetName="MotionHover" Property="Background" Value="#232529" />
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="{DynamicResource ControlPressedBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.4" />
@@ -180,7 +180,7 @@
             <Style x:Key="GhostButton" TargetType="{x:Type Button}">
                 <Setter Property="Height" Value="44" />
                 <Setter Property="Padding" Value="16,0" />
-                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource MilkBrush}" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="1.5" />
@@ -199,7 +199,7 @@
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
@@ -221,7 +221,7 @@
             <Style x:Key="LinkButton" TargetType="{x:Type Button}">
                 <Setter Property="Height" Value="36" />
                 <Setter Property="Padding" Value="10,0" />
-                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="1.5" />
@@ -236,16 +236,16 @@
                             <Grid Height="{TemplateBinding Height}">
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="#14FFBD76" CornerRadius="7"
+                                <Border x:Name="MotionHover" Background="{DynamicResource AccentWashBrush}" CornerRadius="7"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource ApricotLightBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentHoverBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.4" />
@@ -260,8 +260,8 @@
                 <Setter Property="Width" Value="42" />
                 <Setter Property="Height" Value="42" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
-                <Setter Property="Background" Value="#222428" />
+                <Setter Property="Foreground" Value="{DynamicResource MilkBrush}" />
+                <Setter Property="Background" Value="{DynamicResource IconBrush}" />
                 <Setter Property="BorderBrush" Value="#26FFFFFF" />
                 <Setter Property="BorderThickness" Value="1.5" />
                 <Setter Property="Cursor" Value="Hand" />
@@ -272,21 +272,21 @@
                             <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="#33363B" BorderBrush="#55FFFFFF"
+                                <Border x:Name="MotionHover" Background="{DynamicResource IconHoverBrush}" BorderBrush="#55FFFFFF"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Background" Value="#1F2124" />
-                                    <Setter TargetName="MotionHover" Property="Background" Value="#1F2124" />
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource IconPressedBrush}" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="{DynamicResource IconPressedBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.4" />
@@ -301,9 +301,9 @@
                 <Setter Property="Width" Value="38" />
                 <Setter Property="Height" Value="38" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
-                <Setter Property="Background" Value="#B3131415" />
-                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="#20FFFFFF" />
                 <Setter Property="BorderThickness" Value="1.5" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -311,19 +311,21 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="{x:Type Button}">
                             <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+                                <Border x:Name="InkFill" Background="{DynamicResource InkBrush}" Opacity="0.70" CornerRadius="19" />
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="19" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="#E6222529" BorderBrush="#66FFFFFF"
+                                <Border x:Name="MotionHover" Background="{DynamicResource IconHoverBrush}" BorderBrush="#66FFFFFF"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="19"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="19"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2" CornerRadius="19"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Background" Value="#E6131415" />
-                                    <Setter TargetName="MotionHover" Property="Background" Value="#E6131415" />
+                                    <Setter TargetName="InkFill" Property="Opacity" Value="0.90" />
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource IconPressedBrush}" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="{DynamicResource IconPressedBrush}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -336,7 +338,7 @@
                 <Setter Property="Height" Value="42" />
                 <Setter Property="Margin" Value="0,0,0,4" />
                 <Setter Property="Padding" Value="12,0" />
-                <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="14.5" />
                 <Setter Property="FontWeight" Value="SemiBold" />
@@ -349,24 +351,24 @@
                             <Grid Height="{TemplateBinding Height}">
                                 <Border x:Name="Root" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5"
                                         CornerRadius="8" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionSelected" Background="#25303C" CornerRadius="8"
+                                <Border x:Name="MotionSelected" Background="{DynamicResource NavSelectedBrush}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <Border x:Name="MotionHover" Background="#12FFFFFF" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
-                                <Grid Margin="{TemplateBinding Padding}">
-                                    <Border x:Name="Accent" Width="3" Height="18" CornerRadius="2" Background="{StaticResource FocusBrush}"
-                                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-11,0,0,0" Opacity="0" />
-                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False" />
+                                <Grid>
+                                    <Border x:Name="Accent" Width="3" Height="20" CornerRadius="2" Background="{DynamicResource AccentBrush}"
+                                            HorizontalAlignment="Left" VerticalAlignment="Center" Opacity="0" />
+                                    <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="False" />
                                 </Grid>
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="1.5" CornerRadius="8"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="1.5" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -401,8 +403,8 @@
                 <Setter Property="Height" Value="36" />
                 <Setter Property="Padding" Value="14,0" />
                 <Setter Property="Margin" Value="0,0,8,8" />
-                <Setter Property="Foreground" Value="{StaticResource MilkBrush}" />
-                <Setter Property="Background" Value="#25272A" />
+                <Setter Property="Foreground" Value="{DynamicResource MilkBrush}" />
+                <Setter Property="Background" Value="{DynamicResource ChipBrush}" />
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="13.5" />
                 <Setter Property="FontWeight" Value="SemiBold" />
@@ -412,24 +414,24 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="{x:Type RadioButton}">
                             <Grid Height="{TemplateBinding Height}">
-                                <Border x:Name="Root" Background="#25272A" BorderBrush="#26FFFFFF" BorderThickness="1"
+                                <Border x:Name="Root" Background="{DynamicResource ChipBrush}" BorderBrush="#26FFFFFF" BorderThickness="1"
                                         CornerRadius="7" SnapsToDevicePixels="True" />
                                 <Border x:Name="MotionHover" Background="#0FFFFFFF" CornerRadius="7"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
-                                <Border x:Name="SelectedSurface" Background="{StaticResource MarkedBrush}" BorderBrush="{StaticResource ApricotBrush}"
+                                <Border x:Name="SelectedSurface" Background="{DynamicResource MarkedBrush}" BorderBrush="{DynamicResource AccentBrush}"
                                         BorderThickness="1.5" CornerRadius="7" Visibility="Collapsed"
                                         IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <Grid Margin="{TemplateBinding Padding}">
                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                    <Border x:Name="SelectedAccent" Height="3" CornerRadius="1.5" Background="{StaticResource ApricotBrush}"
+                                    <Border x:Name="SelectedAccent" Height="3" CornerRadius="1.5" Background="{DynamicResource AccentBrush}"
                                             VerticalAlignment="Bottom" Margin="8,0,8,3" Visibility="Collapsed" />
                                 </Grid>
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="7"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2" CornerRadius="7"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
                                     <Setter TargetName="SelectedSurface" Property="Visibility" Value="Visible" />
                                     <Setter TargetName="SelectedAccent" Property="Visibility" Value="Visible" />
                                 </Trigger>
@@ -460,11 +462,11 @@
             <Style x:Key="InputTextBoxStyle" TargetType="{x:Type TextBox}">
                 <Setter Property="Height" Value="46" />
                 <Setter Property="Padding" Value="14,0" />
-                <Setter Property="Background" Value="#151618" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
-                <Setter Property="CaretBrush" Value="{StaticResource ApricotBrush}" />
-                <Setter Property="SelectionBrush" Value="#667FB4EB" />
-                <Setter Property="BorderBrush" Value="#2EFFFFFF" />
+                <Setter Property="Background" Value="{DynamicResource FieldBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="SelectionBrush" Value="{DynamicResource FocusMutedBrush}" />
+                <Setter Property="BorderBrush" Value="#1CFFFFFF" />
                 <Setter Property="BorderThickness" Value="1.5" />
                 <Setter Property="FontFamily" Value="{DynamicResource OnestFont}" />
                 <Setter Property="FontSize" Value="15.5" />
@@ -479,7 +481,7 @@
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
                                 <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
                                               Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
@@ -496,7 +498,7 @@
             <Style x:Key="SearchTextBoxStyle" TargetType="{x:Type TextBox}" BasedOn="{StaticResource InputTextBoxStyle}">
                 <Setter Property="Height" Value="48" />
                 <Setter Property="Padding" Value="42,0,84,0" />
-                <Setter Property="Background" Value="{StaticResource PanelBrush}" />
+                <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
                 <Setter Property="BorderBrush" Value="#2AFFFFFF" />
                 <Setter Property="FontSize" Value="15.5" />
             </Style>
@@ -505,8 +507,8 @@
                 <Setter Property="Height" Value="34" />
                 <Setter Property="Width" Value="52" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="Background" Value="#222428" />
-                <Setter Property="BorderBrush" Value="#33FFFFFF" />
+                <Setter Property="Background" Value="{DynamicResource IconBrush}" />
+                <Setter Property="BorderBrush" Value="#20FFFFFF" />
                 <Setter Property="FontSize" Value="14" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="TextAlignment" Value="Center" />
@@ -516,7 +518,7 @@
             <Style x:Key="SlimProgressBarStyle" TargetType="{x:Type ProgressBar}">
                 <Setter Property="Height" Value="4" />
                 <Setter Property="Background" Value="#59000000" />
-                <Setter Property="Foreground" Value="{StaticResource ApricotBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="IsHitTestVisible" Value="False" />
                 <Setter Property="Template">
@@ -558,8 +560,8 @@
                 <Setter Property="Width" Value="32" />
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Padding" Value="0" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
-                <Setter Property="Background" Value="#B3131415" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
+                <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="#38FFFFFF" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Cursor" Value="Hand" />
@@ -568,13 +570,14 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="{x:Type Button}">
                             <Grid Width="{TemplateBinding Width}" Height="{TemplateBinding Height}">
+                                <Border x:Name="InkFill" Background="{DynamicResource InkBrush}" Opacity="0.70" CornerRadius="16" />
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="#E6222529" BorderBrush="#66FFFFFF"
+                                <Border x:Name="MotionHover" Background="{DynamicResource IconHoverBrush}" BorderBrush="#66FFFFFF"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="16"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}" BorderThickness="2" CornerRadius="16"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2" CornerRadius="16"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                         </ControlTemplate>
@@ -589,7 +592,7 @@
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="12,10" />
                 <Setter Property="Margin" Value="0,0,0,8" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="Cursor" Value="Hand" />
                 <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -599,18 +602,18 @@
                             <Grid>
                                 <Border x:Name="Root" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" SnapsToDevicePixels="True" />
-                                <Border x:Name="MotionHover" Background="#23262A" BorderBrush="#3DFFFFFF"
+                                <Border x:Name="MotionHover" Background="{DynamicResource ControlHoverBrush}" BorderBrush="#3DFFFFFF"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                                 <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                                <Border x:Name="MotionFocus" BorderBrush="{StaticResource FocusBrush}"
+                                <Border x:Name="MotionFocus" BorderBrush="{DynamicResource FocusBrush}"
                                         BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9"
                                         Opacity="0" IsHitTestVisible="False" SnapsToDevicePixels="True" />
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Background" Value="#1B1D21" />
-                                    <Setter TargetName="MotionHover" Property="Background" Value="#1B1D21" />
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ControlPressedBrush}" />
+                                    <Setter TargetName="MotionHover" Property="Background" Value="{DynamicResource ControlPressedBrush}" />
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter Property="Opacity" Value="0.4" />
@@ -623,8 +626,8 @@
 
             <!-- Подсказки -->
             <Style TargetType="{x:Type ToolTip}">
-                <Setter Property="Background" Value="#2A2C30" />
-                <Setter Property="Foreground" Value="{StaticResource PaperBrush}" />
+                <Setter Property="Background" Value="{DynamicResource ControlBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource PaperBrush}" />
                 <Setter Property="BorderBrush" Value="#3AFFFFFF" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="Padding" Value="10,6" />

@@ -340,7 +340,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             btn.textContent='✕';
             btn.title='Закрыть (Esc)';
             btn.setAttribute('aria-label','Закрыть (Esc)');
-            btn.style.cssText='all:initial!important;position:fixed!important;top:20px!important;right:22px!important;z-index:2147483647!important;box-sizing:border-box!important;width:44px!important;height:44px!important;border-radius:22px!important;border:1px solid rgba(255,255,255,.28)!important;background:rgba(19,20,21,.9)!important;color:#f9f8f5!important;font:600 18px/1 "Segoe UI",Arial,sans-serif!important;display:none!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;pointer-events:auto!important;visibility:visible!important;';
+            btn.style.cssText='all:initial!important;position:fixed!important;top:20px!important;right:22px!important;z-index:2147483647!important;box-sizing:border-box!important;width:44px!important;height:44px!important;border-radius:22px!important;border:1px solid rgba(255,255,255,.28)!important;background:__THEME_INK__e6!important;color:__THEME_PAPER__!important;font:600 18px/1 "Segoe UI",Arial,sans-serif!important;display:none!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;pointer-events:auto!important;visibility:visible!important;';
             btn.addEventListener('click',function(e){e.preventDefault();e.stopPropagation();post('close');});
             document.documentElement.appendChild(btn);
             window.__vesperTop={
@@ -353,13 +353,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private static readonly object EnvironmentGate = new();
     private static readonly Dictionary<string, CoreWebView2Environment> EnvironmentCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly SolidColorBrush DarkBrush = Freeze(new SolidColorBrush(Color.FromRgb(16, 17, 18)));
-    private static readonly SolidColorBrush PanelBrush = Freeze(new SolidColorBrush(Color.FromRgb(29, 30, 32)));
-    private static readonly SolidColorBrush BorderBrushColor = Freeze(new SolidColorBrush(Color.FromRgb(42, 43, 46)));
-    private static readonly SolidColorBrush InkBrush = Freeze(new SolidColorBrush(Color.FromRgb(249, 248, 245)));
-    private static readonly SolidColorBrush MutedBrush = Freeze(new SolidColorBrush(Color.FromRgb(193, 196, 203)));
-    private static readonly SolidColorBrush AccentBrush = Freeze(new SolidColorBrush(Color.FromRgb(255, 189, 118)));
-
     private readonly Window _owner;
     private readonly Film _film;
     private readonly int _season;
@@ -469,7 +462,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
         Focusable = true;
         ClipToBounds = true;
-        Background = DarkBrush;
+        SetResourceReference(Panel.BackgroundProperty, "InkBrush");
 
         _webStage = new Canvas
         {
@@ -490,41 +483,43 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _webStage.Children.Add(_web);
         Children.Add(_webStage);
 
-        _loadingPanel = new Grid { Background = DarkBrush };
+        _loadingPanel = new Grid();
+        _loadingPanel.SetResourceReference(Panel.BackgroundProperty, "InkBrush");
         var stack = new StackPanel
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             MaxWidth = 760,
         };
-        stack.Children.Add(new TextBlock
+        var wordmark = new TextBlock
         {
             Text = "Vesper",
             FontSize = 42,
             FontWeight = FontWeights.Bold,
-            Foreground = InkBrush,
             HorizontalAlignment = HorizontalAlignment.Center,
-        });
+        };
+        wordmark.SetResourceReference(TextBlock.ForegroundProperty, "PaperBrush");
+        stack.Children.Add(wordmark);
         _titleText = new TextBlock
         {
             Text = LoadingTitle(film, season, episode),
             FontSize = 21,
-            Foreground = MutedBrush,
             Margin = new Thickness(0, 18, 0, 0),
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
+        _titleText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         stack.Children.Add(_titleText);
         _statusText = new TextBlock
         {
             Text = "Получаем источник…",
             FontSize = 15,
-            Foreground = MutedBrush,
             Margin = new Thickness(0, 10, 0, 0),
             TextAlignment = TextAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
+        _statusText.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         stack.Children.Add(_statusText);
         _progressBar = new ProgressBar
         {
@@ -532,11 +527,11 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             Width = 220,
             Height = 3,
             Margin = new Thickness(0, 24, 0, 0),
-            Foreground = AccentBrush,
-            Background = PanelBrush,
             BorderThickness = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Center,
         };
+        _progressBar.SetResourceReference(Control.ForegroundProperty, "AccentBrush");
+        _progressBar.SetResourceReference(Control.BackgroundProperty, "PanelBrush");
         stack.Children.Add(_progressBar);
         _exitButton = CreateExitButton();
         _exitButton.Click += (_, _) => RequestUserExit();
@@ -562,12 +557,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _ownerHooked = true;
     }
 
-    private static SolidColorBrush Freeze(SolidColorBrush brush)
-    {
-        brush.Freeze();
-        return brush;
-    }
-
     private static Button CreateExitButton()
     {
         var button = new Button
@@ -576,9 +565,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             MinWidth = 132,
             Height = 42,
             Margin = new Thickness(0, 30, 0, 0),
-            Foreground = InkBrush,
-            Background = PanelBrush,
-            BorderBrush = BorderBrushColor,
             BorderThickness = new Thickness(1),
             FontSize = 15,
             FontWeight = FontWeights.SemiBold,
@@ -586,6 +572,9 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             FocusVisualStyle = null,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
+        button.SetResourceReference(Control.ForegroundProperty, "PaperBrush");
+        button.SetResourceReference(Control.BackgroundProperty, "PanelBrush");
+        button.SetResourceReference(Control.BorderBrushProperty, "ControlBrush");
         var template = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border));
         border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
@@ -1169,6 +1158,17 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         CompleteFinished();
     }
 
+    private static string PaintTheme(string script)
+    {
+        var colors = AppTheme.WebColors();
+        return script
+            .Replace("__THEME_INK__", colors.Ink, StringComparison.Ordinal)
+            .Replace("__THEME_DRAWER__", colors.Drawer, StringComparison.Ordinal)
+            .Replace("__THEME_PAPER__", colors.Paper, StringComparison.Ordinal)
+            .Replace("__THEME_MUTED__", colors.Muted, StringComparison.Ordinal)
+            .Replace("__THEME_ACCENT__", colors.Accent, StringComparison.Ordinal);
+    }
+
     private async Task EnterBrowserModeAsync(VideoCandidate candidate)
     {
         if (_done || _videoFrame is null || _core is null) return;
@@ -1177,12 +1177,12 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _videoHeight = candidate.Height;
         _durationMs = candidate.DurationMs;
 
-        string script = BrowserControllerTemplate
+        string script = PaintTheme(BrowserControllerTemplate
             .Replace("__CONTROLS__", SitePlayerControls.Script, StringComparison.Ordinal)
             .Replace("__OPTIONS_MENU__", SiteOptionsMenu.Script, StringComparison.Ordinal)
             .Replace("__NONCE__", JsonSerializer.Serialize(_nonce), StringComparison.Ordinal)
             .Replace("__SEEK_DELAY__", Math.Max(50, (int)_seekDelay.TotalMilliseconds).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("__PLAYBACK_TITLE__", JsonSerializer.Serialize(LoadingTitle(_film, _season, _episode)), StringComparison.Ordinal);
+            .Replace("__PLAYBACK_TITLE__", JsonSerializer.Serialize(LoadingTitle(_film, _season, _episode)), StringComparison.Ordinal));
         string? controllerResult;
         try
         {
@@ -1203,7 +1203,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
         try
         {
-            string topScript = TopControllerTemplate.Replace("__NONCE__", JsonSerializer.Serialize(_nonce), StringComparison.Ordinal);
+            string topScript = PaintTheme(TopControllerTemplate.Replace("__NONCE__", JsonSerializer.Serialize(_nonce), StringComparison.Ordinal));
             await _core.ExecuteScriptAsync(topScript);
         }
         catch (Exception)

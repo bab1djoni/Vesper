@@ -699,10 +699,10 @@ internal static class PlaybackHost
             currentHost.Children.Remove(_view);
             _fullscreenLayer = new Grid
             {
-                Background = new SolidColorBrush(Color.FromRgb(0x13, 0x14, 0x15)),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
             };
+            _fullscreenLayer.SetResourceReference(Panel.BackgroundProperty, "InkBrush");
             Panel.SetZIndex(_fullscreenLayer, 5000);
             if (_root.RowDefinitions.Count > 1)
                 Grid.SetRowSpan(_fullscreenLayer, _root.RowDefinitions.Count);

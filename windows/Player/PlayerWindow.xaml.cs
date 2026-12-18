@@ -2223,14 +2223,15 @@ public partial class PlayerWindow : UserControl
 
         if (list.Children.Count == 0)
         {
-            list.Children.Add(new TextBlock
+            var empty = new TextBlock
             {
                 Text = "Дорожки не найдены",
-                Foreground = (Brush)FindResource("MutedBrush"),
                 FontSize = 14,
                 Margin = new Thickness(10, 8, 10, 10),
                 FontFamily = _bodyFont,
-            });
+            };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            list.Children.Add(empty);
         }
     }
 
@@ -2243,7 +2244,7 @@ public partial class PlayerWindow : UserControl
         var check = new TextBlock
         {
             Text = selected ? "✓" : string.Empty,
-            Foreground = (Brush)FindResource("BeamBrush"),
+            Foreground = (Brush)FindResource("AccentBrush"),
             FontSize = 14,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,

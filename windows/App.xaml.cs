@@ -19,6 +19,7 @@ public partial class App : Application
 
         LoadFonts();
         StateStore.EnsureLoaded();
+        AppTheme.Apply(StateStore.Theme);
 
         var window = new MainWindow();
         MainWindow = window;

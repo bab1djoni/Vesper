@@ -343,7 +343,7 @@ final class Transport {
         menu=a.put(a.root,a.frame(),0,0,960,540);
         a.wash(menu,960,540,false,0x00000000,0x13000000,0x80000000,0xc5000000);
         FrameLayout drawer=a.put(menu,a.frame(),572,0,388,540);
-        drawer.setBackgroundColor(0xf5191a1c);
+        drawer.setBackgroundColor(0xf517151f);
         String[] title={"Звук","Субтитры","Качество","Скорость"};
         a.label(drawer,title[index],30,32,325,55,22,PAPER,2);
         if(labels.isEmpty()){

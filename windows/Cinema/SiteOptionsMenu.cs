@@ -18,8 +18,8 @@ internal static class SiteOptionsMenu
         choices.setAttribute('aria-label','Качество и озвучка');
         ui.appendChild(choices);
         style.textContent+=[
-          '#vesper-choices:not([hidden]){position:absolute;display:block;right:var(--pad);bottom:104px;width:min(395px,92vw);max-height:calc(100vh - 155px);overflow:auto;overscroll-behavior:contain;padding:16px;border:1px solid #ffffff30;border-radius:16px;background:#191a1cf7;color:#faf8f6;box-shadow:0 10px 32px #0007;font:14px/1.4 "Segoe UI",sans-serif;pointer-events:auto!important;text-align:left;scrollbar-color:#555 transparent;scrollbar-width:thin}',
-          '#vesper-choices h3{margin:0 0 8px;color:#ccc;font:600 13px "Segoe UI",sans-serif}',
+          '#vesper-choices:not([hidden]){position:absolute;display:block;right:var(--pad);bottom:104px;width:min(395px,92vw);max-height:calc(100vh - 155px);overflow:auto;overscroll-behavior:contain;padding:16px;border:1px solid #ffffff30;border-radius:16px;background:__THEME_DRAWER__f7;color:__THEME_PAPER__;box-shadow:0 10px 32px #0007;font:14px/1.4 "Segoe UI",sans-serif;pointer-events:auto!important;text-align:left;scrollbar-color:#555 transparent;scrollbar-width:thin}',
+          '#vesper-choices h3{margin:0 0 8px;color:__THEME_MUTED__;font:600 13px "Segoe UI",sans-serif}',
           '#vesper-choices div{display:flex;flex-wrap:wrap;gap:6px}',
           '#vesper-choices div+h3{margin-top:16px}',
           '#vesper-choices button{display:block;cursor:pointer;text-align:left;height:auto;max-width:100%;overflow-wrap:anywhere;padding:10px 12px;border-radius:9px;background:#ffffff0d;font:500 14px "Segoe UI",sans-serif}',

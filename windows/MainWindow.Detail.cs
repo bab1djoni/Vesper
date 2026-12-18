@@ -25,8 +25,6 @@ public partial class MainWindow
     private const double DetailPlayerMarginBottom = 36;
     private const double DetailTightPlayerMarginTop = 16;
     private const double DetailTightPlayerMarginBottom = 16;
-    private static readonly Brush DetailStageBackground = Freeze(Color.FromRgb(0x0E, 0x0F, 0x11));
-
     private bool _detailOverviewExpanded;
     private double _detailOverviewWidth;
     private int _detailPreviewGeneration;
@@ -389,7 +387,7 @@ public partial class MainWindow
         DetailBackdrop.SourceUrl = reserveUrl;
         DetailBackdrop.Title = title;
         DetailBackdrop.Stretch = Stretch.Uniform;
-        DetailBackdrop.Background = DetailStageBackground;
+        DetailBackdrop.SetResourceReference(Panel.BackgroundProperty, "InkBrush");
         // No artwork: keep the preview a calm dark field without a placeholder star/title under the play pill.
         DetailBackdrop.Visibility = hasReserve ? Visibility.Visible : Visibility.Hidden;
         DetailBackdropAmbient.SourceUrl = validBackdropUrl ? backdropUrl : string.Empty;
@@ -489,7 +487,7 @@ public partial class MainWindow
         DetailBackdrop.SourceUrl = url;
         DetailBackdrop.Title = title;
         DetailBackdrop.Stretch = Stretch.Uniform;
-        DetailBackdrop.Background = DetailStageBackground;
+        DetailBackdrop.SetResourceReference(Panel.BackgroundProperty, "InkBrush");
         DetailBackdrop.Visibility = Visibility.Visible;
         DetailBackdropAmbient.SourceUrl = url;
         DetailBackdropAmbient.Title = title;
