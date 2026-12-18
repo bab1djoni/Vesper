@@ -18,11 +18,13 @@ try{
  $env:CGO_ENABLED='1'
  $env:GOOS='android'
  $env:GOARM='7'
- $env:CGO_LDFLAGS='-Wl,-z,max-page-size=16384'
  foreach($abi in $Abis){
   if(!$targets.ContainsKey($abi)){throw 'Invalid ABI'}
   $env:GOARCH=$targets[$abi][0]
   $env:CC='"'+$cc+'" --target='+$targets[$abi][1]+'23'
+  $rustTarget=$targets[$abi][1].Replace('armv7a-', 'armv7-')
+  $rustLib=& "$PSScriptRoot/build-rust.ps1" -Target $rustTarget
+  $env:CGO_LDFLAGS="$rustLib -Wl,-z,max-page-size=16384"
   $target=New-Item -ItemType Directory -Force -Path "$libs/$abi"
   go build -p 5 -trimpath -buildvcs=false -tags disable_libutp,nosqlite,noboltdb -ldflags '-s -w -buildid=' -o "$target/libvesper.so" .
   if($LASTEXITCODE){throw "Go build failed for $abi"}

@@ -23,7 +23,8 @@ LibVLCSharp и LibVLC распространяются по лицензии GNU
 `vesper-engine.exe` собирается из каталога `engine/` этого репозитория и использует:
 
 - Go runtime и стандартную библиотеку — BSD-3-Clause, Copyright 2009 The Go Authors;
-- `github.com/anacrolix/torrent` и его зависимости — Mozilla Public License 2.0 и лицензии соответствующих пакетов;
+- Rust, Tokio, sha1, tempfile и getrandom для обмена с пирами и кэширования. Условия лицензий приведены в `LICENSE-RUST.txt`.
+- Пакеты `bencode` и `metainfo` из `github.com/anacrolix/torrent` для разбора метаданных. Полный Go-клиент используется только в тестах как локальный сид.
 - `golang.org/x/net`, `golang.org/x/crypto`, `golang.org/x/sys`, `golang.org/x/text`, `golang.org/x/time`, `golang.org/x/sync`, `golang.org/x/exp` — BSD-3-Clause.
 
 Сводный текст лицензий движка и его зависимостей находится в файле `LICENSE-ENGINE.txt` (взят из `app/src/main/assets/licenses/engine.txt`).
