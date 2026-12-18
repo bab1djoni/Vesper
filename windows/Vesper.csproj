@@ -49,6 +49,7 @@
     <Content Include="LICENSE-UNBOUNDED.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="LICENSE-LIBVLC.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="LICENSE-ENGINE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\app\src\main\assets\licenses\rust.txt" Link="LICENSE-RUST.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(PkgMicrosoft_Web_WebView2)/LICENSE.txt" Link="LICENSE-WEBVIEW2.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="NOTICE-WEBVIEW2.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
