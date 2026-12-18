@@ -14,8 +14,8 @@ import androidx.core.graphics.PathParser;
 import java.util.*;
 
 abstract class Stage extends Activity {
-    static final int INK=0xff131415, PAPER=0xfff9f8f5, GOLD=0xffbcdcff, BEAM=0xffffbd76, MILK=0xffe8e9eb,
-        MUTED=0xffc1c4cb, PANEL=0xff1d1e20, TILE=0xff27282b, SOFT=0xf02a2b2e, SHADE=0x9d131415;
+    static final int INK=0xff100f16, PAPER=0xfff9f7ff, FOCUS_COLOR=0xffcdbbff, BEAM=0xffff947f, MILK=0xffe9e6f1,
+        MUTED=0xffc4bfd2, PANEL=0xff201e2a, TILE=0xff2b2838, SOFT=0xf0312e40, SHADE=0x9d100f16;
     Luch app;
     FrameLayout root;
     float scale, textFactor;
@@ -86,14 +86,14 @@ abstract class Stage extends Activity {
         glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         glow.setGradientCenter(.755f,.48f);
         glow.setGradientRadius(u(313));
-        glow.setColors(new int[]{0xff526783,0xff29384c,INK});
+        glow.setColors(new int[]{0xff654c85,0xff372b50,INK});
         sky.setBackground(glow);
         ImageView star=put(f,new ImageView(this),704,144,42,42);
         star.setImageResource(R.drawable.dusk);
         star.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         ImageView bg=put(f,new ImageView(this),0,0,960,h);bg.setScaleType(ImageView.ScaleType.CENTER_CROP);bg.setCropToPadding(true);
-        wash(f,960,h,false,0xff131415,0xf5131415,0xde131415,0xaf131415,0x27131415,0x00131415,0x16131415);
-        wash(f,960,h,true,0xf3131415,0x88131415,0x00131415,0x00131415,0x06131415,0x38131415,0xb0131415,INK);
+        wash(f,960,h,false,0xff100f16,0xf5100f16,0xdd100f16,0x9b100f16,0x17100f16,0x00100f16,0x16100f16);
+        wash(f,960,h,true,0xf3100f16,0x88100f16,0x00100f16,0x00100f16,0x06100f16,0x38100f16,0xb0100f16,INK);
         return bg;
     }
     void size(TextView t,float units){
@@ -139,9 +139,10 @@ abstract class Stage extends Activity {
         });
     }
     void style(TextView v,String title,String icon,boolean selected,boolean on,boolean bare,boolean marked){
-        int c=on?INK:selected?GOLD:bare&&!marked?MUTED:PAPER;
+        boolean primary=selected&&PLAY.equals(icon);
+        int c=on||primary?INK:selected?BEAM:bare&&!marked?MUTED:PAPER;
         v.setTextColor(c);
-        v.setBackground(box(on?GOLD:bare?0:marked?0xff2a3440:SOFT,6,on||bare?0:1,0x2dffffff));
+        v.setBackground(box(on?FOCUS_COLOR:primary?BEAM:bare?0:marked?0xff39304e:SOFT,8,on||bare||primary?0:1,0x1fffffff));
         if(icon!=null){
             Icon i=new Icon(icon,c,title.isEmpty()?20:17,icon.equals(PLAY)||icon.equals(Transport.PAUSE)||marked&&icon.equals(SAVE));
             if(title.isEmpty()){
@@ -178,7 +179,7 @@ abstract class Stage extends Activity {
         if(gone())return;
         if(resultBar!=null)root.removeView(resultBar);
         TextView t=label(root,text,144,450,672,60,14.5f,PAPER,1);t.setMaxLines(2);t.setGravity(Gravity.CENTER);
-        t.setBackground(box(0xfa262728,7,1,0x55ffffff));t.setPadding(u(16),0,u(16),0); t.setElevation(u(12));
+        t.setBackground(box(0xfa312e40,7,1,0x55ffffff));t.setPadding(u(16),0,u(16),0); t.setElevation(u(12));
         resultBar=t;t.announceForAccessibility(text);t.postDelayed(()->root.removeView(t),3600);
     }
 }

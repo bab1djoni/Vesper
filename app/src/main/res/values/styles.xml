@@ -1,12 +1,12 @@
 <resources>
     <style name="Theme.Vesper" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#131415</item>
-        <item name="android:colorAccent">#BCDCFF</item>
+        <item name="android:windowBackground">@color/vesper_ink</item>
+        <item name="android:colorAccent">#cdbbff</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowContentTransitions">false</item>
-        <item name="android:navigationBarColor">#131415</item>
+        <item name="android:navigationBarColor">@color/vesper_ink</item>
     </style>
     <style name="Theme.Vesper.Start" parent="@style/Theme.Vesper">
         <item name="android:windowBackground">@drawable/splash</item>

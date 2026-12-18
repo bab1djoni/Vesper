@@ -221,7 +221,7 @@ public final class Main extends Stage {
             railCount.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             createHero();
         }else{
-            wash(base,960,540,true,0xff1d1e20,INK,INK);
+            wash(base,960,540,true,PANEL,INK,INK);
             grid=put(base,frame(),0,67,960,473);
             toolbar=put(grid,frame(),0,0,960,473);
             footer=label(grid,"",42,437,585,22,12.5f,MUTED,0);
@@ -235,7 +235,7 @@ public final class Main extends Stage {
             View b=action(base,txt,i==4?FIND:i==5?GEAR:null,NAV[i],left[i],16,width[i],38,true,i==tab,()->to(n));
             nav[i]=b;b.setSelected(i==tab);
             if(i<4)fit((TextView)b,width[i]-4,11);
-            if(tab==i)put(base,new View(this),left[i]+width[i]/2f-9,55,18,2.4f).setBackground(box(GOLD,2,0,0));
+            if(tab==i)put(base,new View(this),left[i]+width[i]/2f-9,55,18,2.4f).setBackground(box(BEAM,2,0,0));
             b.setOnKeyListener((v,code,e)->{
                 if(!arrow(code)||e.getAction()!=KeyEvent.ACTION_DOWN)return false;
                 if(code==20)focus(tab==HOME?primary:firstTool);
@@ -413,7 +413,7 @@ public final class Main extends Stage {
         long position=app.resumePos(f);
         String facts=f.shortFacts(),genre=f.genre();
         SpannableString line=new SpannableString(facts+(position>0?(facts.isEmpty()?"":"\u2003")+"С "+Luch.time(position):""));
-        if(!genre.isEmpty())line.setSpan(new ForegroundColorSpan(0xffe1ceb7),0,genre.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if(!genre.isEmpty())line.setSpan(new ForegroundColorSpan(0xffffbeac),0,genre.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         meta.setText(line);
         synopsis.setText(f.desc);
         caption(primary,primaryCaption(f));caption(details,f.series?"О сериале":"О фильме");
@@ -554,16 +554,18 @@ public final class Main extends Stage {
             fallback.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             image=put(this,new ImageView(Main.this),0,0,w,h);image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             year=home?null:label(this,"",5,h-29,46,19,10.8f,PAPER,1);
-            if(year!=null){year.setGravity(Gravity.CENTER);year.setBackground(box(0xe0131415,4,0,0));year.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+            if(year!=null){year.setGravity(Gravity.CENTER);year.setBackground(box(0xe0100f16,4,0,0));year.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
             badge=put(this,new View(Main.this),w-28,6,22,24);badge.setBackground(box(INK,6,0,0));
-            flag=put(this,new View(Main.this),w-24,10,14,16);flag.setBackground(new Icon(SAVE,GOLD,14,true));
+            flag=put(this,new View(Main.this),w-24,10,14,16);flag.setBackground(new Icon(SAVE,BEAM,14,true));
             track=put(this,new View(Main.this),0,h-5,w,5);track.setBackgroundColor(SHADE);
             bar=put(this,new View(Main.this),0,h-5,w,5);bar.setBackgroundColor(BEAM);bar.setPivotX(0);
             caption=label(parent,"",x,home?210:y+152,w,home?22:25,home?12.7f:12.9f,MILK,1);
             caption.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             key(this,()->{if(film!=null)detail(film);});
             setOnFocusChangeListener((v,on)->{
-                setForeground(on?box(0,6,3,GOLD):null);setElevation(u(on?4:0));
+                setForeground(on?new LayerDrawable(new Drawable[]{box(0,6,4,INK),box(0,6,3,FOCUS_COLOR)}):null);
+                caption.setTextColor(on?FOCUS_COLOR:MILK);
+                setElevation(u(on?4:0));
                 float zoom=on?1.048f:1;
                 if(rapid()){animate().cancel();setScaleX(zoom);setScaleY(zoom);}
                 else animate().scaleX(zoom).scaleY(zoom).setDuration(125).start();
@@ -612,7 +614,7 @@ public final class Main extends Stage {
                 }
             }
             int tone=COVER_TONES[(f.id.hashCode()&0x7fffffff)%COVER_TONES.length];
-            GradientDrawable gradient=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{tone,0xff1d242f});
+            GradientDrawable gradient=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{tone,0xff211c30});
             gradient.setCornerRadius(u(6));setBackground(gradient);
             fallback.setTextColor(PAPER);fallback.setMaxLines(textFactor>1.1f?3:4);
             releaseYear.setText(f.year>0?Integer.toString(f.year):"");
@@ -983,7 +985,7 @@ public final class Main extends Stage {
         Section section=sections[tab];Film f=cover.film;
         section.id=f.id;section.key=CombinedCatalog.key(f);section.slot=cover.slot;section.onCover=true;section.page=page;
         footer.setText(f.name+(f.year>0?"\u2003"+f.year:"")+(f.series?"\u2003Сериал":""));
-        footer.setTextColor(GOLD);
+        footer.setTextColor(FOCUS_COLOR);
     }
     void focusTile(int slot){
         Cover dest=tiles[Math.min(slot,visible-1)];
@@ -1039,9 +1041,9 @@ public final class Main extends Stage {
             parent.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             parent.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             layer=put(root,frame(),0,0,960,540);
-            layer.setClickable(true);layer.setBackgroundColor(0xb0101011);
+            layer.setClickable(true);layer.setBackgroundColor(0xb0100f16);
             FrameLayout pane=put(layer,frame(),486,0,474,540);
-            pane.setBackgroundColor(0xff191a1c);
+            pane.setBackgroundColor(0xff17151f);
             back=action(pane,"",BACK,"Назад",22,26,43,41,true,false,Main.this::pop);
             headline=label(pane,name,77,14,368,59,21,PAPER,2);
             headline.setMaxLines(2);
@@ -1088,14 +1090,14 @@ public final class Main extends Stage {
             key(t,run);
             boolean checked=CHECK.equals(icon);
             t.setSelected(checked);
-            Icon mark=icon==null?null:new Icon(icon,checked?GOLD:MUTED,18,PLAY.equals(icon));
+            Icon mark=icon==null?null:new Icon(icon,checked?BEAM:MUTED,18,PLAY.equals(icon));
             t.setCompoundDrawablePadding(u(12));
             t.setCompoundDrawables(null,null,mark,null);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,u(textFactor>1.15f?56:49));lp.bottomMargin=u(4);
             t.setOnFocusChangeListener((v,on)->{
-                t.setBackground(on?box(GOLD,6,0,0):null);
+                t.setBackground(on?box(FOCUS_COLOR,6,0,0):null);
                 t.setTextColor(on?INK:MILK);
-                if(mark!=null){mark.paint.setColor(on?INK:checked?GOLD:MUTED);mark.invalidateSelf();}
+                if(mark!=null){mark.paint.setColor(on?INK:checked?BEAM:MUTED);mark.invalidateSelf();}
             });
             list.addView(t,lp);
             t.setOnKeyListener((v,k,e)->{
@@ -1185,7 +1187,7 @@ public final class Main extends Stage {
         if(url)d.setOnDismissListener(ignored->providerVersion++);
         Window win=d.getWindow();
         if(win!=null){win.setLayout(u(550),-2);win.setBackgroundDrawable(box(PANEL,18,0,0));win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);}
-        d.getButton(-1).setTextColor(GOLD);d.getButton(-2).setTextColor(MILK);t.requestFocus();
+        d.getButton(-1).setTextColor(FOCUS_COLOR);d.getButton(-2).setTextColor(MILK);t.requestFocus();
         return d;
     }
     void cinemaChoice(Panel parent,boolean genre){
@@ -1283,9 +1285,9 @@ public final class Main extends Stage {
         p.preview=put(p.layer,new ImageView(this),0,0,486,317);
         p.preview.setCropToPadding(true);p.showPreview(f);
         FrameLayout info=put(p.layer,frame(),0,0,486,540);
-        wash(info,486,540,true,0x00131415,0x00131415,0x00131415,0xa0131415,INK,INK,INK,INK);
+        wash(info,486,540,true,0x00100f16,0x00100f16,0x00100f16,0xa0100f16,INK,INK,INK,INK);
         boolean fetch=(!f.web.isEmpty()||ReleaseFeed.owns(f)||AnimeCatalog.owns(f))&&cached==null;
-        TextView author=label(info,directorLine(f),38,289,415,34,16,GOLD,1);
+        TextView author=label(info,directorLine(f),38,289,415,34,16,FOCUS_COLOR,1);
         TextView description=paragraph(info,f.desc.isEmpty()?(fetch?"Загружаем описание…":"Описание пока недоступно"):f.desc,38,331,412,177,15.8f,8);
         p.reload=()->detailActions(p,f);
         p.reload.run();
