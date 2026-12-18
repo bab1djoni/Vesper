@@ -32,6 +32,61 @@ public final class Watch extends Stage {
     private boolean remoteStarted,checkingAudio;
     private static final String NO_AUDIO="Нет доступной русской озвучки. Выберите другую раздачу или источник.";
     boolean russianAudioOnly(){return release!=null;}
+    boolean direct(){return "direct".equals(getIntent().getStringExtra("route"));}
+    MediaItem videoItem(){
+        MediaItem.Builder item=new MediaItem.Builder().setUri(Uri.parse(source.uri));
+        if(direct()&&getIntent().getBooleanExtra("hls",false))item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if(direct()&&!Uri.parse(source.uri).getPath().endsWith(".webm")
+            ||animeRoute()!=null&&animeRoute().progressive())item.setMimeType(MimeTypes.VIDEO_MP4);
+        return item.build();
+    }
+    private int switchId;
+    private Intent previousVideo;
+    private long previousPosition;
+    void chooseVideo(DirectVideo.Option item){
+        int token=++switchId;
+        if(discovery!=null)discovery.cancel(true);
+        if(item.identity().equals(getIntent().getStringExtra("videoKey")))return;
+        VideoSearchSession session=app.video;
+        if(session==null||!session.target.key.equals(id)){refreshVideos();return;}
+        if(session.fresh(id)){switchVideo(item);return;}
+        int run=gen;
+        message("Проверяем "+item.label()+"…");
+        discovery=app.io.submit(()->{
+            DirectVideo.Option updated=null;
+            try{updated=item.refresh(session.target);}catch(Exception ignored){}
+            DirectVideo.Option result=updated;
+            app.ui.post(()->{
+                if(!valid(run)||token!=switchId||player==null||finished)return;
+                if(result==null)message("Вариант недоступен. Выберите другой источник.");
+                else switchVideo(result);
+            });
+        });
+    }
+    private void switchVideo(DirectVideo.Option item){
+        long position=player.getCurrentPosition();
+        if(previousVideo==null){
+            previousVideo=new Intent(getIntent());
+            previousPosition=position;
+        }
+        source=new Source(item.url,item.label(),item.height,-1);
+        getIntent().putExtra("source",item.url).putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label()).putExtra("hls",
+            item.provider==DirectVideo.Provider.RUTUBE||item.provider==DirectVideo.Provider.MOSFILM);
+        player.setMediaItem(videoItem(),position);
+        player.prepare();
+    }
+    private void restoreVideo(){
+        setIntent(previousVideo);
+        previousVideo=null;
+        source=new Source(getIntent().getStringExtra("source"),getIntent().getStringExtra("videoLabel"),0,-1);
+        player.setMediaItem(videoItem(),previousPosition);
+        player.prepare();
+        message("Вариант недоступен. Возвращаемся к предыдущему видео.");
+    }
+    void refreshVideos(){
+        setResult(RESULT_OK,new Intent().putExtra("film",film).putExtra("key",id).putExtra("providers",true));
+        finish();
+    }
     private List<Source> published=Collections.emptyList();
     private int variant;
     private String formatErrors;
@@ -86,7 +141,7 @@ public final class Watch extends Stage {
         if(b!=null){
             Film current=app.byId.get(film);
             int height=b.getInt("mediaHeight",0);
-            if(current!=null&&height>0)for(Source item:current.media){
+            if(!direct()&&current!=null&&height>0)for(Source item:current.media){
                 if(!item.torrent()&&item.height==height){source=item;break;}
             }
         }
@@ -163,7 +218,7 @@ public final class Watch extends Stage {
             surface.setFocusable(true);surface.setFocusableInTouchMode(true);focus(surface);
         }
         overlay=put(root,frame(),0,0,960,540);
-        wash(overlay,960,540,true,0xec100f16,INK);
+        wash(overlay,960,540,true,alpha(INK,236),INK);
         logo(overlay,43,20);
         label(overlay,name,47,190,850,66,28,PAPER,2);
         status=label(overlay,"Открываем видео…",49,266,846,44,17,FOCUS_COLOR,1);
@@ -313,10 +368,14 @@ public final class Watch extends Stage {
         timer.post(()->{if(valid(run))selectPublished(at);});
     }
     void setup(){
-        AnimeRoute route=animeRoute();
         animeFallbackSource=null;
         try {
             ExoPlayer.Builder builder=new ExoPlayer.Builder(this);
+            if(direct()){
+                androidx.media3.datasource.DefaultHttpDataSource.Factory http=
+                    new androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(VideoHttp.AGENT);
+                builder.setMediaSourceFactory(new DefaultMediaSourceFactory(http));
+            }
             checkingAudio=russianAudioOnly();
             if(checkingAudio)builder.setTrackSelector(new RussianAudio.Selector(this,session.selection,getIntent().getStringExtra("studio")));
             builder.setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000);
@@ -361,6 +420,7 @@ public final class Watch extends Stage {
                             &&!verifyAudio(player.getCurrentTracks()))return;
                     if(controls!=null)controls.updateStatus();
                     if(state==Player.STATE_READY){
+                        previousVideo=null;
                         if(overlay.getVisibility()!=View.GONE){
                             overlay.setVisibility(View.GONE);focus(surface);
                             if(!player.getPlayWhenReady())controls.show();
@@ -371,6 +431,14 @@ public final class Watch extends Stage {
                 }
                 @Override public void onPlayerError(PlaybackException ex){
                     if(!valid(run))return;
+                    if(previousVideo!=null){
+                        timer.post(()->{if(valid(run)&&previousVideo!=null)restoreVideo();});
+                        return;
+                    }
+                    if(direct()&&httpCode(ex)>0){
+                        error("Источник ответил HTTP "+httpCode(ex)+". Обновите список или выберите другой вариант.");
+                        return;
+                    }
                     if(!published.isEmpty()){tryNextFormat(ex,run);return;}
                     boolean hadAnimeSources=!animeSources.isEmpty();
                     if(tryAnimeVostFallback(ex))return;
@@ -393,9 +461,7 @@ public final class Watch extends Stage {
                 selectPublished(at);
                 return;
             }else{
-                MediaItem.Builder item=new MediaItem.Builder().setUri(Uri.parse(source.uri));
-                if(route!=null&&route.progressive())item.setMimeType(MimeTypes.VIDEO_MP4);
-                player.setMediaItem(item.build());
+                player.setMediaItem(videoItem());
             }
             long pos=session.startAt(start,release==null?app.pos(id):app.streamPos(id,release));
             if(pos>0)player.seekTo(pos);
@@ -445,6 +511,10 @@ public final class Watch extends Stage {
             focus(NO_AUDIO.equals(reason)?change:retry);
             btn(root,"Настройки торрентов",GEAR,null,431,333,227,()->remoteMenu(true));
             btn(root,"Назад",BACK,null,670,333,135,this::finish);
+        }else if(direct()){
+            focus(btn(root,"Сменить источник",TUNE,null,49,333,220,this::refreshVideos));
+            btn(root,"Повторить",AGAIN,null,281,333,153,this::begin);
+            btn(root,"Назад",BACK,null,446,333,130,this::finish);
         }else if(source.uri.startsWith("content:")){
             focus(btn(root,"Выбрать другой файл",FOLDER,null,49,333,248,()->{
                 setResult(RESULT_OK,new Intent().putExtra("chooseFile",true)

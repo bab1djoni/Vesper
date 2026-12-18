@@ -28,7 +28,7 @@ final class SiteTransport {
         if(basic){
             a.wash(panel,960,540,true,0xbd0d0b12,0x390d0b12,0x000d0b12,0x000d0b12,0x000d0b12,
                 0x000d0b12,0x150d0b12,0xa50d0b12,0xb90d0b12,0x000d0b12,0x000d0b12);
-            a.put(panel,new View(a),0,476,960,64).setBackgroundColor(0xff100f16);
+            a.put(panel,new View(a),0,476,960,64).setBackgroundColor(INK);
         }else a.wash(panel,960,540,true,0xbd0d0b12,0x480d0b12,0x000d0b12,0x000d0b12,0x000d0b12,
             0x000d0b12,0x090d0b12,0x5c0d0b12,0xc50d0b12,0xe90d0b12,0xfa0d0b12);
         a.logo(panel,40,18);
