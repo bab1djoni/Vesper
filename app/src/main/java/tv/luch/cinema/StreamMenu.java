@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import static tv.luch.cinema.Stage.*;
+import static tv.luch.cinema.DirectVideo.*;
 
 /** Source panels own only a cancellable search. Watch owns the playback session. */
 final class StreamMenu {
@@ -17,6 +18,19 @@ final class StreamMenu {
     private static final String NOTICE="Сайты поиска увидят название и ваш IP. При просмотре ваш IP виден участникам раздачи. VPN не используется. Встроенный режим включается только по вашему выбору.";
     private final Main a;
     private Main.Panel owner;
+    private Main.Panel videoOwner;
+    private Main.Panel choicesPanel;
+    private Main.Panel sourcePanel;
+    private TextView providerButton;
+    private void updateStatus(){
+        if(providerButton!=null&&a.app.video!=null)
+            rowText(providerButton,"Провайдеры",a.app.video.status());
+    }
+    void refreshProviders(StreamTarget t){
+        if(choicesPanel!=null&&top(choicesPanel))a.pop();
+        if(a.app.video!=null)a.app.video.cancel();
+        providers(t);
+    }
     private volatile int generation;
     private RemoteStreams request;
     private AlertDialog connecting;
@@ -43,19 +57,103 @@ final class StreamMenu {
             }
             return;
         }
-        if(ReleaseFeed.owns(f))torrents.run();
+        sourcePanel=p;
+        VideoSearchSession session=prepare(p,target,false);
+        providerButton=row(p,"Провайдеры",session.status(),RIGHT,()->providers(target));
+        session.changed=this::updateStatus;
         if(!f.web.isEmpty()){
-            row(p,"Кино","Онлайн-просмотр",PLAY,()->{
-                a.pop();
-                a.launchCinema(f,target.cinemaUrl(),target.episode,false);
-            });
+            row(p,"Плеер сайта","Кино · управление с пульта",PLAY,
+                ()->a.launchCinema(f,target.cinemaUrl(),target.episode,false));
         }else{
             row(p,"Мой источник","Ссылка или подключённый сервис",PLAY,()->{
                 a.pop();
                 a.sources(f,target.key,target.title(),false,false,queue);
             });
         }
-        if(!ReleaseFeed.owns(f))torrents.run();
+        torrents.run();
+    }
+
+    VideoSearchSession prepare(Main.Panel owner,StreamTarget t,boolean refresh){
+        VideoSearchSession session=a.app.video;
+        if(refresh||session==null||!session.fresh(t.key)){
+            if(session!=null)session.cancel();
+            a.app.video=session=new VideoSearchSession(t);
+            session.start(a.app);
+            if(videoOwner==null||!videoOwner.active())videoOwner=owner;
+        }
+        return session;
+    }
+    void providers(StreamTarget target){
+        Main.Panel p=a.panel("Провайдеры",target.title());
+        choicesPanel=p;
+        p.reloadOnReturn=false;
+        class Choices {
+            Provider filter;
+            VideoSearchSession session;
+            void show(boolean refresh){
+                session=prepare(p,target,refresh);
+                p.reload=()->render(false);
+                session.changed=()->{
+                    updateStatus();
+                    if(top(p))render(false);else p.dirty=true;
+                };
+                updateStatus();
+                render(true);
+            }
+            void render(boolean initial){
+                Object active=p.list.getFocusedChild()==null?null:p.list.getFocusedChild().getTag();
+                boolean back=!initial&&p.back.hasFocus()&&p.list.getChildCount()>0;
+                p.clear();
+                p.subtitle.setText(target.title()+"\n"+session.status());
+                java.util.Set<Provider> available=new java.util.LinkedHashSet<>();
+                for(Option option:session.options)available.add(option.provider);
+                if(filter!=null&&!available.contains(filter))filter=null;
+                if(available.size()>1){
+                    p.item(filter==null?"Все источники":filter.label,TUNE,()->{
+                        Main.Panel pick=a.panel("Источник",target.title());
+                        pick.item("Все источники",filter==null?CHECK:null,()->select(null));
+                        for(Provider provider:available){
+                            TextView button=pick.item(provider.label,filter==provider?CHECK:null,()->select(provider));
+                            if(filter==provider)a.focus(button);
+                        }
+                    }).setTag("filter");
+                }
+                Option best=session.preferred(a.app.quality(),filter);
+                TextView selected=null;
+                for(Option item:session.options){
+                    if(filter!=null&&item.provider!=filter)continue;
+                    TextView button=p.item(item.label(),PLAY,()->{
+                        if(!session.fresh(target.key)){
+                            a.message("Обновляем список. Выберите вариант ещё раз.");
+                            show(true);return;
+                        }
+                        a.app.remember(target.film);
+                        a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
+                            .putExtra("key",target.key).putExtra("name",target.title()).putExtra("source",item.url)
+                            .putExtra("route","direct").putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label())
+                            .putExtra("hls",item.provider==Provider.RUTUBE||item.provider==Provider.MOSFILM),13);
+                    });
+                    button.setTag(item.identity());
+                    if(item==best)selected=button;
+                }
+                if(session.pending==0){
+                    p.item("Обновить список",AGAIN,()->show(true)).setTag("refresh");
+                    if(session.options.isEmpty())p.item("Другие источники",RIGHT,()->{
+                        a.pop();
+                        if(sourcePanel==null||!top(sourcePanel))choose(target,null);
+                    });
+                }
+                if(back)a.focus(p.back);
+                else if(!initial&&active!=null&&p.list.findViewWithTag(active)!=null)a.focus(p.list.findViewWithTag(active));
+                else if(selected!=null)a.focus(selected);
+                else if(p.list.getChildCount()==0)a.focus(p.back);
+            }
+            void select(Provider provider){
+                filter=provider;a.pop();render(true);
+            }
+        }
+        Choices choices=new Choices();
+        choices.show(false);
     }
 
     private void online(StreamTarget target,AnimeRoute route){
@@ -134,17 +232,31 @@ final class StreamMenu {
     }
     private TextView row(Main.Panel p,String headline,String detail,String icon,Runnable action){
         TextView t=p.item(headline,icon,action);
-        SpannableString lines=new SpannableString(headline+"\n"+detail);
-        lines.setSpan(new RelativeSizeSpan(.82f),headline.length()+1,lines.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        t.setText(lines);
+        rowText(t,headline,detail);
         t.setLineSpacing(a.u(3),1f);
         t.getLayoutParams().height=a.u(a.textFactor>1.10f?78:68);
         return t;
     }
+    private void rowText(TextView t,String headline,String detail){
+        SpannableString lines=new SpannableString(headline+"\n"+detail);
+        lines.setSpan(new RelativeSizeSpan(.82f),headline.length()+1,lines.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setText(lines);
+    }
     private boolean top(Main.Panel p){
         return p.active()&&a.panels.get(a.panels.size()-1)==p;
     }
-    void onPop(Main.Panel p){if(owner==p)cancel();}
+    void onPop(Main.Panel p){
+        if(owner==p)cancel();
+        if(p==sourcePanel){sourcePanel=null;providerButton=null;}
+        if(p==choicesPanel){
+            choicesPanel=null;
+            if(a.app.video!=null)a.app.video.changed=this::updateStatus;
+        }
+        if(videoOwner==p){
+            if(a.app.video!=null)a.app.video.cancel();
+            a.app.video=null;videoOwner=null;
+        }
+    }
     private void cancel(){
         generation++;
         if(request!=null)request.cancel();

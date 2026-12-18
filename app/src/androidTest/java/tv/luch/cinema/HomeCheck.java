@@ -51,9 +51,23 @@ final class HomeCheck {
                 }
                 detail.list.getChildAt(0).performClick();
                 Main.Panel choice=m.panels.get(m.panels.size()-1);
-                if(choice.list.getChildCount()!=2||!focused(m).startsWith("Кино\n")||
-                    !((TextView)choice.list.getChildAt(1)).getText().toString().startsWith("Торренты\n"))
+                if(choice.list.getChildCount()!=3||!focused(m).startsWith("Провайдеры\n")||
+                    !((TextView)choice.list.getChildAt(1)).getText().toString().startsWith("Плеер сайта\n")||
+                    !((TextView)choice.list.getChildAt(2)).getText().toString().startsWith("Торренты\n"))
                     throw new AssertionError("Wrong source menu "+focused(m));
+                choice.list.getChildAt(0).performClick();
+                Main.Panel providers=m.panels.get(m.panels.size()-1);
+                if(!"Обновить список".equals(focused(m)))throw new AssertionError("Empty provider menu");
+                app.video.pending=1;
+                app.video.complete(java.util.Arrays.asList(
+                    new DirectVideo.Option(DirectVideo.Provider.RUTUBE,"example","",720,"https://example.invalid/a"),
+                    new DirectVideo.Option(DirectVideo.Provider.OK,"1","",480,"https://example.invalid/b")));
+                providers.list.getChildAt(0).performClick();
+                m.panels.get(m.panels.size()-1).list.getChildAt(2).performClick();
+                if(!"ОК · 480p".equals(focused(m))||providers.list.getChildCount()!=3)
+                    throw new AssertionError("Wrong provider filter "+focused(m));
+                m.pop();
+                if(!focused(m).startsWith("Провайдеры"))throw new AssertionError("Lost focus after providers");
                 m.pop();
                 if(!"Смотреть".equals(focused(m)))throw new AssertionError("Lost focus after source menu");
                 app.remember(movie);
