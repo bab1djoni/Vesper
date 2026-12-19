@@ -171,7 +171,8 @@ internal sealed class ContinueItemVm
     public double ProgressPercent => Entry.DurationMs > 0
         ? Math.Clamp(Entry.PositionMs / Entry.DurationMs * 100d, 0, 100)
         : 0;
-    public string TimeText => $"{UiText.FormatTime(Entry.PositionMs)} из {UiText.FormatTime(Entry.DurationMs)}";
+    public string ActionText => Entry.DurationMs > 0 ? "Продолжить" : "Просмотрено";
+    public string TimeText => Entry.DurationMs <= 0 ? ActionText : $"{UiText.FormatTime(Entry.PositionMs)} из {UiText.FormatTime(Entry.DurationMs)}";
 
     public string Subtitle => BuildSubtitle(TimeText);
 

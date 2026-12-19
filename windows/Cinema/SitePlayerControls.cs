@@ -136,6 +136,7 @@ internal static class SitePlayerControls
         };
         seek.onpointerleave=()=>{if(!scrubbing)tip.hidden=true;};
         seek.oninput=()=>{
+            stopHandoff();
             clearTimeout(seekTimer);seekTimer=null;seekArmed=false;
             scrubbing=true;preview(seek.value/seek.max);updateTime();show();
         };

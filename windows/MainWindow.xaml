@@ -16,7 +16,7 @@
         Loaded="Window_Loaded"
         Closing="Window_Closing"
         SizeChanged="Window_SizeChanged"
-        PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewKeyDown="Window_PreviewKeyDown" PreviewMouseDown="Window_PreviewMouseDown"
         PreviewTextInput="Window_PreviewTextInput">
 
     <Window.Resources>
@@ -114,7 +114,7 @@
         <DataTemplate x:Key="PosterCardTemplate">
             <Grid Margin="0,0,18,26" SnapsToDevicePixels="True">
                 <Button x:Name="CardButton" Style="{StaticResource CardMainButtonStyle}"
-                        Click="PosterCard_Click" MouseEnter="PosterCard_MouseEnter"
+                        Click="PosterCard_Click"
                         GotKeyboardFocus="PosterCard_GotKeyboardFocus" AutomationProperties.Name="{Binding Title}">
                     <StackPanel>
                         <Grid x:Name="PosterBox"
@@ -393,6 +393,14 @@
                                 <TextBlock x:Name="NavFavoritesText" Text="Избранное" Style="{StaticResource NavTextStyle}" />
                             </StackPanel>
                         </RadioButton>
+                        <RadioButton x:Name="NavHistory" Style="{StaticResource NavButtonStyle}" GroupName="Nav"
+                                     Tag="history" Checked="Nav_Checked" ToolTip="История">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource NavIconStyle}"
+                                      Data="M3 12 A9 9 0 1 1 12 21 A9 9 0 0 1 3 12 M12 6 V12 L16 14" />
+                                <TextBlock x:Name="NavHistoryText" Text="История" Style="{StaticResource NavTextStyle}" />
+                            </StackPanel>
+                        </RadioButton>
                     </StackPanel>
 
                     <StackPanel DockPanel.Dock="Bottom">
@@ -492,9 +500,15 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
                                                     <Button Style="{StaticResource FadeCardButtonStyle}" Width="272" Margin="0,0,16,16"
-                                                            Click="ContinueCard_Click" ToolTip="Открыть карточку и продолжить"
+                                                            Click="ContinueCard_Click" ToolTip="{Binding ActionText}"
                                                             AutomationProperties.Name="{Binding Title}">
-                                                        <StackPanel>
+                                                        <Button.ContextMenu>
+                                                        <ContextMenu>
+                                                            <MenuItem Header="Удалить из истории" Click="Forget_Click"
+                                                                CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                        </ContextMenu>
+                                                    </Button.ContextMenu>
+                                                    <StackPanel>
                                                             <Grid Height="150">
                                                                 <local:VesperPoster SourceUrl="{Binding ImageUrl}" Title="{Binding Title}"
                                                                                     DecodeWidth="560" CornerRadius="10" />
@@ -504,7 +518,7 @@
                                                                         <StackPanel Orientation="Horizontal">
                                                                             <Path Data="M7 4.8 L19.5 12 L7 19.2 Z" Fill="{DynamicResource AccentBrush}"
                                                                                   Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center" />
-                                                                            <TextBlock Text="Продолжить" Foreground="{DynamicResource PaperBrush}" FontSize="12"
+                                                                            <TextBlock Text="{Binding ActionText}" Foreground="{DynamicResource PaperBrush}" FontSize="12"
                                                                                        FontWeight="SemiBold" Margin="6,0,0,0" />
                                                                         </StackPanel>
                                                                     </Border>
@@ -611,6 +625,7 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <StackPanel x:Name="HeroDots" HorizontalAlignment="Center" Orientation="Horizontal" Margin="0,0,0,14" />
                                 <TextBlock x:Name="HomeCatalogTitle" Text="В каталоге"
                                            Margin="2,0,0,16" Style="{StaticResource ShelfTitleStyle}" />
                                 <Grid x:Name="HomeToolbarHost" />
@@ -618,7 +633,7 @@
                                               ItemTemplate="{StaticResource PosterCardTemplate}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
+                                            <local:PosterPanel />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
@@ -636,11 +651,16 @@
                                 <Grid x:Name="SectionToolbarHost">
                                     <local:CatalogToolbar x:Name="BrowseToolbar" Margin="0,0,0,20" />
                                 </Grid>
+                                <ItemsControl x:Name="HistoryList" Visibility="Collapsed" ItemTemplate="{Binding ItemTemplate, ElementName=ContinueList}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><local:PosterPanel TileWidth="288" TileHeight="248" /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
                                 <ItemsControl x:Name="CatalogGrid" ItemContainerStyle="{StaticResource PosterItemContainerStyle}"
                                               ItemTemplate="{StaticResource PosterCardTemplate}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <WrapPanel Orientation="Horizontal" />
+                                            <local:PosterPanel />
                                         </ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
@@ -850,8 +870,16 @@
         </Grid>
 
         <!-- Карточка фильма: полноценная страница внутри главного окна -->
-        <Grid x:Name="DetailOverlay" Grid.ColumnSpan="2" Panel.ZIndex="10" Visibility="Collapsed"
+        <Grid x:Name="DetailOverlay" PreviewTouchDown="DetailTouchDown" PreviewTouchMove="DetailTouchMove"
+              PreviewTouchUp="DetailTouchUp" LostTouchCapture="DetailLostCapture" Grid.ColumnSpan="2" Panel.ZIndex="10" Visibility="Collapsed"
               Background="{DynamicResource InkBrush}">
+            <Border x:Name="BackPreview" Width="48" Height="48" CornerRadius="24"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"
+                    Background="{DynamicResource AccentBrush}" Panel.ZIndex="1" IsHitTestVisible="False">
+                <Border.RenderTransform><TranslateTransform x:Name="BackOffset" /></Border.RenderTransform>
+                <TextBlock Text="←" Foreground="{DynamicResource InkBrush}" FontSize="26"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
             <Border x:Name="DetailCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                     Background="{DynamicResource InkBrush}" BorderThickness="0" SnapsToDevicePixels="True">
                 <Grid>
@@ -863,7 +891,7 @@
                             BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1" Height="58">
                         <Button x:Name="DetailCloseButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
                                 VerticalAlignment="Center" Height="38" Padding="16,0" MinWidth="112" Margin="28,0,0,0"
-                                Click="DetailClose_Click" ToolTip="Назад (Esc)"
+                                Click="DetailClose_Click" ToolTip="Назад (Esc или Alt+←)"
                                 AutomationProperties.Name="Назад к каталогу" Content="← Назад" />
                     </Border>
 
@@ -1261,10 +1289,12 @@
                                                               Checked="HideZeroSeeders_Changed" Unchecked="HideZeroSeeders_Changed"
                                                               ToolTip="Скрывать раздачи с нулём сидов; раздачи с неизвестным числом сидов остаются"
                                                               AutomationProperties.Name="Скрыть без сидов" Margin="0,0,0,8" />
+                                                    <WrapPanel x:Name="TorrentStudios" />
+                                                    <WrapPanel x:Name="TorrentHeights" />
                                                     <TextBlock x:Name="TorrentCountText" Foreground="{DynamicResource PaperBrush}"
                                                                FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,10" TextWrapping="Wrap" />
                                                     <StackPanel x:Name="TorrentFilteredEmptyPanel" Visibility="Collapsed" Margin="0,2,0,6">
-                                                        <TextBlock Text="Все раздачи скрыты фильтром «Скрыть без сидов»." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
+                                                        <TextBlock Text="Нет раздач с выбранными параметрами." Style="{StaticResource BodyStyle}" TextWrapping="Wrap" />
                                                         <Button x:Name="ShowAllTorrentsButton" Style="{StaticResource LinkButton}" HorizontalAlignment="Left" Margin="0,4,0,0"
                                                                 Content="Показать все раздачи" Click="ShowAllTorrents_Click"
                                                                 AutomationProperties.Name="Показать все раздачи" />

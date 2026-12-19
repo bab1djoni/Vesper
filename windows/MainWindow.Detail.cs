@@ -94,8 +94,7 @@ public partial class MainWindow
 
     private void QuickWatch_Click(object sender, RoutedEventArgs e)
     {
-        if (_currentSourceTab == "torrents") DetailJumpToPlayerButton_Click(sender, e);
-        else DetailWatch_Click(sender, e);
+        ResumeSelection();
     }
 
     Grid IPlaybackShell.PlaybackSurface => DetailPlayerSlot;
@@ -202,7 +201,7 @@ public partial class MainWindow
             ? $"Продолжить с {UiText.FormatTime(startMs)}"
             : "Смотреть";
         var torrentsMode = string.Equals(_currentSourceTab, "torrents", StringComparison.Ordinal);
-        QuickWatchButton.Content = torrentsMode ? "К раздачам" : label;
+        QuickWatchButton.Content = torrentsMode && SavedTab() != "torrents" ? "К раздачам" : label;
         UpdateQuickWatchInfo();
         if (torrentsMode)
         {
