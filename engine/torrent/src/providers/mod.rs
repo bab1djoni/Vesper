@@ -1,0 +1,288 @@
+//! Public video providers. Searches yield stable publication keys. Only extraction
+//! returns playback URLs, so clients can refresh one selection without reranking.
+mod animevost;
+mod http;
+mod ok;
+mod open;
+mod published;
+mod rutube;
+mod sites;
+#[cfg(test)]
+mod tests;
+mod tsm;
+
+use crate::catalog::words as normalize;
+use http::Http;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Query {
+    title: String,
+    original: String,
+    film_id: String,
+    poster: String,
+    year: i32,
+    season: i32,
+    declared_season: Option<i32>,
+    episode: i32,
+    episodes: i32,
+    minutes: i32,
+    shiki: i32,
+    liberty: i32,
+}
+impl Query {
+    fn series(&self) -> bool {
+        self.season > 0
+    }
+    fn valid(&self) -> bool {
+        self.title.encode_utf16().count() <= 250
+            && !normalize(&self.title).is_empty()
+            && self.original.len() <= 1024
+            && self.poster.len() <= 2048
+            && self.film_id.len() <= 512
+            && matches!(self.year, 0 | 1870..=2200)
+            && matches!((self.season, self.episode), (0, 0) | (1..=999, 1..=99999))
+            && (0..=99999).contains(&self.episodes)
+            && (0..=10000).contains(&self.minutes)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Source {
+    provider: String,
+    key: String,
+    voice: String,
+    channel: String,
+    seconds: i32,
+}
+impl Source {
+    fn valid(&self) -> bool {
+        (1..=128).contains(&self.key.len())
+            && !self.key.contains("://")
+            && self.voice.len() <= 512
+            && self.channel.len() <= 1024
+            && (0..=86400).contains(&self.seconds)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+struct Stream {
+    height: i32,
+    url: String,
+    voice: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    master: String,
+    key: String,
+    seconds: i32,
+    provider: String,
+    channel: String,
+}
+impl Stream {
+    fn new(height: i32, url: impl Into<String>, voice: impl Into<String>) -> Self {
+        Self {
+            height,
+            url: url.into(),
+            voice: voice.into(),
+            ..Default::default()
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Error {
+    Status(u16),
+    Invalid,
+    Network,
+    Legal,
+}
+impl From<serde_json::Error> for Error {
+    fn from(_: serde_json::Error) -> Self {
+        Self::Invalid
+    }
+}
+
+fn decode(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_owned();
+    }
+    scraper::Html::parse_fragment(&text.replace('<', "&lt;"))
+        .root_element()
+        .text()
+        .collect()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct Request {
+    provider: String,
+    mode: String,
+    query: Query,
+    source: Source,
+    master: String,
+    height: i32,
+    user_agent: String,
+}
+#[derive(Serialize, Default, Debug)]
+struct Reply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    films: Option<Vec<serde_json::Value>>,
+    sources: Vec<Source>,
+    streams: Vec<Stream>,
+}
+
+async fn find(http: &Http, q: &Query, p: &str) -> Result<Vec<Source>, Error> {
+    let rows = match p {
+        "rutube" => rutube::find(http, q).await?,
+        "ok" => ok::find(http, q).await?,
+        "mosfilm" | "archive" | "commons" | "mobile" => open::find(http, q, p).await?,
+        _ => return Err(Error::Invalid),
+    };
+    let mut seen = std::collections::HashSet::new();
+    Ok(rows
+        .into_iter()
+        .filter(|s| s.valid() && seen.insert((s.provider.clone(), s.key.clone())))
+        .take(64)
+        .collect())
+}
+
+async fn extract(http: &Http, q: &Query, s: &Source) -> Result<Vec<Stream>, Error> {
+    if !s.valid() {
+        return Err(Error::Invalid);
+    }
+    let mut rows = match s.provider.as_str() {
+        "rutube" | "mosfilm" => rutube::extract(http, q, s).await?,
+        "ok" => ok::extract(http, q, s).await?,
+        "archive" | "commons" => open::extract(http, q, s).await?,
+        _ => return Err(Error::Invalid),
+    };
+    for row in &mut rows {
+        row.key.clone_from(&s.key);
+        row.provider.clone_from(&s.provider);
+        row.channel.clone_from(&s.channel);
+        if row.seconds == 0 {
+            row.seconds = s.seconds;
+        }
+        if row.voice.is_empty() {
+            row.voice.clone_from(&s.voice);
+        }
+    }
+    Ok(rows)
+}
+
+fn publications(rows: Vec<Source>, mobile: bool) -> Vec<Vec<Source>> {
+    // Mobile hints have no voice until extraction. Two publications of the same
+    // provider can be different translations of the same episode.
+    if mobile {
+        return rows.into_iter().take(6).map(|row| vec![row]).collect();
+    }
+    let mut groups: Vec<(String, Vec<Source>)> = Vec::new();
+    for s in rows {
+        let voice = normalize(&s.voice);
+        if let Some((_, group)) = groups.iter_mut().find(|(k, _)| *k == voice) {
+            if group.len() < 3 {
+                group.push(s);
+            }
+        } else if groups.len() < 4 {
+            groups.push((voice, vec![s]));
+        }
+    }
+    groups.into_iter().map(|(_, rows)| rows).collect()
+}
+
+async fn direct(http: &Http, q: &Query, p: &str) -> Result<Vec<Stream>, Error> {
+    let groups = publications(find(http, q, p).await?, p == "mobile");
+    let results = futures_util::future::join_all(groups.into_iter().map(|group| async move {
+        let mut last = Ok(Vec::new());
+        for source in group {
+            match extract(http, q, &source).await {
+                Ok(rows) if !rows.is_empty() => return Ok(rows),
+                Err(Error::Legal) => return Err(Error::Legal),
+                Err(e) => last = Err(e),
+                _ => {}
+            }
+        }
+        last
+    }))
+    .await;
+    let mut rows = Vec::new();
+    let mut failure = None;
+    for result in results {
+        match result {
+            Ok(streams) => rows.extend(streams),
+            Err(e) if failure != Some(Error::Legal) => failure = Some(e),
+            _ => {}
+        }
+    }
+    if rows.is_empty() {
+        if let Some(e) = failure {
+            return Err(e);
+        }
+    }
+    Ok(rows)
+}
+
+async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
+    let q = &r.query;
+    let p = r.provider.as_str();
+    if p == "published" && r.mode == "resolve" {
+        return Ok(Reply {
+            streams: published::resolve(http, &q.film_id).await?,
+            ..Reply::default()
+        });
+    }
+    if r.mode != "refresh" && !q.valid() {
+        return Err(Error::Invalid);
+    }
+    if r.mode == "catalog" && p == "rutube" && !q.series() {
+        return Ok(Reply {
+            films: Some(rutube::catalog(http, q).await?),
+            ..Reply::default()
+        });
+    }
+    if r.mode == "find" {
+        return Ok(Reply {
+            sources: find(http, q, p).await?,
+            ..Reply::default()
+        });
+    }
+    let mut streams = match (r.mode.as_str(), p) {
+        ("extract", _) if p == r.source.provider => extract(http, q, &r.source).await?,
+        ("refresh", "anidub") if (1..=4320).contains(&r.height) => {
+            sites::refresh(http, &r.master, r.height).await?
+        }
+        ("resolve", "animevost") => animevost::resolve(http, q).await?,
+        ("resolve", "tsm" | "animedia" | "sameband") if !q.series() => vec![],
+        ("resolve", "tsm") => tsm::resolve(http, q).await?,
+        ("resolve", "anidub" | "sameband" | "animedia") => sites::resolve(http, q, p).await?,
+        ("resolve", _) => direct(http, q, p).await?,
+        _ => return Err(Error::Invalid),
+    };
+    streams.retain(|s| (1..=4320).contains(&s.height) && http::https(&s.url));
+    streams.truncate(64);
+    for stream in &mut streams {
+        if stream.provider.is_empty() {
+            stream.provider = p.to_owned();
+        }
+    }
+    Ok(Reply {
+        streams,
+        ..Reply::default()
+    })
+}
+
+pub(crate) async fn run(first: &str) -> Result<(), &'static str> {
+    let r: Request = serde_json::from_str(first).map_err(|_| "invalid")?;
+    let http = Http::new(&r.user_agent).map_err(|_| "invalid")?;
+    let result = tokio::time::timeout(Duration::from_secs(30), resolve(&http, &r))
+        .await
+        .map_err(|_| "timeout")?;
+    let reply = result.map_err(|err| match err {
+        Error::Legal | Error::Status(451) => "legal",
+        Error::Invalid => "invalid",
+        Error::Status(403) => "denied",
+        _ => "network",
+    })?;
+    crate::protocol::send(reply)
+}

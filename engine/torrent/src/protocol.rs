@@ -60,6 +60,7 @@ async fn dispatch() -> Reply {
     let cmd: Command = serde_json::from_str(&first).map_err(|_| "generic")?;
     match cmd.op.as_str() {
         "health" => return send(json!({"ok":true})),
+        "provider" => return crate::providers::run(&first).await,
         "aniliberty" => {
             let streams = crate::aniliberty::streams(&cmd.query)
                 .await
