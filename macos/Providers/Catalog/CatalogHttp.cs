@@ -115,7 +115,8 @@ internal static class CatalogHttp
         _ => 4 * 1024 * 1024
     };
 
-    internal static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct)
+    internal static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct,
+        Func<CancellationToken, Task<string>>? load = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsHttps(url)) throw new IOException("Некорректный адрес");
@@ -136,9 +137,10 @@ internal static class CatalogHttp
 
         try
         {
-            string body = NetworkOverride != null
-                ? await NetworkOverride(url, kind, ct).ConfigureAwait(false)
-                : await FetchNetworkAsync(url, kind, ct).ConfigureAwait(false);
+            string body;
+            if (NetworkOverride != null) body = await NetworkOverride(url, kind, ct).ConfigureAwait(false);
+            else if (load != null) body = await load(ct).ConfigureAwait(false);
+            else body = await FetchNetworkAsync(url, kind, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(body)) throw new IOException("Пустой ответ");
             long saved = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             Memory[url] = new RawEntry(body, Environment.TickCount64 + ttlMs, saved);

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace Vesper;
@@ -23,6 +24,11 @@ internal static class Program {
         using var limit = new CancellationTokenSource();
         try {
             var q = JsonSerializer.Deserialize(Console.ReadLine() ?? "", Wire.Default.Request)!;
+            using var stop = q.Op is "sources" or "catalog"
+                ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => {
+                    signal.Cancel = true;
+                    limit.Cancel();
+                }) : null;
             var ct = limit.Token;
             limit.CancelAfter(TimeSpan.FromSeconds(q.Op == "save" ? 21600 : 38));
             var film = q.Film!;

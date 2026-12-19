@@ -108,7 +108,7 @@ enum Pictures {
         }
     }
     fileprivate static func decode(_ url:URL,limit:Int,key:String) async throws -> CGImage? {
-        guard Catalog.trusted(url.absoluteString, ["zonapic.com","imgzona.video","aniliberty.top","shikimori.io","smotret-anime.org","shikimori.one","rutube.ru","rutube.video"]) != nil else { return nil }
+        guard Catalog.allowsArtwork(url) else { return nil }
         let (data, response) = try await session.data(from:url)
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 10<<20,
