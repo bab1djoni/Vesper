@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Vesper</title>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions><os-version min="15.0"/></allowed-os-versions>
+    </volume-check>
+    <choices-outline><line choice="vesper"/></choices-outline>
+    <choice id="vesper" visible="false" title="Vesper">
+        <pkg-ref id="tv.vesper.desktop.pkg"/>
+    </choice>
+    <pkg-ref id="tv.vesper.desktop.pkg">#Vesper-app.pkg</pkg-ref>
+</installer-gui-script>

@@ -1,0 +1,64 @@
+import Foundation
+
+@main struct LibraryChecks {
+    @MainActor static func main() throws {
+        let file = URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:file) }
+        let installed = AppPaths(bundle:URL(fileURLWithPath:"/Applications/Vesper.app"))
+        precondition(installed.data.path == URL.applicationSupportDirectory.appendingPathComponent("Vesper").path)
+        precondition(installed.cache.path == URL.cachesDirectory.appendingPathComponent("tv.vesper.desktop").path)
+        precondition(installed.allowsDownload(to:installed.defaultFolder))
+        precondition(!installed.allowsDownload(to:URL(fileURLWithPath:"/Applications/Downloads")))
+        let portable = AppPaths(bundle:file.appendingPathComponent("Vesper.app"))
+        precondition(portable.data.path == file.appendingPathComponent(".vesper").path)
+        precondition(portable.allowsDownload(to:portable.defaultFolder))
+        precondition(!portable.allowsDownload(to:file.appendingPathComponent("Vesper.app/Contents")))
+        let library = Library(file:file)
+        let film = Film(id:"/tvseries/test",title:"Тест",year:2025,poster:nil)
+        library.toggle(film)
+        var first = Mark(film:film,season:1,episode:1,seconds:10,duration:90)
+        library.record(first)
+        // Old marks were encoded without a source key.
+        let legacy = Library(file:file)
+        precondition(legacy.history.first?.seconds == 10 && legacy.history.first?.source == nil)
+        first.source = .provider(name:"source",voice:"Озвучка",height:720)
+        first.seconds = 43
+        library.record(first)
+        let second = Mark(film:film,season:2,episode:1,seconds:80,duration:200,source:.site(voice:"Студия · 32 HLS",quality:"720p"))
+        library.record(second)
+        let reopened = Library(file:file)
+        precondition(reopened.contains(film) && reopened.history.count == 2)
+        precondition(reopened.watching.map(\.resume) == [80])
+        precondition(reopened.watching.first?.continuation == second.source)
+        precondition(reopened.history.map { $0.continuation?.tab } == [1,0])
+        var torrent = second
+        torrent.source = .torrent(release:"release",file:3)
+        reopened.record(torrent)
+        let again = Library(file:file)
+        precondition(again.history.count == 2 && again.watching.first?.continuation == torrent.source)
+        precondition(again.history.last?.source == first.source && again.watching.first?.continuation?.tab == 2)
+        reopened.forget(second)
+        precondition(reopened.watching.map(\.resume) == [43])
+        first.seconds = 89
+        reopened.record(first)
+        precondition(reopened.watching.isEmpty && reopened.history.first?.finished == true)
+        precondition(reopened.history.first?.continuation == nil)
+        reopened.toggle(film)
+        precondition(Library(file:file).favorites.isEmpty)
+        reopened.theme = "Индиго"
+        reopened.hideEmpty = true
+        let preferences = Library(file:file)
+        precondition(preferences.theme == "Индиго" && preferences.hideEmpty)
+        let oldData = Data(#"{"history":[],"favorites":[]}"#.utf8)
+        try oldData.write(to:file)
+        let oldLibrary = Library(file:file)
+        precondition(oldLibrary.issue == nil && oldLibrary.theme == "Сумерки")
+        let invalid = Data("invalid".utf8)
+        try invalid.write(to:file)
+        let broken = Library(file:file)
+        broken.toggle(film)
+        let unchanged = try Data(contentsOf:file)
+        precondition(broken.issue != nil && unchanged == invalid)
+        print("Проверки медиатеки прошли")
+    }
+}

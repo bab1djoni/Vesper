@@ -1,0 +1,122 @@
+// Run from the project directory with node Checks/web-audio.js. No network or audio output.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const script = fs.readFileSync('Resources/player.js', 'utf8');
+
+let tick;
+let video;
+const frame = {
+    top: {}, directVideo: false, initialVolume: 0.6, resumeAt: 0,
+    location: {hostname: 'sci-fi-online.vip'},
+    document: {
+        createElement: () => ({}), addEventListener() {},
+        querySelector: key => key === 'video' ? video : null,
+    },
+    setInterval(callback) { tick = callback; },
+    webkit: {messageHandlers: {clock: {postMessage() {}}}},
+};
+frame.window = frame;
+vm.runInNewContext(script, frame);
+function stream(...tracks) {
+    return {duration: 500, currentTime: 100, readyState: 4, paused: false, volume: 1,
+            muted: false, buffered: {length: 0}, audioTracks: tracks.map(enabled => ({enabled}))};
+}
+video = stream(true);
+tick();
+video.audioTracks[0].enabled = false;
+tick();
+assert.equal(video.audioTracks[0].enabled, true);
+assert.equal(video.volume, 0.6);
+frame.vesper('sound', 0);
+video = stream(false);
+tick();
+assert.equal(video.muted, true);
+assert.equal(video.volume, 0);
+frame.vesper('sound', 0.35);
+assert.equal(video.audioTracks[0].enabled, true);
+assert.equal(video.muted, false);
+assert.equal(video.volume, 0.35);
+video = stream(false, true, false);
+tick();
+assert.deepEqual(video.audioTracks.map(track => track.enabled), [false, true, false]);
+video = stream(false, false);
+tick();
+assert.deepEqual(video.audioTracks.map(track => track.enabled), [false, false]);
+video = stream();
+tick();
+console.log('Web audio checks passed');
+
+// Simulate a site handoff with a ready-looking buffer but no playback clock.
+let now = 0, message, active = 0, opened = false;
+const clicks = [];
+const labels = ['MP4', 'Студия · 32 HLS', 'Другая · 32 HLS', 'Студия · 32 DASH'];
+const buttons = labels.map((textContent,id)=>({
+    textContent, isConnected:true, disabled:false, querySelector:()=>null,
+    matches:selector=>selector.includes('-active') && active===id,
+    click(){ active=id; clicks.push(id); opened=false; }
+}));
+const drawer = {
+    querySelectorAll:()=>buttons,
+    querySelector:()=>({click(){ opened=false; }})
+};
+frame.Date = {now:()=>now};
+frame.webkit.messageHandlers.clock.postMessage = data=>message=data;
+frame.document.querySelector = selector=>{
+    if (selector === 'video') return video;
+    if (selector === '.vjs-settings-popup') return opened ? drawer : null;
+    if (selector.includes('quality-button')) return {click(){ opened=true; }};
+};
+function choose(id) {
+    frame.vesper('options');
+    frame.vesper('choose',id);
+    frame.vesper('close');
+}
+function advance(ms){ now+=ms; tick(); }
+video = stream(true);
+video.buffered={length:1,start:()=>0,end:()=>200};
+choose(1);
+video.currentTime=0;
+video.readyState=0;
+advance(600);
+assert.equal(message.state[0],100);
+assert.equal(message.state[2],0);
+assert.equal(message.switching,true);
+assert.equal(video.muted,true);
+video.currentTime=100;
+video.readyState=4;
+video.seeking=true;
+advance(1600);
+assert.deepEqual(clicks,[1,1]);
+assert.equal(message.state[4],1);
+video.seeking=false;
+advance(300);
+video.currentTime+=0.3;
+advance(300);
+assert.equal(message.voice,labels[1]);
+assert.equal(message.switching,false);
+assert.equal(video.volume,0.35);
+assert.equal(video.muted,false);
+advance(7000);
+assert.equal(clicks.length,2);
+choose(2);
+advance(900);
+choose(3);
+video.seeking=true;
+advance(8000);
+assert.deepEqual(clicks,[1,1,2,3]);
+advance(13000);
+assert.equal(message.timedOut,true);
+assert.equal(message.switching,false);
+video.seeking=false;
+frame.vesper('sound',0);
+choose(1);
+advance(2200);
+advance(5000);
+advance(5000);
+assert.deepEqual(clicks.slice(4),[1,1,1]);
+video.currentTime+=0.3;
+advance(300);
+assert.equal(video.muted,true);
+assert.equal(message.switching,false);
+console.log('Web handoff checks passed');
