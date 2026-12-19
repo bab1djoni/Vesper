@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/banner" />
+    <item android:width="44dp" android:height="26dp" android:gravity="bottom|right"
+        android:right="14dp" android:bottom="12dp">
+        <vector android:width="44dp" android:height="26dp"
+            android:viewportWidth="44" android:viewportHeight="26">
+            <path android:fillColor="#CDBBFF"
+                android:pathData="M6,0H38Q44,0 44,6V20Q44,26 38,26H6Q0,26 0,20V6Q0,0 6,0Z" />
+            <path android:fillColor="#100F16"
+                android:pathData="M7,6H20V9.5H15.5V20H11.5V9.5H7Z M21,6H25.5L29,15.5L32.5,6H37L31.2,20H26.8Z" />
+        </vector>
+    </item>
+</layer-list>
