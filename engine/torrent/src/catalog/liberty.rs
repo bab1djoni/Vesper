@@ -1,19 +1,11 @@
 use super::{
     audio::{FOREIGN_LABEL, SUBTITLES},
-    hash_of, magnet_hash, media_format, read_body, release_id, words, Client, Query, Release,
-    MAX_RESPONSE,
+    hash_of, magnet_hash, media_format, release_id, words, Client, Query, Release, MAX_RESPONSE,
 };
+use crate::aniliberty::{get, number, API};
 use serde_json::Value;
 
-const API: &str = "https://aniliberty.top/api/v1";
 pattern!(RANGE, r"^\s*([0-9]{1,5})(?:\s*[-–—]\s*([0-9]{1,5}))?\s*$");
-
-fn number(value: &Value) -> i32 {
-    value
-        .as_i64()
-        .and_then(|n| i32::try_from(n).ok())
-        .unwrap_or_default()
-}
 
 fn items(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
@@ -50,25 +42,15 @@ fn matches(card: &Value, q: &Query) -> bool {
     }
 }
 
-async fn get(request: reqwest::RequestBuilder) -> Result<Value, ()> {
-    let response = request
-        .header("Accept", "application/json")
-        .header("User-Agent", "Vesper/1.8.1")
-        .send()
-        .await
-        .map_err(|_| ())?;
-    if response.status() != 200 {
-        return Err(());
-    }
-    serde_json::from_slice(&read_body(response, MAX_RESPONSE).await?).map_err(|_| ())
-}
-
 pub(super) async fn search(client: &Client, q: &Query) -> Result<Vec<Release>, ()> {
     let mut id = q.liberty;
     if id <= 0 {
-        let options = get(client
-            .get(format!("{API}/app/search/releases"))
-            .query(&[("query", q.term())]))
+        let options = get(
+            client
+                .get(format!("{API}/app/search/releases"))
+                .query(&[("query", q.term())]),
+            MAX_RESPONSE,
+        )
         .await?;
         for card in options
             .as_array()
@@ -86,7 +68,11 @@ pub(super) async fn search(client: &Client, q: &Query) -> Result<Vec<Release>, (
             return Ok(vec![]);
         }
     }
-    let detail = get(client.get(format!("{API}/anime/releases/{id}"))).await?;
+    let detail = get(
+        client.get(format!("{API}/anime/releases/{id}")),
+        MAX_RESPONSE,
+    )
+    .await?;
     if number(&detail["id"]) <= 0 {
         return Err(());
     }
