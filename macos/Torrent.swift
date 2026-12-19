@@ -88,9 +88,30 @@ final class EngineProcess {
         status = "Открываем файл…"
         do { try session?.send(["fileIndex":index]) } catch { reset(); status = "Выберите раздачу ещё раз" }
     }
-    func run(_ mark:Mark, release:Release? = nil, download:Bool = false, resumeFile:Int? = nil, ready:((Playback)->Void)? = nil) {
+    private static var prepared = [String:(Date,[Release],[String:Any])]()
+    static func prepare(_ mark:Mark) async {
+        if let result=prepared[mark.id],Date().timeIntervalSince(result.0)<120 {return}
+        let request=Torrents()
+        request.run(mark)
+        await withTaskCancellationHandler {
+            await request.task?.value
+        } onCancel: { Task { @MainActor in request.reset() } }
+        guard !Task.isCancelled, !request.list.isEmpty else {return}
+        prepared=prepared.filter { Date().timeIntervalSince($0.value.0)<120 }
+        if prepared.count>=12,let oldest=prepared.min(by:{$0.value.0<$1.value.0})?.key {prepared[oldest]=nil}
+        prepared[mark.id]=(Date(),request.list,request.selections)
+    }
+
+    func run(_ mark:Mark, release:Release? = nil, download:Bool = false, resumeFile:Int? = nil,
+             usePrepared:Bool=false, ready:((Playback)->Void)? = nil) {
         let selection = release.flatMap{ selections[$0.id] }
         cancelRequest()
+        if usePrepared,release==nil,let (date,matches,keys)=Self.prepared[mark.id],
+           Date().timeIntervalSince(date)<120 {
+            selections=keys
+            list=matches
+            return
+        }
         openingPlayback = release != nil && !download
         busy = true
         status = release == nil ? "Ищем раздачи…" : "Подключаемся к пирам…"

@@ -54,6 +54,14 @@ internal static class Program {
                     }));
                 }
                 break;
+            case "rewind":
+                await using (var session = await RewindSession.TryOpenAsync(new PlayerSourceInfo(q.Url!),ct))
+                {
+                    if (session == null) { Send(new(Error:"Кэш недоступен")); break; }
+                    Send(new(Path:session.Url));
+                    await Task.Run(Console.ReadLine);
+                }
+                break;
             case "save":
                 if(!DownloadSources.TryValidateOnlineUrl(q.Url,out var kind,out var uri,out _)||kind!=OnlineDownloadKind.Hls)throw new IOException();
                 var path=Path.GetFullPath(q.File!);
@@ -75,13 +83,21 @@ internal static class CinemaPlayback {
     internal const string PageConnectionMessage="Не удалось подключиться.";
     internal class PageUnavailableException(string message,Exception? cause=null):IOException(message,cause);
 }
+internal record PlayerSourceInfo(string Location);
 internal static class DownloadTransfer { internal const long MaxDownloadBytes=64L*1024*1024*1024; }
 internal static class SegmentedRemuxer {
     internal static async Task RemuxTsToMp4Async(string input, string output,CancellationToken ct){
-        var config=new ProcessStartInfo("/opt/homebrew/bin/ffmpeg"){UseShellExecute=false};
-        foreach(var arg in new[]{"-nostdin","-v","error","-n","-protocol_whitelist","file","-f","mpegts","-i",input,"-c","copy","-f","mp4",output}) config.ArgumentList.Add(arg);
+        var directory = Path.GetDirectoryName(input);
+        if (directory == null || Path.GetFileName(input) != "input.ts" || output != Path.Combine(directory,"output.mp4"))
+            throw new IOException("Неизвестный путь загрузки");
+        var config = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "vesper-remux"))
+        {
+            UseShellExecute = false, WorkingDirectory = directory
+        };
         using var process=Process.Start(config) ?? throw new IOException();
-        using var stop=ct.Register(()=>{if(!process.HasExited)process.Kill();});
+        using var stop=ct.Register(()=>{
+            try { if(!process.HasExited)process.Kill(); } catch(InvalidOperationException) {}
+        });
         await process.WaitForExitAsync(ct);
         if(process.ExitCode!=0) throw new IOException();
     }

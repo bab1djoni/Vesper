@@ -25,6 +25,7 @@ struct Overview:View {
     @State var origin=""
     @State var voice=""
     @State var height=0
+    @State var allVariants=false
     @State var torrentStudio=""
     @State var torrentQuality=0
     @State var playback:Playback?
@@ -48,7 +49,14 @@ struct Overview:View {
     }
     var sources:[Stream] {streams.filter{origin.isEmpty || $0.origin==origin}}
     var dubbed:[Stream] {sources.filter{voice.isEmpty || $0.studio==voice}}
-    var rows:[Stream] {dubbed.filter{height==0 || $0.height==height}}
+    var variants:[Stream] {dubbed.filter{height==0 || $0.tier==height}}
+    var grouped:[Stream] {
+        let list=variants
+        guard !film.anime, list.count>3 else {return list}
+        var seen=Set<String>()
+        return list.filter{seen.insert($0.studio.lowercased()+"|"+String($0.tier)).inserted}
+    }
+    var rows:[Stream] {allVariants ? variants : grouped}
     var onlineReady:Bool {!rows.isEmpty || site != nil}
     var releases:[Release] {
         torrents.list.filter{ (!library.hideEmpty || $0.seeds != 0) && (torrentStudio.isEmpty || ($0.studios ?? []).contains(torrentStudio)) && (torrentQuality==0 || $0.height==torrentQuality) }
@@ -195,9 +203,13 @@ struct Overview:View {
         } else {
             let voices=Set(sources.map(\.studio)).sorted()
             if !film.anime && voices.count>1 {scrollChips([""]+voices,current:voice,all:"Все озвучки"){voice=$0;height=0}}
-            let levels=Set(dubbed.map(\.height).filter{$0>0}).sorted(by:>)
+            let levels=Set(dubbed.map(\.tier).filter{$0>0}).sorted(by:>)
             if levels.count>1 {
                 scrollChips([""]+levels.map{String($0)+"p"},current:height==0 ? "":String(height)+"p",all:"Любое качество"){height=Int($0.dropLast()) ?? 0}
+            }
+            if grouped.count < variants.count {
+                Button(allVariants ? "Свернуть варианты" : "Все варианты (\(variants.count))"){allVariants.toggle()}
+                    .buttonStyle(.plain).foregroundStyle(Color.lilac)
             }
             if rows.isEmpty {Text("Для этой серии выбранный вариант недоступен").foregroundStyle(Color.muted)}
             ScrollView {
@@ -298,14 +310,14 @@ struct Overview:View {
         let saved = mark.continuation
         if tab == 2 {
             scrollRequest = "sources"
-            guard case let .torrent(id, file) = saved else { waiting = false; return }
+            guard case let .torrent(id, file, track) = saved else { waiting = false; return }
             if torrents.busy { waiting = torrents.list.isEmpty; return }
             waiting = false
             guard let release = torrents.list.first(where: { $0.id == id }) else {
                 notice = "Прошлая раздача недоступна. Выберите другую."
                 return
             }
-            begin(release, false, resumeFile:file)
+            begin(release, false, resumeFile:file, resumeTrack:track)
             return
         }
         if tab == 0 {
@@ -338,17 +350,22 @@ struct Overview:View {
             start(Playback(mark:mark,url:row.url,streams:streams))
         }
     }
-    func begin(_ release:Release,_ save:Bool, resumeFile:Int? = nil) {
+    func begin(_ release:Release,_ save:Bool, resumeFile:Int? = nil, resumeTrack:String? = nil) {
         waiting=false;notice=""
         let chosen=mark
+        let preferred = torrentStudio.isEmpty ? (resumeTrack ?? release.studios?.first) : torrentStudio
         torrents.run(chosen,release:release,download:save,resumeFile:resumeFile){p in
             if save {downloads.save(chosen,url:p.url,key:release.id,folder:library.folder,engine:p.engine);downloadsOpen()}
-            else if tab==2 && chosen.id==mark.id {start(p)}
+            else if tab==2 && chosen.id==mark.id {
+                var movie = p
+                movie.studio = preferred
+                start(movie)
+            }
         }
     }
-    func findTorrents(){
+    func findTorrents(usePrepared:Bool=false){
         torrentStudio="";torrentQuality=0
-        torrents.reset();torrents.run(mark)
+        torrents.reset();torrents.run(mark,usePrepared:usePrepared)
     }
     func loadDetail() async {
         loading=true
@@ -380,14 +397,19 @@ struct Overview:View {
         resolvedEpisode = mark.id
         if playback != nil {waiting=false}
         if pendingMark != mark.id {pending=nil}
-        streams=[];search=true;notice="";height=0;voice=""
-        findTorrents()
+        streams=[];search=true;notice="";height=0;voice="";allVariants=false
+        findTorrents(usePrepared:refresh==0)
         let current=mark
-        do {
-            _=try await Lookup(op:"sources",film:film.record,season:season,episode:episode).run {result in
-                await append(result.sources ?? [],current)
-            }
-        } catch { if Task.isCancelled{return} }
+        if waiting && tab==2 && !torrents.busy {quick()}
+        if refresh==0, let warm=SourcePreview.take(current) {
+            append(warm,current)
+        } else {
+            do {
+                _=try await Lookup(op:"sources",film:film.record,season:season,episode:episode).run {result in
+                    await append(result.sources ?? [],current)
+                }
+            } catch { if Task.isCancelled{return} }
+        }
         guard !Task.isCancelled else{return}
         if film.anime && film.liberty>0 && !streams.contains(where:{$0.provider=="aniliberty"}) {
             let d=detail.streams[episode] != nil ? detail : (try? await Catalog.detail(film))

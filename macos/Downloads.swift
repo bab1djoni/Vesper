@@ -107,7 +107,7 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
                 try fm.createDirectory(at:scratch,withIntermediateDirectories:false)
                 job.scratch=scratch
                 let temp=scratch.appendingPathComponent("video.part")
-                let raw=engine != nil && url.pathExtension=="m3u8" ? URL(string:String(url.absoluteString.dropLast("/index.m3u8".count))) ?? url : url
+                let raw=url
                 let ext=raw.pathExtension.lowercased()
                 let format=["mkv","mp4","m4v","webm","avi","ts","m2ts","mov","mpg","mpeg"].contains(ext) ? ext : "mp4"
                 guard raw.scheme=="https" || engine != nil && raw.host=="127.0.0.1" else {throw URLError(.badURL)}
@@ -143,7 +143,7 @@ struct FolderControls:View {
                     dialog.canChooseFiles=false;dialog.canChooseDirectories=true
                     dialog.directoryURL=AppPaths.current.downloadRoot
                     dialog.prompt="Выбрать"
-                    dialog.message = AppPaths.current.installed ? "Выберите папку внутри «Загрузок»" : "Выберите папку в каталоге Vesper"
+                    dialog.message = AppPaths.current.installed ? "Выберите доступную для записи папку" : "Выберите папку в каталоге Vesper"
                     if dialog.runModal() == .OK,let url=dialog.url?.resolvingSymlinksInPath() {
                         if AppPaths.current.allowsDownload(to:url) {library.folder=url}
                         else {library.issue=dialog.message}
