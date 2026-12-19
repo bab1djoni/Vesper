@@ -30,12 +30,10 @@ final class AnimeCatalog {
     private long nextRequest,tryPrimaryAfter;
     private final RussianReleases russian=new RussianReleases();
     final AniLiberty online;
-    final SameBand band=new SameBand();
-    final AnimeVost vost=new AnimeVost();
-    final AnimeSite media=new AnimeSite(false),dub=new AnimeSite(true);
-    final StudioMir mir=new StudioMir();
+    final VideoProviders videos;
     AnimeCatalog(Luch app){
         this.app=app;
+        videos=app.videos;
         online=new AniLiberty(EmbeddedStreams.launcher(app));
     }
     static boolean owns(Film f){return f!=null&&f.id.startsWith("anime-");}

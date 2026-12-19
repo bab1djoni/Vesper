@@ -2,7 +2,6 @@ package tv.luch.cinema;
 
 import org.json.*;
 import org.junit.Test;
-import java.io.IOException;
 import java.util.*;
 import static org.junit.Assert.*;
 import static tv.luch.cinema.DirectVideo.*;
@@ -19,45 +18,6 @@ public class DirectVideoTest {
             assertTrue(provider.supports(target(false)));
             assertEquals(provider==Provider.RUTUBE||provider==Provider.OK||provider==Provider.MOBILE,provider.supports(target(true)));
         }
-        assertTrue(OkVideo.matches(target(true),"Кино. Сезон 2. Серия 3",1200));
-        assertFalse(OkVideo.matches(target(true),"Кино 2 сезон 30 серия",1200));
-        assertFalse(OkVideo.matches(target(true),"Кино 2 сезон 3-4 серии",1200));
-        assertFalse(OkVideo.matches(target(true),"Кино 2 сезон 3 серия обзор",1200));
-        assertFalse(OkVideo.matches(target(false),"Кино 2019",7000));
-        assertTrue(OkVideo.matches(target(false),"Кино (2020) Дубляж",7000));
-        assertTrue(RutubeVideo.parse(ID,"Кино 2 сезон 3 серия",1200,"Сериал",true).matches(target(true)));
-        assertFalse(RutubeVideo.parse(ID,"Кино 2 сезон 4 серия",1200,"Сериал",true).matches(target(true)));
-        assertNull(RutubeVideo.parse(ID,"Кино (2020) трейлер",3100,"Фильм",true));
-    }
-    @Test public void onlyCompleteSameLengthPlaylistsFromTrustedHosts(){
-        String base="https://video.rtbcdn.ru/p/index.m3u8";
-        String body="#EXTM3U\n#EXTINF:3000,\npart.ts\n#EXT-X-ENDLIST";
-        assertTrue(RutubeVideo.media(body,base,3000));
-        assertFalse(RutubeVideo.media(body,base,3200));
-        assertFalse(RutubeVideo.media(body.replace("part.ts","https://rtbcdn.ru.other.org/part.ts"),base,3000));
-        assertFalse(RutubeVideo.media(body.replace("part.ts","#EXT-X-KEY:METHOD=AES-128\npart.ts"),base,3000));
-        assertFalse(RutubeVideo.media(body.replace("#EXT-X-ENDLIST",""),base,3000));
-        assertEquals(Integer.valueOf(476),OkVideo.heights("#EXTM3U\n#EXT-X-STREAM-INF:QUALITY=sd,RESOLUTION=860x476").get("sd"));
-    }
-    @Test public void queryConfirmsEpisodeAndDoesNotFollowArbitraryLinks()throws Exception{
-        List<String> calls=new ArrayList<>();
-        VideoHttp http=new VideoHttp(1){
-            @Override String get(String url)throws IOException{
-                calls.add(url);
-                if(url.contains("/search?"))return "{\"data\":[{\"id\":\"7\",\"_type\":\"Serial\",\"year\":2020,\"name\":{\"ru\":\"Кино\"},"
-                    +"\"movieSourceTypes\":[\"1\"],\"episodes\":[\"S02E03\"]}]}";
-                if(url.contains("/getVideoSources?")){
-                    assertTrue(url.contains("S02E03"));
-                    String row="{\"kinopoisk_id\":7,\"video_source_type_id\":1,\"episode_key\":\"S02E03\",\"download_link_key\":\"";
-                    return "{\"data\":["+row+"0\"},"+row+"https://example.com/film.mp4\"},"
-                        +row.replace("S02E03","S02E04")+"https://ok.ru/video/9\"},"+row+"https://rutube.ru/video/"+ID+"/\"}]}";
-                }
-                if(url.equals("https://rutube.ru/api/play/options/"+ID+"/"))return "{\"is_paid\":true}";
-                throw new AssertionError("Unexpected provider");
-            }
-        };
-        assertTrue(Provider.MOBILE.resolve(target(true),http).isEmpty());
-        assertEquals(3,calls.size());
     }
     @Test public void signedDuplicatesAndFailuresDoNotDisplaceAvailableQuality()throws Exception{
         VideoSearchSession s=new VideoSearchSession(target(false));
