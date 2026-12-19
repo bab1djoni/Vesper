@@ -1,0 +1,281 @@
+use crate::{
+    catalog::{self, Query, Release},
+    metadata::{self, Metadata},
+    stream, Shared, Video, Window,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    io::{self, BufRead, Read, Write},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+
+const BLOCK: usize = 128 << 10;
+type Lines = mpsc::Receiver<String>;
+type Reply<T = ()> = Result<T, &'static str>;
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct Command {
+    op: String,
+    origin: String,
+    query: Query,
+    id: String,
+    selection: Option<Release>,
+    stream: bool,
+    allow_file_choice: bool,
+}
+
+fn line(input: &mut impl BufRead) -> Option<String> {
+    let mut value = String::new();
+    let n = input.take(65537).read_line(&mut value).ok()?;
+    (n > 0 && n <= 65536).then_some(value)
+}
+
+pub(crate) fn send(value: impl Serialize) -> Reply {
+    let mut data = serde_json::to_vec(&value).map_err(|_| "generic")?;
+    if data.len() >= 256 << 10 {
+        return Err("generic");
+    }
+    data.push(b'\n');
+    let mut out = io::stdout().lock();
+    out.write_all(&data)
+        .and_then(|_| out.flush())
+        .map_err(|_| "generic")
+}
+
+pub async fn run() {
+    if let Err(code) = dispatch().await {
+        let _ = send(json!({"error":code}));
+    }
+}
+
+async fn dispatch() -> Reply {
+    let first = line(&mut io::stdin().lock()).ok_or("generic")?;
+    let cmd: Command = serde_json::from_str(&first).map_err(|_| "generic")?;
+    match cmd.op.as_str() {
+        "health" => return send(json!({"ok":true})),
+        "search" => {
+            let (results, sources) = catalog::search(&cmd.origin, &cmd.query)
+                .await
+                .map_err(|_| "network")?;
+            return send(json!({"results":results,"sources":sources}));
+        }
+        "play" | "movie" => {}
+        _ => return Err("generic"),
+    }
+    // A native reader can block on stdin without keeping the Tokio runtime
+    // alive after a failed lookup. EOF cancels even a pending metadata read.
+    let (writer, mut lines) = mpsc::channel(4);
+    let (stop, closed) = oneshot::channel();
+    std::thread::spawn(move || {
+        let mut input = io::stdin().lock();
+        while let Some(text) = line(&mut input) {
+            if writer.blocking_send(text).is_err() {
+                break;
+            }
+        }
+        let _ = stop.send(());
+    });
+    tokio::select! {
+        result=async {
+            if cmd.op=="movie" {
+                return stream::serve(stream::Source::movie(&cmd.origin)?).await;
+            }
+            let video=open(cmd,&mut lines).await?;
+            match video {
+                Output::Http(video)=>stream::serve(stream::Source::Torrent(video)).await,
+                Output::Pipe(video)=>serve_blocks(video,lines).await,
+            }
+        }=>result,
+        _=closed=>Ok(()),
+    }
+}
+
+async fn release(cmd: &Command) -> Reply<Release> {
+    if let Some(row) = &cmd.selection {
+        if row.id == cmd.id
+            && row.key.len() == 40
+            && catalog::release_id(&row.key, &cmd.query) == row.id
+        {
+            return Ok(row.clone());
+        }
+    }
+    catalog::search(&cmd.origin, &cmd.query)
+        .await
+        .map_err(|_| "network")?
+        .0
+        .into_iter()
+        .find(|r| r.id == cmd.id)
+        .ok_or("unavailable")
+}
+
+enum Output {
+    Http(Video),
+    Pipe(Video),
+}
+
+async fn open(cmd: Command, lines: &mut Lines) -> Reply<Output> {
+    let row = release(&cmd).await?;
+    let hash = data_encoding::HEXLOWER
+        .decode(row.key.to_ascii_lowercase().as_bytes())
+        .map_err(|_| "unavailable")?;
+    #[cfg(feature = "loopback-test")]
+    let port = std::env::var("VESPER_LOOPBACK_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    #[cfg(not(feature = "loopback-test"))]
+    let port = 0;
+    let shared =
+        Shared::start(hash.try_into().map_err(|_| "unavailable")?, port).ok_or("generic")?;
+    let mut changed = shared.changed.subscribe();
+    let raw = timeout(Duration::from_secs(47), async {
+        loop {
+            if let Some(meta) = shared.metadata.get() {
+                return Some(meta);
+            }
+            changed.changed().await.ok()?;
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or("metadata")?;
+    let meta = metadata::parse(raw).ok_or("metadata")?;
+    let index = choose(&cmd, &row, &meta, lines).await?;
+    let extension = catalog::select::video_extension(&meta.paths[index]).ok_or("episode")?;
+    let start = meta.sizes[..index].iter().sum::<i64>() as u64;
+    let length = meta.sizes[index] as u64;
+    let window = Window::new(meta.size, meta.stride, meta.hashes).map_err(|_| "storage")?;
+    *shared.window.lock().unwrap() = Some(window);
+    shared.wake();
+    let video = Video {
+        shared,
+        start,
+        length,
+        extension,
+        reading: Arc::default(),
+    };
+    if cmd.stream {
+        return Ok(Output::Http(video));
+    }
+    if cmd.allow_file_choice {
+        send(json!({"length":length,"extension":extension}))?
+    } else {
+        send(json!({"length":length}))?
+    }
+    Ok(Output::Pipe(video))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Pick {
+    file_index: usize,
+}
+
+#[derive(Serialize)]
+struct Offered {
+    index: usize,
+    name: String,
+    size: i64,
+}
+
+async fn choose(
+    cmd: &Command,
+    row: &Release,
+    meta: &Metadata<'_>,
+    lines: &mut Lines,
+) -> Reply<usize> {
+    let q = &cmd.query;
+    if let Ok(index) = catalog::select(&meta.paths, &meta.sizes, q, row) {
+        return Ok(index);
+    }
+    if !cmd.allow_file_choice || (q.season == 0 && !q.anime) {
+        return Err("episode");
+    }
+    let files: Vec<_> = catalog::video_candidates(&meta.paths, &meta.sizes, q, row)
+        .into_iter()
+        .filter(|&i| meta.paths[i].chars().count() <= 512)
+        .take(2049)
+        .map(|index| Offered {
+            index,
+            name: meta.paths[index].replace('\\', "/"),
+            size: meta.sizes[index],
+        })
+        .collect();
+    if files.is_empty() || files.len() > 2048 {
+        return Err("episode");
+    }
+    send(json!({"error":"episode","files":files})).map_err(|_| "episode")?;
+    let selection = timeout(Duration::from_secs(180), lines.recv())
+        .await
+        .ok()
+        .flatten()
+        .ok_or("episode")?;
+    let pick: Pick = serde_json::from_str(&selection).map_err(|_| "episode")?;
+    files
+        .iter()
+        .find(|f| f.index == pick.file_index)
+        .map(|f| f.index)
+        .ok_or("episode")
+}
+
+fn request(line: &str) -> Option<(u64, usize)> {
+    let mut parts = line.split_whitespace();
+    let offset = parts.next()?.parse().ok()?;
+    let len = parts.next()?.parse().ok()?;
+    (parts.next().is_none() && (1..=BLOCK).contains(&len)).then_some((offset, len))
+}
+
+async fn serve_blocks(video: Video, mut lines: Lines) -> Reply {
+    while let Some(line) = lines.recv().await {
+        let Some((offset, len)) = request(&line) else {
+            break;
+        };
+        let data = timeout(Duration::from_secs(12), video.read(offset, len))
+            .await
+            .ok()
+            .and_then(Result::ok);
+        let count = data.as_ref().map_or(u32::MAX, |b| b.len() as u32);
+        let mut out = io::stdout().lock();
+        if out
+            .write_all(&count.to_be_bytes())
+            .and_then(|_| out.write_all(data.as_deref().unwrap_or_default()))
+            .and_then(|_| out.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_single_integer_pick_is_allowed() {
+        for value in [
+            r#"{"fileIndex":1,"fileIndex":0}"#,
+            r#"{"fileIndex":null}"#,
+            r#"{"fileIndex":1.0}"#,
+            r#"{"fileIndex":0,"x":1}"#,
+            r#"{"fileIndex":-1}"#,
+        ] {
+            assert!(serde_json::from_str::<Pick>(value).is_err());
+        }
+    }
+    #[test]
+    fn offsets_can_exceed_four_gibibytes() {
+        assert_eq!(request("4294967297 131072\n"), Some((4294967297, BLOCK)));
+        for invalid in ["0 0", "-1 1", "0 131073", "1 2 3"] {
+            assert!(request(invalid).is_none())
+        }
+    }
+}
