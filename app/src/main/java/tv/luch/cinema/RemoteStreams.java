@@ -234,10 +234,11 @@ final class RemoteStreams {
     static boolean isLocalId(String id){
         return id!=null&&id.length()==49&&id.startsWith("local_")&&ID.matcher(id).matches();
     }
-    String play(Query query,String id)throws IOException{
+    String play(Query query,String id)throws IOException{return play(query,id,null);}
+    String play(Query query,String id,EmbeddedStreams.FilePicker picker)throws IOException{
         if(id==null||!ID.matcher(id).matches())throw new IOException("Раздача недоступна");
         if(isLocalId(id)!=config.local())throw new IOException("Режим просмотра изменился. Выберите раздачу ещё раз");
-        if(embedded!=null)return embedded.play(query,id);
+        if(embedded!=null)return embedded.play(query,id,picker);
         Object value=request("/v1/play",query.body(id),75000).opt("session");
         if(!(value instanceof String s)||!ID.matcher(s).matches())throw new IOException(INVALID);
         session=s;

@@ -9,9 +9,9 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CatalogFocusTest {
-    @Test public void twoScreensAheadAndOnlyWhileMovingForward(){
-        assertFalse(Main.nearEnd(20,31,60,14));
-        assertTrue(Main.nearEnd(20,32,60,14));
+    @Test public void threeScreensAheadAndOnlyWhileMovingForward(){
+        assertFalse(Main.nearEnd(20,17,60,14));
+        assertTrue(Main.nearEnd(20,18,60,14));
         assertTrue(Main.nearEnd(22,2,20,14));
         assertFalse(Main.nearEnd(19,55,60,14));
         assertFalse(Main.nearEnd(21,59,60,14));

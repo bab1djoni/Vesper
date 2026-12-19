@@ -8,7 +8,7 @@ final class HistoryKeys {
         String suffix=key.substring(i+1);
         return switch(key.substring(0,i)){
             case "last","hidden","ep","route","webPos","webDur","webDone" -> suffix.equals(film);
-            case "pos","dur","done","fileKey" -> suffix.equals(film)||suffix.startsWith(film+":");
+            case "pos","dur","done","fileKey","directPick","directId","animeHeight" -> suffix.equals(film)||suffix.startsWith(film+":");
             default -> false;
         };
     }

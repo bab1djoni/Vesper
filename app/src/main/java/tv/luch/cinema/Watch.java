@@ -19,7 +19,7 @@ public final class Watch extends Stage {
     ExoPlayer player;
     private final String playbackSession=UUID.randomUUID().toString();
     void setVideo(MediaItem item,long at){
-        player.setMediaSource(app.rewind.source(item,direct(),playbackSession),at);
+        player.setMediaSource(app.rewind.source(item,direct()||animeRoute()==AnimeRoute.ANIDUB||animeRoute()==AnimeRoute.ANIMEDIA,playbackSession),at);
     }
     FrameLayout overlay;
     TextView status;
@@ -190,6 +190,7 @@ public final class Watch extends Stage {
         active=false;timer.removeCallbacksAndMessages(null);stop();super.onStop();
     }
     void stop(){
+        closePicker();
         playbackScreen(false,false);
         gen++;
         if(remote!=null){
@@ -288,6 +289,55 @@ public final class Watch extends Stage {
     }
     private AnimeRoute animeRoute(){return AnimeRoute.of(getIntent().getStringExtra("route"));}
     boolean valid(int run){return gen==run&&active&&!gone();}
+    private FrameLayout filePicker;
+    private void closePicker(){
+        if(filePicker!=null){root.removeView(filePicker);filePicker=null;}
+    }
+    private int chooseTorrentFile(int run,List<EmbeddedStreams.VideoFile> files)throws InterruptedException{
+        String savedKey="torrentFile:"+id+":"+release;
+        String saved=getIntent().getBooleanExtra("resumeFile",false)?app.streamsHistory.getString(savedKey,""):"";
+        for(int i=0;i<files.size();i++){
+            EmbeddedStreams.VideoFile f=files.get(i);
+            if(saved.equals(f.index+"|"+f.size+"|"+f.name))return i;
+        }
+        java.util.concurrent.ArrayBlockingQueue<Integer> answer=new java.util.concurrent.ArrayBlockingQueue<>(1);
+        app.ui.post(()->{
+            if(!valid(run)){answer.offer(-1);return;}
+            filePicker=put(root,frame(),0,0,960,540);
+            filePicker.setBackgroundColor(INK);
+            label(filePicker,"Выберите файл раздачи",52,26,855,45,24,PAPER,2);
+            label(filePicker,name,52,75,855,32,15,MUTED,0);
+            ListView list=put(filePicker,new ListView(this),52,120,856,390);
+            list.setDividerHeight(u(4));
+            list.setSelector(android.R.color.transparent);
+            list.setAdapter(new BaseAdapter(){
+                public int getCount(){return files.size();}
+                public long getItemId(int i){return files.get(i).index;}
+                public EmbeddedStreams.VideoFile getItem(int i){return files.get(i);}
+                public View getView(int i,View recycled,ViewGroup parent){
+                    TextView text=recycled==null?new TextView(Watch.this): (TextView)recycled;
+                    text.setPadding(u(16),u(10),u(16),u(10));
+                    text.setTypeface(app.bold);size(text,15);
+                    text.setMaxLines(3);text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    text.setText(StreamTarget.size(getItem(i).size)+"   "+getItem(i).name);
+                    android.graphics.drawable.StateListDrawable bg=new android.graphics.drawable.StateListDrawable();
+                    int[][] states={{android.R.attr.state_selected},{}};
+                    bg.addState(states[0],new android.graphics.drawable.ColorDrawable(BEAM));
+                    bg.addState(states[1],new android.graphics.drawable.ColorDrawable(TILE));
+                    text.setBackground(bg);
+                    text.setTextColor(new android.content.res.ColorStateList(states,new int[]{INK,PAPER}));
+                    return text;
+                }
+            });
+            list.setOnItemClickListener((parent,view,i,key)->{
+                EmbeddedStreams.VideoFile file=files.get(i);
+                app.streamsHistory.edit().putString(savedKey,file.index+"|"+file.size+"|"+file.name).apply();
+                closePicker();status.setText("Открываем файл…");answer.offer(i);
+            });
+            focus(list);
+        });
+        return answer.take();
+    }
     private void openRemote(){
         final int run=gen;
         StreamTarget target=StreamTarget.of(app.byId.get(film),id);
@@ -303,7 +353,7 @@ public final class Watch extends Stage {
                 status.setText(cfg.local()?"Ищем раздающих…":"Сервер готовит видео…");
                 app.io.execute(()->{
                     try{
-                        String sessionId=client.play(target.query(),release);
+                        String sessionId=client.play(target.query(),release,files->chooseTorrentFile(run,files));
                         app.ui.post(()->{
                             if(!valid(run)){
                                 app.io.execute(()->client.closeSession(sessionId));
@@ -313,7 +363,7 @@ public final class Watch extends Stage {
                             status.setText(cfg.local()?"Получаем первые части видео…":"Буферизация видео…");
                             setup();
                         });
-                    }catch(IOException e){app.ui.post(()->{if(valid(run))error(e.getMessage());});}
+                    }catch(IOException e){app.ui.post(()->{if(valid(run)){closePicker();error(e.getMessage());}});}
                 });
             });
         });
@@ -413,7 +463,9 @@ public final class Watch extends Stage {
                         for(DirectVideo.Option item:app.video.options)
                             if(item.identity().equals(getIntent().getStringExtra("videoKey"))){
                                 app.video.saved=item.preference();
-                                app.prefs.edit().putString("lastDirect",app.video.saved).apply();
+                                app.prefs.edit().putString("lastDirect",app.video.saved)
+                                    .putString("directPick:"+id,item.preference())
+                                    .putString("directId:"+id,item.identity()).apply();
                                 break;
                             }
                     }
@@ -495,10 +547,8 @@ public final class Watch extends Stage {
         if(release!=null){
             if(remoteStarted&&(ended||player.getPlaybackState()==Player.STATE_READY)){
                 app.streamed(film,id,release,current,duration==C.TIME_UNSET?0:duration,ended);
-                if(AnimeCatalog.owns(app.byId.get(film))){
-                    String label=getIntent().getStringExtra("studio");
-                    app.streamsHistory.edit().putString("studio:"+id+":"+release,label==null?"":label).apply();
-                }
+                String label=getIntent().getStringExtra("studio");
+                app.streamsHistory.edit().putString("studio:"+id+":"+release,label==null?"":label).apply();
             }
             return;
         }
@@ -543,7 +593,7 @@ public final class Watch extends Stage {
     }
     void next(){
         AnimeRoute online=animeRoute();
-        if(online==AnimeRoute.ANIMEVOST||online==AnimeRoute.TSM){
+        if(online!=null){
             if(!app.prefs.getBoolean("auto",true)){finish();return;}
             StreamTarget current=StreamTarget.of(app.byId.get(film),id);
             String key=AnimeRoute.nextEpisode(current);
