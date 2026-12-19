@@ -244,3 +244,9 @@ html[data-vesper] .vjs-settings-popup[data-v-menu] .vjs-settings-loader {
     color: #c4bfd2;
     font-size: 1.4vw;
 }
+
+/* The player needs its own drawer to reapply a stalled HLS rendition. */
+html[data-vesper] .vjs-settings-popup[data-v-handoff] {
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
