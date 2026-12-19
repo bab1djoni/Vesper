@@ -52,7 +52,7 @@ final class OkVideo {
             if(!matches(t,raw,seconds))continue;
             candidates.add(new Candidate(id.group(1),voice,seconds));
         }
-        Collections.sort(candidates,Comparator.comparingInt(c->runtimeRank(t,c.seconds())));
+        Collections.sort(candidates,(a,b)->Integer.compare(runtimeRank(t,a.seconds()),runtimeRank(t,b.seconds())));
         for(Candidate c:candidates){
             String voice=c.voice(),key=c.key();
             int seconds=c.seconds();

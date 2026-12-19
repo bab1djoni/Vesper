@@ -23,7 +23,7 @@ import org.json.JSONObject;
 public final class SitePlayer extends Stage {
     private WebView page;
     private FrameLayout loading;
-    private String address, title, filmId;
+    private String address, title, filmId, itemKey;
     private Pointer pointer;
     private boolean ready,paused;
     private int generation;
@@ -37,7 +37,7 @@ public final class SitePlayer extends Stage {
     private final Runnable recoveryTimeout=()->{if(page!=null&&recovering&&!gone())failed();};
 
     private static final Set<String> PLAYERS=Collections.unmodifiableSet(new java.util.HashSet<>(
-        java.util.Arrays.asList("https://kinoserial.online","https://muvanime.vip")));
+        java.util.Arrays.asList("https://kinoserial.online","https://muvanime.vip","https://sci-fi-online.vip")));
     private void mark(String event){
         android.util.Log.i("VesperPlayback","web "+event+" elapsedMs="+
                 (SystemClock.elapsedRealtime()-openedAt)+" resourceErrors="+resourceErrors);
@@ -101,55 +101,7 @@ public final class SitePlayer extends Stage {
     }
 
     // Only the published player frame is expanded. The parent can't read its document.
-    static final String FIT="""
-        (function(){
-            var f=document.getElementById('z-iframe');
-            if(!f || f.tagName!=='IFRAME')return false;
-            var allowed=['https://kinoserial.online','https://muvanime.vip'];
-            function site(){
-                try {return new URL(f.src,location.href).origin;}catch(_){return '';}
-            }
-            if(allowed.indexOf(site())<0)return false;
-            document.documentElement.style.overflow='hidden';
-            document.body.style.overflow='hidden';
-            f.style.cssText='position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;border:0!important;z-index:2147483646!important';
-            window.scrollTo(0,0);
-            if(Math.abs(f.getBoundingClientRect().top)>2)f.scrollIntoView();
-            function send(data){
-                var origin=site();
-                if(f.isConnected && allowed.indexOf(origin)>=0)f.contentWindow.postMessage(data,origin);
-            }
-            window.vesperDismiss=function(){send({type:'outside_click'});};
-            var loaded=false;
-            function attach(){
-                if(loaded && window.vesperEvents)window.vesperEvents.postMessage('frame_changed');
-                loaded=true;
-                send('vesper:controls');
-            }
-            function receive(e){
-                if(!window.vesperEvents || e.source!==f.contentWindow ||
-                    allowed.indexOf(e.origin)<0 || e.origin!==site())return;
-                var m=e.data;
-                if(typeof m==='string'){try{m=JSON.parse(m);}catch(_){return;}}
-                if(m && ['player_ready','video_started','video_paused','video_ended'].indexOf(m.type)>=0)
-                    window.vesperEvents.postMessage(m.type);
-            }
-            window.addEventListener('message',receive);
-            f.addEventListener('load',attach);
-            if(window.vesperEvents){
-                var observer=new MutationObserver(function(){
-                    if(f.isConnected && document.getElementById('z-iframe')===f)return;
-                    observer.disconnect();
-                    window.removeEventListener('message',receive);
-                    f.removeEventListener('load',attach);
-                    window.vesperEvents.postMessage('frame_replaced');
-                });
-                observer.observe(f.parentNode,{childList:true});
-            }
-            send('vesper:controls');
-            return true;
-        })()
-        """;
+    private String fitScript;
 
     private String asset(String file)throws IOException{
         return new String(Luch.read(getAssets().open(file),65536),StandardCharsets.UTF_8);
@@ -246,7 +198,9 @@ public final class SitePlayer extends Stage {
     private void saveHistory(boolean leaving){
         if(filmId==null||filmId.isEmpty())return;
         PlayerState item=history.checkpoint(leaving);
-        if(item!=null)app.webPlayed(filmId,item.position>0?item.position:-1,item.duration,item.ended);
+        if(item==null)return;
+        if(itemKey.equals(filmId))app.webPlayed(filmId,item.position>0?item.position:-1,item.duration,item.ended);
+        else app.played(itemKey,filmId,item.position,item.duration,item.ended,"episodeSite");
     }
     WebView playerView(){return page;}
     void expanded(boolean full){
@@ -379,9 +333,11 @@ public final class SitePlayer extends Stage {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         String card=getIntent().getStringExtra("card");
-        if(!PublishedVideo.validPage(card)){finish();return;}
-        address=CinemaWeb.modern(card);
+        int season=getIntent().getIntExtra("season",0),episode=getIntent().getIntExtra("episode",0);
+        address=CinemaWeb.playerAddress(card,season,episode);
         filmId=getIntent().getStringExtra("film");
+        if(address.isEmpty()||filmId==null||filmId.isEmpty()){finish();return;}
+        itemKey=episode==0?filmId:filmId+":"+season+":"+episode;
         title=getIntent().getStringExtra("name");
         if(title==null)title="Фильм";
         open();
@@ -396,6 +352,7 @@ public final class SitePlayer extends Stage {
         root.setBackgroundColor(0xff000000);
         final int run=generation;
         try{
+            if(fitScript==null)fitScript=asset("vesper-frame.js")+"("+new org.json.JSONArray(PLAYERS)+")";
             page=put(root,new WebView(this),0,0,960,540);
             page.setBackgroundColor(0xff000000);
             page.setVerticalScrollBarEnabled(false);
@@ -444,12 +401,12 @@ public final class SitePlayer extends Stage {
             page.loadUrl(address);
             root.postDelayed(()->fit(run),500);
             startOpening();
-        }catch(RuntimeException|LinkageError e){failed();}
+        }catch(IOException|RuntimeException|LinkageError e){failed();}
     }
     private void fit(int run){
         if(page==null||generation!=run||gone()||ready)return;
         if(!address.equals(page.getUrl())){root.postDelayed(()->fit(run),350);return;}
-        page.evaluateJavascript(FIT,value->{
+        page.evaluateJavascript(fitScript,value->{
             if(page==null||generation!=run||gone())return;
             if(!"true".equals(value)){root.postDelayed(()->fit(run),380);return;}
             // Legacy WebView can miss a one-shot player_ready sent before FIT.
@@ -487,7 +444,7 @@ public final class SitePlayer extends Stage {
         else if(!waitForFrame)confirmPlayer();
     }
     private void providers(){
-        setResult(RESULT_OK,new Intent().putExtra("film",filmId).putExtra("key",filmId).putExtra("providers",true).putExtra("reuse",true));
+        setResult(RESULT_OK,new Intent().putExtra("film",filmId).putExtra("key",itemKey).putExtra("providers",true).putExtra("reuse",true));
         finish();
     }
     private void failed(){

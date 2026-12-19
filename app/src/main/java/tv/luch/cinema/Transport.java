@@ -333,7 +333,8 @@ final class Transport {
                     if(a.animeSources.isEmpty())a.getIntent().putExtra("source",alternative.uri);
                     else{
                         a.getIntent().putExtra("animeHeight",alternative.height);
-                        a.app.prefs.edit().putInt("animeQuality",alternative.height).apply();
+                        a.app.prefs.edit().putInt("animeQuality",alternative.height)
+                            .putInt("animeHeight:"+a.id,alternative.height).apply();
                     }
                     a.setVideo(MediaItem.fromUri(alternative.uri),at);player.prepare();
                 });

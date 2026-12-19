@@ -32,7 +32,7 @@ final class AnimeCatalog {
     final AniLiberty online=new AniLiberty();
     final SameBand band=new SameBand();
     final AnimeVost vost=new AnimeVost();
-    /** Студия МИР · TSM: explicit fallback online voiceover route. */
+    final AnimeSite media=new AnimeSite(false),dub=new AnimeSite(true);
     final StudioMir mir=new StudioMir();
     AnimeCatalog(Luch app){this.app=app;}
     static boolean owns(Film f){return f!=null&&f.id.startsWith("anime-");}
@@ -181,5 +181,5 @@ final class AnimeCatalog {
             });
         });
     }
-    void clear(){pages.clear();details.clear();fetched.clear();online.clear();band.clear();vost.clear();mir.clear();}
+    void clear(){pages.clear();details.clear();fetched.clear();for(AnimeRoute route:AnimeRoute.values())route.clear(this);}
 }

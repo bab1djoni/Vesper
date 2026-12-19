@@ -84,7 +84,7 @@ final class RutubeVideo {
         Set<String> done=new HashSet<>();
         int count=0;
         List<Hit> hits=search(query(t),http);
-        Collections.sort(hits,Comparator.comparingInt(h->runtimeRank(t,h.seconds)));
+        Collections.sort(hits,(a,b)->Integer.compare(runtimeRank(t,a.seconds),runtimeRank(t,b.seconds)));
         for(Hit h:hits){
             if(!h.matches(t)||done.contains(Film.fold(h.voice)))continue;
             if(++count>6||done.size()>=4)break;

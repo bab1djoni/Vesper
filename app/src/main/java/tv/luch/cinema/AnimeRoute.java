@@ -7,7 +7,9 @@ enum AnimeRoute {
     ANILIBERTY("anime","AniLiberty","AniLiberty"),
     SAMEBAND("sameband","SameBand","Студийная Банда"),
     ANIMEVOST("animevost","AnimeVost","AnimeVost"),
-    TSM("tsm","Студия МИР","Студия МИР · TSM");
+    TSM("tsm","Студия МИР","Студия МИР · TSM"),
+    ANIMEDIA("animedia","AniMedia","AniMedia"),
+    ANIDUB("anidub","AniDUB","AniDUB");
     final String route,title,menu;
     AnimeRoute(String route,String title,String menu){this.route=route;this.title=title;this.menu=menu;}
     static AnimeRoute of(String value){
@@ -16,7 +18,7 @@ enum AnimeRoute {
         return null;
     }
     boolean available(Film film){
-        return AnimeCatalog.owns(film)&&(film.series||this==ANILIBERTY||this==ANIMEVOST);
+        return AnimeCatalog.owns(film)&&(film.series||this==ANILIBERTY||this==ANIMEVOST||this==ANIDUB);
     }
     boolean progressive(){return this==ANIMEVOST;}
     boolean fallbackOn(int httpCode){return this==ANIMEVOST&&(httpCode==404||httpCode==410);}
@@ -33,6 +35,8 @@ enum AnimeRoute {
             case SAMEBAND -> anime.band.resolve(target);
             case ANIMEVOST -> anime.vost.resolve(target);
             case TSM -> anime.mir.resolve(target);
+            case ANIMEDIA -> anime.media.resolve(target);
+            case ANIDUB -> anime.dub.resolve(target);
         };
         if(this!=ANIMEVOST||found==null)return found;
         List<Source> safe=new ArrayList<>();
@@ -45,6 +49,8 @@ enum AnimeRoute {
             case SAMEBAND -> anime.band.clear();
             case ANIMEVOST -> anime.vost.clear();
             case TSM -> anime.mir.clear();
+            case ANIMEDIA -> anime.media.clear();
+            case ANIDUB -> anime.dub.clear();
         }
     }
     static String nextEpisode(StreamTarget current){

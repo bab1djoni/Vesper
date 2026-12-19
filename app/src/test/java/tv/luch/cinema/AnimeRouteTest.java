@@ -24,7 +24,7 @@ public class AnimeRouteTest {
         assertNull(AnimeRoute.of("tsm2"));
     }
     @Test public void routesAreDistinctAndOnlyAnimeVostIsProgressive(){
-        assertEquals(4,AnimeRoute.values().length);
+        assertEquals(6,AnimeRoute.values().length);
         for(AnimeRoute route:AnimeRoute.values()){
             assertFalse(route.title.isEmpty());assertFalse(route.menu.isEmpty());
             for(AnimeRoute other:AnimeRoute.values())
