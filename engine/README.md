@@ -44,6 +44,13 @@ cargo test --manifest-path engine/torrent/Cargo.toml --locked --features loopbac
 
 Для проверки DHT укажите в `VESPER_TEST_TORRENT` абсолютный путь к публичному однофайловому торренту v1 и выполните `cargo test --manifest-path engine/torrent/Cargo.toml --locked --lib public_torrent -- --ignored`. Движок получает метаданные по хешу и сверяет первый фрагмент с исходным торрентом.
 
+### Проверка ReleaseFeed
+
+- `dotnet run --project windows-tests/Catalog -c Release` собирает движок через Cargo и запускает тесты адаптера Windows и macOS. Чтобы использовать готовый движок, задайте в `VESPER_TEST_ENGINE` абсолютный путь к нему.
+- Для проверки Android TV задайте в `VESPER_TEST_ENGINE` абсолютный путь к движку для системы, где запущена JVM. Выполните `bash gradlew :app:testDebugUnitTest --tests 'tv.luch.cinema.ReleaseFeedTest' --rerun-tasks`. Без этой переменной тесты с реальным процессом пропускаются.
+
+Эти проверки не воспроизводят видео и используют локальные примеры лент.
+
 ### Проверка AniLiberty на реальных данных
 
 Для тестов на компьютере соберите `vesper-engine` под операционную систему этого компьютера. Команда `cargo build --manifest-path engine/torrent/Cargo.toml --release --locked --bin vesper-engine` создаёт файл в `engine/torrent/target/release`, если не задан `CARGO_TARGET_DIR`.

@@ -64,10 +64,11 @@ final class EmbeddedStreams {
     }
     interface Launcher { Process start()throws IOException; }
 
-    static Launcher launcher(Context app){
+    static Launcher launcher(Context app,String... arguments){
         return ()->{
             File engine=new File(app.getApplicationInfo().nativeLibraryDir,"libvesper.so");
             ProcessBuilder builder=new ProcessBuilder(engine.getAbsolutePath()).directory(app.getCacheDir());
+            builder.command().addAll(java.util.Arrays.asList(arguments));
             if(Build.VERSION.SDK_INT>=26)builder.redirectError(new File("/dev/null"));
             Process child=builder.start();
             if(Build.VERSION.SDK_INT<26){
@@ -212,16 +213,32 @@ final class EmbeddedStreams {
         private int buffered;
 
         Channel(Launcher launcher){this.launcher=launcher;}
+        private void connect()throws IOException{
+            Process process=launcher.start();
+            synchronized(this){if(!stopped)child=process;}
+            if(child==null){terminate(process);throw cancelled();}
+            input=new DataInputStream(new BufferedInputStream(child.getInputStream()));
+            output=child.getOutputStream();
+        }
+        // Bulk commands consume the complete request up to EOF before emitting any rows.
+        byte[] exchange(byte[] request,int limit,int timeoutMs)throws IOException{
+            try{
+                return call(()->{
+                    connect();
+                    output.write(request);
+                    output.close();
+                    byte[] reply=Luch.read(input,limit);
+                    if(child.waitFor()!=0)throw new IOException(INVALID);
+                    return reply;
+                },timeoutMs);
+            }finally{stop();}
+        }
         JSONObject start(JSONObject request,int timeoutMs)throws IOException{
             return start(request,timeoutMs,null);
         }
         JSONObject start(JSONObject request,int timeoutMs,FilePicker picker)throws IOException{
             JSONObject reply=call(()->{
-                Process process=launcher.start();
-                synchronized(this){if(!stopped)child=process;}
-                if(child==null){terminate(process);throw cancelled();}
-                input=new DataInputStream(new BufferedInputStream(child.getInputStream()));
-                output=child.getOutputStream();
+                connect();
                 if(picker!=null)request.put("allowFileChoice",true);
                 writeLine(request.toString());
                 return readReply();

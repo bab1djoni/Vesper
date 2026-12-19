@@ -206,7 +206,7 @@ await Check("query parser and text helpers", () =>
     return Task.CompletedTask;
 });
 
-await Check("release feed parser ignores torrent links and filters junk", () =>
+await Check("Rust release feed ignores torrent links and filters junk", async () =>
 {
     const string json = """
     {"items":[
@@ -221,7 +221,7 @@ await Check("release feed parser ignores torrent links and filters junk", () =>
       {"id":15,"media_type":"movie","release_date":"10.10.2024","torrent":[{"name":"Без оценки"}]}
     ]}
     """;
-    List<CatalogFeedItem> all = CatalogReleaseFeed.Parse(json, null);
+    List<CatalogFeedItem> all = await CatalogReleaseFeed.ParseAsync(json, null, CancellationToken.None);
     Assert(all.Count == 3, "expected 3 valid feed rows, got " + all.Count);
     Assert(all.All(i => i.Id != 12 && i.Id != 13 && i.Id != 14 && i.Id != 10 || i.Title == "Натиск"), "junk leaked");
     Assert(all.Count(i => i.Id == 10) == 1, "duplicate id kept");
@@ -229,13 +229,61 @@ await Check("release feed parser ignores torrent links and filters junk", () =>
     Assert(movie.Title == "Натиск" && movie.Year == 2026 && !movie.Series && movie.Rating == 7.5 && movie.FilmId == "num-movie-10", "movie fields");
     CatalogFeedItem tv = all.Single(i => i.Id == 11);
     Assert(tv.Series && tv.Year == 2025 && tv.Rating == 10 && tv.FilmId == "num-tv-11", "tv fields");
-    Assert(all[0].Id == 10, "newest torrent date first");
-    Assert(CatalogReleaseFeed.Parse(json, true).Single().Id == 11, "series filter");
+    Assert(all[0].Id == 10 && movie.FreshTicks == new DateTime(2026, 12, 15).Ticks, "newest torrent date first");
+    var series = await CatalogReleaseFeed.ParseAsync(json, true, CancellationToken.None);
+    Assert(series.Single().Id == 11, "series filter");
     Film film = CatalogReleaseFeed.ToFilm(movie, null);
     Assert(film.Id == "num-movie-10" && film.Poster == "" && film.Backdrop == "" && film.Anime == false, "feed film without artwork");
     string serialized = JsonSerializer.Serialize(all);
     Assert(!serialized.Contains("magnet", StringComparison.OrdinalIgnoreCase) && !serialized.Contains("torrent/1", StringComparison.Ordinal), "torrent link leaked into model");
-    return Task.CompletedTask;
+});
+
+await Check("Rust release feed reads a complete batch larger than the pipe buffer", async () =>
+{
+    string rows = string.Join(',', Enumerable.Range(1, 3000).Select(id =>
+        $$$"""{"id":{{{id}}},"media_type":"movie","release_date":"12.05.2024","torrent":[{"name":"Фильм {{{id}}}"}]}"""));
+    string raw = "{\"items\":[" + rows + "]}";
+    var movies = await CatalogReleaseFeed.ParseAsync(raw, false, CancellationToken.None);
+    Assert(movies.Count == 3000 && movies[0].Title == "Фильм 1" && movies[^1].Title == "Фильм 3000",
+        "expected the entire batch in stable order");
+});
+
+await Check("release feed caches each media mode and propagates cancellation", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-feed-" + Guid.NewGuid().ToString("N"));
+    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogHttp.NetworkOverride = (url, _, _) => Task.FromResult(url.EndsWith("broken.json") ? "{}" : """
+        {"items":[
+          {"id":7,"media_type":"movie","release_date":"02.09.2025","torrent":[{"name":"Фильм"}]},
+          {"id":7,"media_type":"tv","release_date":"02.09.2024","torrent":[{"name":"Сериал"}]}
+        ]}
+        """);
+    try
+    {
+        var all = await CatalogReleaseFeed.GetNamedAsync("mixed", null, CancellationToken.None);
+        var tv = await CatalogReleaseFeed.GetNamedAsync("mixed", true, CancellationToken.None);
+        var cached = await CatalogReleaseFeed.GetNamedAsync("mixed", true, CancellationToken.None);
+        var invalid = await CatalogReleaseFeed.GetNamedAsync("broken", null, CancellationToken.None);
+        Assert(all.Ok && all.Items.Count == 2, "same numeric id is valid for movie and tv");
+        Assert(tv.Ok && tv.Items.Single().FilmId == "num-tv-7", "mixed feed leaked through cache");
+        Assert(cached.Ok && ReferenceEquals(tv.Items, cached.Items), "expected parsed results from cache");
+        Assert(!invalid.Ok && invalid.Items.Count == 0, "engine error is not an empty catalog");
+        try
+        {
+            await CatalogReleaseFeed.GetNamedAsync("mixed", true, new CancellationToken(true));
+            throw new Exception("cancelled request returned cached rows");
+        }
+        catch (OperationCanceledException) { }
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+    }
 });
 
 await Check("zona list and detail parser", () =>
