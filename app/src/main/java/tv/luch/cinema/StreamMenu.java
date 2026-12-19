@@ -73,7 +73,7 @@ final class StreamMenu {
         session.changed=this::updateStatus;
         if(!f.web.isEmpty()){
             row(p,"Плеер сайта","Кино · управление с пульта",PLAY,
-                ()->a.launchCinema(f,target.cinemaUrl(),target.episode,false));
+                ()->a.launchCinema(target));
         }else{
             row(p,"Мой источник","Ссылка или подключённый сервис",PLAY,()->{
                 a.pop();
