@@ -63,6 +63,15 @@ internal sealed class SourceTests(string name) : IVideoProvider
         a.Extract = _ => [fresh with { Height = 1080 }, fresh with { Studio = "Original" }];
         await RejectAsync(() => pipeline.RefreshAsync(expired, default), "refresh rejects a different voice or height");
 
+        a.Extract = _ => throw new HttpRequestException(null, null, HttpStatusCode.UnavailableForLegalReasons);
+        try
+        {
+            await pipeline.RefreshAsync(expired, default);
+            throw new Exception("Missing legal error on refresh");
+        }
+        catch (CinemaPlayback.PageUnavailableException e) when (e.Message == CinemaPlayback.LegalUnavailableMessage)
+        { check(true, "refresh preserves 451 for the player and downloader"); }
+
         var fallback = new SourceTests("F")
         {
             Search = q => [new(second, "F", "wrong-episode", "", 0), new(q, "A", "other-provider", "", 0),

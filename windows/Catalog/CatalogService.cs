@@ -770,19 +770,8 @@ public static class CatalogService
         return new PageCore(output, hasMore, allOk);
     }
 
-    private static async Task<SearchPart> SearchRutubeAsync(string text, int year, CancellationToken ct)
-    {
-        var matches = await RutubeCatalog.SearchAsync(text, ct).ConfigureAwait(false);
-        var films = new List<Film>();
-        foreach (var row in matches)
-        {
-            if (row.Poster.Length == 0 || !CatalogText.ContainsAll(CatalogText.Normalized(row.Title), CatalogText.Tokens(text))
-                || (year > 0 && row.Year != year) || (row.Season > 1)) continue;
-            films.Add(new Film("rutube-" + row.Id, row.Title, "", row.Year, row.Season > 0, false,
-                row.Poster, row.Poster, "", row.Rating));
-        }
-        return new SearchPart(films, true, false, 1);
-    }
+    private static async Task<SearchPart> SearchRutubeAsync(string text, int year, CancellationToken ct) =>
+        new(await RutubeCatalog.SearchAsync(text, year, ct).ConfigureAwait(false), true, false, 1);
 
     private static async Task<SearchPart> SearchZonaAsync(
         string text, int year, IReadOnlyList<string> tokens, CancellationToken ct)

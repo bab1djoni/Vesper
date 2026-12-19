@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
+    <Compile Include="../../windows/Catalog/ProviderEngine.cs" Link="ProviderEngine.cs" />
     <Compile Include="..\..\windows\Models.cs" Link="Models.cs" />
     <Compile Include="..\..\windows\Downloads\DownloadHttp.cs" Link="Downloads\DownloadHttp.cs" />
     <Compile Include="..\..\windows\Downloads\DownloadSources.cs" Link="Downloads\DownloadSources.cs" />

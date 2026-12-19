@@ -1,6 +1,5 @@
 using System.IO;
 using System.Net.Http;
-using System.Text.Json;
 using LibVLCSharp.Shared;
 using Vesper;
 
@@ -19,35 +18,10 @@ Check(runtime.RuntimeRank < (runtime with { DurationSeconds = 208 * 60 }).Runtim
     (runtime with { DurationSeconds = 116 * 60 }).RuntimeRank == 0, "prefer matching runtime, tolerate alternate cuts");
 Check(MainWindow.QualityTier(1072) == MainWindow.QualityTier(1080)
     && MainWindow.QualityTier(720) != MainWindow.QualityTier(1080), "group close resolutions");
-string id = new string('a', 32);
-string Fixture(string title, bool paid = false, string kind = "Фильм") => JsonSerializer.Serialize(new
-{
-    results = new[] { new { title, id, duration = 5000, is_locked = false, is_paid = paid, movie_meta = new { content_type = kind } } }
-});
-var match = RutubeCatalog.Parse(Fixture("Кино (2021) | Cinema (Дубляж)")).Single();
-Check(RutubeStreams.Matches(match, VideoRequest.From(film, 0, 0)) && match.Voice == "Дубляж", "title/year/voice");
-Check(!RutubeStreams.Matches(match, VideoRequest.From(Movie("Кино", 2020), 0, 0)), "wrong year");
-Check(!RutubeStreams.Matches(match, VideoRequest.From(Movie("Кино 2", 2021), 0, 0)), "wrong title");
-Check(RutubeCatalog.Parse(Fixture("Кино (2021)", true)).Count == 0, "paid");
-Check(RutubeCatalog.Parse(Fixture("Кино (2021) трейлер")).Count == 0, "trailer");
-var episode = RutubeCatalog.Parse(Fixture("Кино, 2 сезон, 3 серия", kind: "Сериал")).Single();
-Check(RutubeStreams.Matches(episode, VideoRequest.From(series, 2, 3)) && !RutubeStreams.Matches(episode, VideoRequest.From(series, 2, 2))
-    && !RutubeStreams.Matches(episode, VideoRequest.From(film, 0, 0)), "exact episode only");
-Check(RutubeCatalog.Parse(Fixture("Кино, 2 сезон, 3-4 серии", kind: "Сериал")).Count == 0, "episode pack");
-bool Valid(string url, bool allowed = true, string? drm = null)
-{
-    var obj = JsonSerializer.SerializeToElement(new { video_id = id, has_video = true, is_licensed = true,
-        acl_access = new { allowed }, drm_token = drm, video_balancer = new { m3u8 = url } });
-    return RutubeStreams.TryGetMaster(obj, match.Id, out _);
-}
-const string master = "https://bl.rutube.ru/playlist.m3u8";
-Check(Valid(master) && !Valid(master, false) && !Valid(master, drm: "protected"), "access and DRM");
-Check(!Valid("http://bl.rutube.ru/a") && !Valid("https://rutube.ru.example.org/a")
-    && !Valid("https://localhost/a"), "restricted destinations");
 Check(CinemaPlayback.ActiveView == null, "site player not started by direct providers");
-await OkTests.RunAsync(film, series, Check);
+OkTests.CheckUrls(Check);
 await SourceTests.RunAsync(film, series, Check);
-await ProviderTests.RunAsync(Check);
+ProviderTests.Run(Check);
 await MobileSourcesTests.RunAsync(Check);
 await RewindTests.RunAsync(Check);
 if (args.Contains("--mobile-live"))
@@ -97,9 +71,9 @@ try
         using var native = new LibVLC("--quiet", "--vout=dummy", "--aout=dummy");
         var cases = new (IVideoProvider Provider, Film Film, OnlineDownloadKind Kind)[]
         {
-            (new MosfilmStreams(new RutubeStreams()), Movie("Иван Васильевич меняет профессию", 1973), OnlineDownloadKind.Hls),
-            (new ArchiveStreams(), Movie("Генерал", 1926) with { Original = "The General" }, OnlineDownloadKind.DirectMp4),
-            (new CommonsStreams(), Movie("Ночь живых мертвецов", 1968) with { Original = "Night of the Living Dead" }, OnlineDownloadKind.DirectWebM)
+            (DirectProvider.Mosfilm, Movie("Иван Васильевич меняет профессию", 1973), OnlineDownloadKind.Hls),
+            (DirectProvider.Archive, Movie("Генерал", 1926) with { Original = "The General" }, OnlineDownloadKind.DirectMp4),
+            (DirectProvider.Commons, Movie("Ночь живых мертвецов", 1968) with { Original = "Night of the Living Dead" }, OnlineDownloadKind.DirectWebM)
         };
         foreach (var (provider, movie, expectedKind) in cases)
         {
@@ -156,7 +130,7 @@ try
         if (options.Count == 0) { Environment.ExitCode = 1; continue; }
         if (target == found && !options.Any(o => o.Source?.Provider == "ОК"))
         {
-            var ok = new OkStreams();
+            var ok = DirectProvider.Ok;
             foreach (var candidate in await ok.FindAsync(VideoRequest.From(target, 0, 0), CancellationToken.None))
             {
                 try { Console.WriteLine($"OK {candidate.Key}: {(await ok.ExtractAsync(candidate, CancellationToken.None)).Count} files"); }

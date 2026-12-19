@@ -4,8 +4,7 @@ namespace Vesper.Tests;
 
 /// <summary>
 /// Opt-in live checks (--live or --live-aniliberty). Place vesper-engine beside AnimeTests.
-/// Only public API and metadata pages are queried;
-/// no video or HLS playlists are ever downloaded.
+/// Site checks also load public HLS manifests. They never start playback.
 /// </summary>
 internal static class LiveTests
 {
@@ -160,5 +159,44 @@ internal static class LiveTests
         Check.Empty(await AnimeService.ResolveAsync(wrongSeason, 2, "tsm", Token()));
         Film movie = Check.AnimeMovie("Свадьба светлячков", "Hotaru no Yomeiri", 2026, 63293);
         Check.Empty(await AnimeService.ResolveAsync(movie, 0, "tsm", Token()));
+    }
+
+    internal static void RegisterSites(List<(string, Func<Task>)> tests)
+    {
+        var wedding = Check.AnimeSeries("Свадьба светлячков", "Hotaru no Yomeiri", 2026);
+        tests.Add(("Live SameBand: two episodes", () => Episodes("sameband", wedding, 1080)));
+        tests.Add(("Live AniMedia: two episodes", () => Episodes("animedia", wedding, 720)));
+        tests.Add(("Live AniDUB: season 2, two episodes and refresh", () => Episodes("anidub",
+            Check.AnimeSeries("Ледяная стена", "Koori no Jouheki", 2026, 2), 720)));
+        tests.Add(("Live AniDUB: movie", async () =>
+        {
+            var film = Check.AnimeMovie("Ты, фейерверки и обещание", "Kimi to Hanabi to Yakusoku to", 2026);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var options = await AnimeService.ResolveAsync(film, 0, "anidub", timeout.Token);
+            Check.True(options.Count > 0);
+            Check.Same("AniDUB", options[0].Studio);
+        }));
+    }
+
+    private static async Task Episodes(string site, Film film, int height)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        string previous = "";
+        for (int ep = 1; ep <= 2; ep++)
+        {
+            var options = await AnimeService.ResolveAsync(film, ep, site, timeout.Token);
+            Check.True(options.Count > 0, $"No {site} options for episode {ep}");
+            Check.Equal(height, options[0].Height);
+            Check.True(options[0].Url != previous);
+            previous = options[0].Url;
+            if (site == "anidub" && ep == 1)
+            {
+                var ready = await AnimeService.PrepareAniDubAsync(options[0], DownloadHttp.UserAgent, timeout.Token);
+                Check.True(ready != null, "AniDUB variant is unavailable");
+                Check.Equal(options[0].AniDubMaster, ready!.AniDubMaster);
+                Check.Equal(height, ready.Height);
+            }
+            Console.WriteLine($"{site} episode {ep}: {string.Join(", ", options.Select(o => o.Height))}");
+        }
     }
 }
