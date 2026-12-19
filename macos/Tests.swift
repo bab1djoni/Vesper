@@ -16,6 +16,11 @@ import Foundation
         precondition(Catalog.trusted("https://aniliberty.top.example.org", ["aniliberty.top"]) == nil)
         precondition(Catalog.trusted("http://aniliberty.top", ["aniliberty.top"]) == nil)
         precondition(Catalog.trusted("https://img1.zonapic.com/p.jpg", ["zonapic.com"]) != nil)
+        precondition(Catalog.allowsArtwork(URL(string:"https://pic.rtbcdn.ru/video/preview.jpg")!))
+        for bad in ["http://pic.rtbcdn.ru/p", "https://pic.rtbcdn.ru.example.org/p",
+                    "https://pic.rtbcdn.ru:8080/p", "https://user@pic.rtbcdn.ru/p", "https://pic.rtbcdn.ru/p#x"] {
+            precondition(!Catalog.allowsArtwork(URL(string:bad)!))
+        }
         let same = Film(id:"num-tv-2",title:"ТЕСТ я",year:series.year,poster:nil,info:series.record)
         precondition(series.catalogKey == same.catalogKey)
         let movie = Film(id:"/movies/test",title:same.title,year:same.year,poster:nil)

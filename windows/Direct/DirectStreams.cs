@@ -3,19 +3,19 @@ using System.Text.Json;
 
 namespace Vesper;
 
-internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSources? mobile = null)
+internal sealed class DirectStreams(VideoSourceCatalog catalog,
+    Func<VideoRequest, CancellationToken, Task<IReadOnlyList<VideoSource>>>? mobile = null)
 {
-    private static readonly RutubeStreams Rutube = new();
     internal static readonly DirectStreams Default = new(new VideoSourceCatalog(
-        Rutube, new OkStreams(), new MosfilmStreams(Rutube), new ArchiveStreams(), new CommonsStreams()),
-        new MobileVideoSources());
+        DirectProvider.Rutube, DirectProvider.Ok, DirectProvider.Mosfilm, DirectProvider.Archive, DirectProvider.Commons),
+        DirectProvider.FindMobileAsync);
 
     internal async Task<IReadOnlyList<StreamOption>> ResolveAsync(VideoRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var jobs = catalog.Providers.Where(p => p.Supports(request)).Select(ResolveProviderAsync).ToList();
         int providerCount = jobs.Count;
-        if (mobile != null) jobs.Add(ResolveMobileAsync(mobile));
+        if (mobile != null) jobs.Add(ResolveMobileAsync());
         var results = await Task.WhenAll(jobs).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         var rows = results.SelectMany(r => r.Rows).OrderBy(o => o.Source?.RuntimeRank ?? 0).ThenByDescending(o => o.Height)
@@ -33,16 +33,17 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSourc
                 ? CinemaPlayback.PageTimeoutMessage : CinemaPlayback.PageConnectionMessage, errors[0]);
         return [];
 
-        async Task<(StreamOption[] Rows, Exception? Error)> ResolveMobileAsync(MobileVideoSources api)
+        async Task<(StreamOption[] Rows, Exception? Error)> ResolveMobileAsync()
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                var result = await api.FindAsync(request, timeout.Token).ConfigureAwait(false);
-                var groups = result.Publications.Where(s => catalog.Providers.Any(p => p.Name == s.Provider))
-                    .GroupBy(s => s.Provider);
-                var batches = await Task.WhenAll(groups.Select(g => ResolveVoiceAsync(g.OrderBy(s => s.RuntimeRank).Take(3), timeout.Token)))
+                var result = await mobile!(request, timeout.Token).ConfigureAwait(false);
+                // A mobile hint has no voice until the publication is opened.
+                var hints = result.Where(s => catalog.Providers.Any(p => p.Name == s.Provider))
+                    .DistinctBy(s => (s.Provider, s.Key)).Take(6);
+                var batches = await Task.WhenAll(hints.Select(s => ResolveVoiceAsync([s], timeout.Token)))
                     .ConfigureAwait(false);
                 return (batches.SelectMany(b => b.Rows).ToArray(),
                     batches.Select(b => b.Error).OfType<Exception>().FirstOrDefault(IsLegal));
@@ -112,29 +113,34 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog, MobileVideoSourc
         string userAgent = DownloadHttp.UserAgent)
     {
         ct.ThrowIfCancellationRequested();
-        if (selected.AniDubMaster != null)
-        {
-            return await AnimeService.PrepareAniDubAsync(selected, userAgent, ct).ConfigureAwait(false)
-                ?? throw new CinemaPlayback.PageUnavailableException("AniDUB не отвечает. Повторите попытку или выберите другой источник.");
-        }
-        if (selected.Source is not { } source ||
-            Environment.TickCount64 - selected.ResolvedAt < TimeSpan.FromMinutes(5).TotalMilliseconds)
-            return selected;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(catalog.ProviderFor(source).Timeout);
         try
         {
-            var fresh = await ExtractAsync(source, limit.Token).ConfigureAwait(false);
-            var match = fresh.FirstOrDefault(o => o.Height == selected.Height
-                && string.Equals(o.Studio, selected.Studio, StringComparison.OrdinalIgnoreCase));
-            if (match != null) return match;
+            if (selected.AniDubMaster != null)
+            {
+                var ready = await AnimeService.PrepareAniDubAsync(selected, userAgent, ct).ConfigureAwait(false);
+                if (ready != null) return ready;
+            }
+            else
+            {
+                if (selected.Source is not { } source ||
+                    Environment.TickCount64 - selected.ResolvedAt < TimeSpan.FromMinutes(5).TotalMilliseconds)
+                    return selected;
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                limit.CancelAfter(catalog.ProviderFor(source).Timeout);
+                var fresh = await ExtractAsync(source, limit.Token).ConfigureAwait(false);
+                var match = fresh.FirstOrDefault(o => o.Height == selected.Height
+                    && string.Equals(o.Studio, selected.Studio, StringComparison.OrdinalIgnoreCase));
+                if (match != null) return match;
+            }
         }
         catch (Exception ex) when (IsProviderFailure(ex) && !ct.IsCancellationRequested)
         {
-            if (IsLegal(ex)) throw new CinemaPlayback.PageUnavailableException(CinemaPlayback.LegalUnavailableMessage);
+            if (IsLegal(ex)) throw new CinemaPlayback.PageUnavailableException(CinemaPlayback.LegalUnavailableMessage, ex);
         }
         ct.ThrowIfCancellationRequested();
-        throw new CinemaPlayback.PageUnavailableException("Выбранный вариант недоступен. Обновите список качества и озвучки.");
+        throw new CinemaPlayback.PageUnavailableException(selected.AniDubMaster != null
+            ? "AniDUB не отвечает. Повторите попытку или выберите другой источник."
+            : "Выбранный вариант недоступен. Обновите список качества и озвучки.");
     }
 
     private static bool IsProviderFailure(Exception e) => e is OperationCanceledException or HttpRequestException

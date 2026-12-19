@@ -98,6 +98,16 @@ enum Catalog {
         return u
     }
 
+    static func allowsArtwork(_ url: URL) -> Bool {
+        if url.host?.lowercased() == "pic.rtbcdn.ru" {
+            return url.scheme == "https" && url.user == nil && url.password == nil &&
+                url.port == nil && url.fragment == nil && url.absoluteString.count <= 400
+        }
+        let domains = ["zonapic.com","imgzona.video","aniliberty.top","shikimori.io",
+                       "smotret-anime.org","shikimori.one","rutube.ru","rutube.video"]
+        return trusted(url.absoluteString, domains) != nil
+    }
+
     static func get(_ address: String) async throws -> Data {
         guard let url = trusted(address, ["w140.zona.plus","aniliberty.top"]) else { throw URLError(.badURL) }
         let (bytes, response) = try await session.bytes(from: url)
