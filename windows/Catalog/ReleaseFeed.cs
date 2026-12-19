@@ -1,7 +1,10 @@
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Vesper;
 
@@ -11,15 +14,14 @@ internal sealed record CatalogFeedItem(int Id, string Title, int Year, bool Seri
 }
 
 /// <summary>
-/// Public Russian release lists from releases.yourok.ru (Android ReleaseFeed).
-/// Only metadata is read: torrent and magnet links never leave the parser.
+/// Fetch and cache public release lists. The Rust engine returns only catalog metadata.
 /// </summary>
 internal static class CatalogReleaseFeed
 {
     private const string Base = "https://releases.yourok.ru/releases/";
     private static readonly TimeSpan ParsedTtl = TimeSpan.FromMinutes(30);
-    private static readonly Regex TrailingYear = new(@"(?<!\d)((?:19|20)\d{2})\s*$", RegexOptions.Compiled);
-    private static readonly ConcurrentDictionary<string, ParsedEntry> Parsed = new(StringComparer.Ordinal);
+    private const int MaxBytes = 4 * 1024 * 1024;
+    private static readonly ConcurrentDictionary<(string Url, bool? Series), ParsedEntry> Parsed = new();
 
     private sealed record ParsedEntry(List<CatalogFeedItem> Items, long Expires);
 
@@ -31,72 +33,77 @@ internal static class CatalogReleaseFeed
 
     internal static string NamedUrl(string name) => Base + name + ".json";
 
-    internal static List<CatalogFeedItem> Parse(string raw, bool? series)
+    internal static async Task<List<CatalogFeedItem>> ParseAsync(string raw, bool? series, CancellationToken ct)
     {
-        using JsonDocument document = JsonDocument.Parse(raw);
-        if (!CatalogText.TryProp(document.RootElement, "items", out JsonElement items) ||
-            items.ValueKind != JsonValueKind.Array)
-            throw new FormatException("В ленте релизов нет списка items");
-        List<CatalogFeedItem> output = new();
-        HashSet<int> seen = new();
-        int count = Math.Min(items.GetArrayLength(), 3000);
-        for (int i = 0; i < count; i++)
+        ct.ThrowIfCancellationRequested();
+        if (Encoding.UTF8.GetByteCount(raw) > MaxBytes) throw new InvalidDataException();
+        string name = OperatingSystem.IsWindows() ? "vesper-engine.exe" : "vesper-engine";
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, name))
         {
-            JsonElement row = items[i];
-            if (row.ValueKind != JsonValueKind.Object) continue;
-            string media = CatalogText.Str(row, "media_type");
-            bool tv = media == "tv";
-            if (!tv && media != "movie") continue;
-            if (series.HasValue && tv != series.Value) continue;
-            int id = CatalogText.Int(row, "id");
-            if (id <= 0 || id > 999_999_999 || seen.Contains(id)) continue;
-            if (!CatalogText.TryProp(row, "torrent", out JsonElement torrents) ||
-                torrents.ValueKind != JsonValueKind.Array || torrents.GetArrayLength() == 0)
-                continue;
-
-            string name = string.Empty;
-            string torrentDate = string.Empty;
-            int torrentCount = Math.Min(torrents.GetArrayLength(), 40);
-            for (int j = 0; j < torrentCount; j++)
-            {
-                JsonElement release = torrents[j];
-                if (release.ValueKind != JsonValueKind.Object) continue;
-                string candidate = CatalogText.Clean(CatalogText.HtmlDecode(CatalogText.Str(release, "name")));
-                if (candidate.Length == 0) continue;
-                name = candidate;
-                torrentDate = CatalogText.Str(release, "date");
-                break;
-            }
-            if (name.Length == 0 || name.Length > 180 || name.Contains("://", StringComparison.Ordinal) ||
-                name.Contains("magnet:", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            string releaseDate = CatalogText.Str(row, "release_date");
-            Match yearMatch = TrailingYear.Match(releaseDate);
-            if (!yearMatch.Success ||
-                !int.TryParse(yearMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int year) ||
-                year < 1900 || year > 2100)
-                continue;
-
-            double rating = CatalogText.ClampRating(CatalogText.Dbl(row, "vote_average"));
-            long fresh = ParseDate(torrentDate);
-            if (fresh == 0) fresh = ParseDate(releaseDate);
-            output.Add(new CatalogFeedItem(id, name, year, tv, rating, fresh));
-            seen.Add(id);
+            ArgumentList = { "release-feed", series switch { true => "tv", false => "movie", null => "all" } },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            StandardInputEncoding = new UTF8Encoding(false)
+        };
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(6));
+        var token = limit.Token;
+        using var engine = Process.Start(start) ?? throw new IOException("Не удалось запустить движок");
+        void Stop()
+        {
+            try { if (!engine.HasExited) engine.Kill(); }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
         }
-        if (output.Count == 0 && items.GetArrayLength() > 0)
-            throw new FormatException("Не удалось разобрать ленту релизов");
-        return output.OrderByDescending(item => item.FreshTicks).ToList();
+
+        try
+        {
+            using var stop = token.Register(Stop);
+            // The engine reads the whole feed up to EOF before writing a single JSON array.
+            await using (var input = engine.StandardInput)
+                await input.WriteAsync(raw.AsMemory(), token).ConfigureAwait(false);
+            using var output = engine.StandardOutput;
+            var reply = new ArrayBufferWriter<byte>(16 * 1024);
+            int count;
+            while ((count = await output.BaseStream.ReadAsync(reply.GetMemory(), token).ConfigureAwait(false)) != 0)
+            {
+                if (reply.WrittenCount + count > MaxBytes) throw new InvalidDataException();
+                reply.Advance(count);
+            }
+            await engine.WaitForExitAsync(token).ConfigureAwait(false);
+            if (engine.ExitCode != 0) throw new InvalidDataException("Не удалось разобрать ленту релизов");
+            return ReadItems(reply.WrittenMemory, series);
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        finally
+        {
+            Stop();
+        }
     }
 
-    private static long ParseDate(string? value)
+    private static List<CatalogFeedItem> ReadItems(ReadOnlyMemory<byte> json, bool? series)
     {
-        string text = CatalogText.Clean(value);
-        if (text.Length == 0) return 0;
-        string[] formats = { "dd.MM.yyyy", "d.M.yyyy", "yyyy-MM-dd" };
-        if (DateTime.TryParseExact(text, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date))
-            return date.Ticks;
-        return 0;
+        using JsonDocument document = JsonDocument.Parse(json);
+        JsonElement rows = document.RootElement;
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 3000)
+            throw new InvalidDataException();
+        List<CatalogFeedItem> items = new(rows.GetArrayLength());
+        foreach (var row in rows.EnumerateArray())
+        {
+            var item = new CatalogFeedItem(row.GetProperty("id").GetInt32(), row.GetProperty("title").GetString() ?? "",
+                row.GetProperty("year").GetInt32(), row.GetProperty("series").GetBoolean(),
+                row.GetProperty("rating").GetDouble(), row.GetProperty("freshTicks").GetInt64());
+            if (item.Id is <= 0 or > 999_999_999 || item.Title.Length is 0 or > 180 ||
+                item.Year is < 1900 or > 2099 || item.Rating is < 0 or > 10 ||
+                (series.HasValue && item.Series != series.Value))
+                throw new InvalidDataException();
+            items.Add(item);
+        }
+        return items;
     }
 
     internal static async Task<(List<CatalogFeedItem> Items, bool Ok)> GetAsync(bool series, int year, CancellationToken ct)
@@ -111,16 +118,19 @@ internal static class CatalogReleaseFeed
 
     private static async Task<(List<CatalogFeedItem> Items, bool Ok)> GetUrlAsync(string url, bool? series, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
+        var key = (url, series);
         long now = Environment.TickCount64;
-        if (Parsed.TryGetValue(url, out ParsedEntry? hit) && hit.Expires > now) return (hit.Items, true);
+        if (Parsed.TryGetValue(key, out ParsedEntry? hit) && hit.Expires > now) return (hit.Items, true);
         try
         {
             string raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Feed, ct).ConfigureAwait(false);
-            List<CatalogFeedItem> items = Parse(raw, series);
-            Parsed[url] = new ParsedEntry(items, Environment.TickCount64 + (long)ParsedTtl.TotalMilliseconds);
+            List<CatalogFeedItem> items = await ParseAsync(raw, series, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            Parsed[key] = new ParsedEntry(items, Environment.TickCount64 + (long)ParsedTtl.TotalMilliseconds);
             return (items, true);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }

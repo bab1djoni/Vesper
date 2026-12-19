@@ -196,6 +196,22 @@ public class EmbeddedStreamsTest {
         child.assertStopped();
     }
 
+    @Test public void bulkCommandTimeoutIncludesWritingStdin()throws Exception{
+        Stub blocked=new Stub("[]"){
+            @Override public OutputStream getOutputStream(){
+                return new OutputStream(){
+                    @Override public void write(int value)throws IOException{
+                        try{stopped.await(5,TimeUnit.SECONDS);}
+                        catch(InterruptedException ignored){throw new InterruptedIOException();}
+                    }
+                };
+            }
+        };
+        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(()->blocked);
+        assertThrows(SocketTimeoutException.class,()->channel.exchange(new byte[1],1024,500));
+        blocked.assertStopped();
+    }
+
     @Test public void cancellationAndTimeoutReleaseStalledPipes()throws Exception{
         Gate gate=new Gate(bytes(""));
         Stub child=new Stub(new SequenceInputStream(bytes(PLAY),gate));
@@ -310,7 +326,7 @@ public class EmbeddedStreamsTest {
             return super.read(out,pos,size);
         }
     }
-    private static final class Stub extends Process {
+    static class Stub extends Process {
         final ByteArrayOutputStream sent=new ByteArrayOutputStream();
         final CountDownLatch stopped=new CountDownLatch(1);
         final InputStream input;
