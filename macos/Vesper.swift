@@ -38,6 +38,7 @@ struct Cinema:View {
     @FocusState var focus:Bool
     @State private var prior=Shelf.home
     func navigate(_ target:Shelf){
+        if target != .home {SourcePreview.stop()}
         focus=false
         if target != shelf,let old=pages[shelf] {old.restoreY=old.offset}
         if target != .search {query=""}
@@ -46,6 +47,7 @@ struct Cinema:View {
         if pages[target]==nil {pages[target]=Page()}
     }
     func select(_ f:Film,_ mark:Mark?,_ watch:Bool){
+        SourcePreview.stop()
         focus=false
         instant=watch
         active=mark ?? library.history.first{$0.film.id==f.id} ?? Mark(film:f,season:f.anime ? max(1,f.info?.season ?? 1) : 1,episode:1)
@@ -70,8 +72,13 @@ struct Cinema:View {
             }.background(Color.dusk)
         }.ignoresSafeArea().foregroundStyle(.white)
             .onAppear {Palette.current.name=library.theme;navigate(.home)}
+            .background {
+                Button("") { navigate(.home) }.keyboardShortcut(.home,modifiers:.command).hidden()
+                Button("") { if shelf == .search { navigate(prior) } else { navigate(.home) } }
+                    .keyboardShortcut(.leftArrow,modifiers:.command).disabled(active != nil || focus).hidden()
+            }
             .onChange(of:library.theme){Palette.current.name=library.theme}
-            .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){ _ in downloads.stopAll() }
+            .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){ _ in SourcePreview.stop();downloads.stopAll() }
             .sheet(isPresented:$showDownloads){ TransferList().environment(library).environment(downloads) }
             .alert("Vesper",isPresented:Binding(get:{library.issue != nil},set:{_ in library.issue=nil})){
                 Button("Закрыть"){library.issue=nil}
@@ -196,7 +203,10 @@ struct NavButton:View {
         busy=true;failed=false
         defer{if current==token{busy=false}}
         do {
-            if section=="search" && !next && !force {try await Task.sleep(for:.milliseconds(320))}
+            if !next && !force {
+                if section=="search" {try await Task.sleep(for:.milliseconds(320))}
+                else if filter.count>0 {try await Task.sleep(for:.milliseconds(180))}
+            }
             var seen=next ? Set(items.map(\.id)) : []
             var nextPage=next ? loaded+1 : 1
             var unique=next ? names : []
@@ -252,7 +262,7 @@ struct Browse:View {
     var requestID:String {"\(section)|\(query)|\(page.filter.hashValue)|\(page.revision)"}
     var cards:[Film] {
         let films=shelf == .saved ? library.favorites : page.items
-        return page.filter.apply(films,watched:Set(library.history.filter(\.finished).map{$0.film.id}))
+        return page.filter.apply(films,watched:page.filter.fresh ? library.completedIDs(in:films) : [])
     }
     var body:some View {
         let items=cards
@@ -271,15 +281,13 @@ struct Browse:View {
                         let group=Array(items.prefix(6))
                         let film=group[page.slide % group.count]
                         Hero(film:film,index:$page.slide,count:group.count,open:open)
-                        Text("В каталоге").font(.display(21)).padding(.top,6)
                     }
-                } else {
-                    heading
-                    if page.panel {
-                        FilterPanel(anime:anime,list:page.items,draft:page.filter) { value in
-                            page.filter=value;page.panel=false
-                        }.id(section)
-                    }
+                }
+                heading
+                if page.panel {
+                    FilterPanel(anime:anime,list:page.items,draft:page.filter,apply:{ value in
+                        if value != page.filter { page.filter=value }
+                    },close:{page.panel=false}).id(section)
                 }
                 // Keep one lazy container. Each child has the same number of columns
                 // and a predictable height, even before its posters finish loading.
@@ -341,11 +349,18 @@ struct Browse:View {
                 if height>0 && !local {page.requestNext(section,query)}
             }
             .onDisappear {page.continuation?.cancel()}
-            .task(id:requestID){ if !local {await page.load(section,query)} }
+            .task(id:requestID){
+                if !local {
+                    await page.load(section,query)
+                    if shelf == .home && !Task.isCancelled && !page.failed {
+                        SourcePreview.schedule(page.items,continuing:library.watching)
+                    }
+                }
+            }
     }
     var heading:some View {
         HStack(spacing:18) {
-            Text(shelf.rawValue).font(.display(25))
+            Text(shelf == .home ? "В каталоге" : shelf.rawValue).font(.display(shelf == .home ? 21 : 25))
             if shelf == .shows || shelf == .movies {
                 Switcher(title:"Аниме",on:Binding(get:{page.anime},set:{ value in
                     page.anime=value;page.filter=Criteria()

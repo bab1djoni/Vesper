@@ -7,6 +7,7 @@ struct Playback: Identifiable {
     let mark: Mark
     let url: URL
     var engine: EngineProcess?
+    var studio: String?
     var variants: [Int:URL] = [:]
     var streams:[Stream] = []
     static func browserVideo(_ url:URL) -> Bool {
@@ -130,6 +131,9 @@ struct Screen: View {
         var item = playback.mark
         if playback.web {
             item.source = control.siteChoice ?? .site(voice:nil,quality:nil)
+        } else if case let .torrent(id,file,_) = item.source, playback.engine != nil {
+            let track = control.audio.first { $0.id == control.audioIndex }?.name ?? playback.studio
+            item.source = .torrent(release:id,file:file,voice:track)
         } else if playback.engine == nil {
             let url = source ?? playback.url
             item.source = withOptions.streams.first { $0.url == url }?.watchSource
@@ -182,9 +186,10 @@ struct Screen: View {
             Color.black
             if !control.failed {
                 Group {
-                    if playback.web || Playback.browserVideo(url) { WebMovie(url:url,start:start,control:control,restore:control.siteChoice ?? playback.mark.continuation) }
-                    else if url.host?.hasSuffix(".okcdn.ru")==true { RelayedMovie(url:url,start:start,control:control) }
-                    else { NativeMovie(url:url,start:start,control:control) }
+                    if playback.engine != nil {
+                        ContainerMovie(url:url,start:start,control:control,studio:playback.studio)
+                    } else if playback.web || Playback.browserVideo(url) { WebMovie(url:url,start:start,control:control,restore:control.siteChoice ?? playback.mark.continuation) }
+                    else { CachedMovie(url:url,start:start,control:control) }
                 }.id(control.generation).allowsHitTesting(false)
                 if control.waiting && !control.showMenu && !control.webStalled {
                     ProgressView(control.switching ? "Настраиваем дорожку…" : control.ready ? "Буферизация…" : "Открываем видео…").tint(.white)
@@ -274,6 +279,7 @@ struct NativeMovie: NSViewRepresentable {
     let url: URL
     let start: Double
     let control: Transport
+    var onError: (() -> Void)?
     @MainActor final class Coordinator {
         var observer: Task<Void,Never>?
         var status: NSKeyValueObservation?
@@ -314,7 +320,7 @@ struct NativeMovie: NSViewRepresentable {
         c.status = player.currentItem?.observe(\.status,options:[.initial,.new]) { [weak player,weak c] item,_ in
             DispatchQueue.main.async {
                 guard let player, let c, token == control.generation else { return }
-                if item.status == .failed { control.failed = true }
+                if item.status == .failed { if let onError { onError() } else { control.failed = true } }
                 if item.status == .readyToPlay && !c.started {
                     c.started = true
                     if start > 0 { player.seek(to:CMTime(seconds:start,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) }

@@ -25,8 +25,10 @@ struct AppPaths {
     func allowsDownload(to url: URL) -> Bool {
         let folder = url.resolvingSymlinksInPath().standardizedFileURL
         let base = downloadRoot.resolvingSymlinksInPath().standardizedFileURL
-        return folder.path.hasPrefix(base.path + "/") &&
-            !folder.pathComponents.contains { $0.lowercased().hasSuffix(".app") }
+        guard folder.isFileURL, !folder.pathComponents.contains(where:{ $0.lowercased().hasSuffix(".app") }) else { return false }
+        if folder.path.hasPrefix(base.path + "/") { return true }
+        return installed && FileManager.default.isWritableFile(atPath:folder.path) &&
+            (try? folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true
     }
 }
 
@@ -34,7 +36,7 @@ struct AppPaths {
 enum WatchSource: Codable, Equatable {
     case provider(name: String, voice: String, height: Int)
     case site(voice: String?, quality: String?)
-    case torrent(release: String, file: Int?)
+    case torrent(release: String, file: Int?, voice: String? = nil)
 
     var tab: Int {
         switch self {
@@ -78,7 +80,7 @@ struct Mark: Codable, Identifiable {
         set { store.theme = newValue; save() }
     }
     var hideEmpty: Bool {
-        get { store.hideEmpty ?? false }
+        get { store.hideEmpty ?? true }
         set { store.hideEmpty = newValue; save() }
     }
     var folder: URL {
@@ -101,10 +103,32 @@ struct Mark: Codable, Identifiable {
         self.file = file
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do { store = try JSONDecoder().decode(Store.self, from: Data(contentsOf: file)) }
+        catch is DecodingError {
+            let backup = file.deletingLastPathComponent().appendingPathComponent("library.corrupt-\(UUID().uuidString).json")
+            do {
+                try FileManager.default.copyItem(at:file,to:backup)
+                issue = "Файл медиатеки повреждён. Сохранили копию рядом с ним под именем \(backup.lastPathComponent). Новая медиатека пока пуста."
+            } catch {
+                readable = false
+                issue = "Не удалось создать копию медиатеки. Файл останется без изменений."
+            }
+        }
         catch {
             readable = false
             issue = "Не удалось прочитать медиатеку. Файл останется без изменений."
         }
+    }
+    func completedIDs(in films:[Film]) -> Set<String> {
+        let finished = Dictionary(grouping:history.filter(\.finished),by:{ $0.film.id })
+        return Set(films.compactMap { film -> String? in
+            guard let entries = finished[film.id] else {return nil}
+            if !film.multiple {return film.id}
+            guard film.anime, let info=film.info, info.episodes>0, info.episodes<=entries.count else {return nil}
+            let numbers = Set(entries.filter {
+                $0.season==max(1,info.season) && $0.episode>0 && $0.episode<=info.episodes
+            }.map(\.episode))
+            return numbers.count==info.episodes ? film.id : nil
+        })
     }
     func contains(_ film: Film) -> Bool { favorites.contains { $0.id == film.id } }
     func toggle(_ film: Film) {

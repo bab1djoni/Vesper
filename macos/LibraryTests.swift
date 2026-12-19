@@ -8,7 +8,8 @@ import Foundation
         precondition(installed.data.path == URL.applicationSupportDirectory.appendingPathComponent("Vesper").path)
         precondition(installed.cache.path == URL.cachesDirectory.appendingPathComponent("tv.vesper.desktop").path)
         precondition(installed.allowsDownload(to:installed.defaultFolder))
-        precondition(!installed.allowsDownload(to:URL(fileURLWithPath:"/Applications/Downloads")))
+        precondition(installed.allowsDownload(to:file.deletingLastPathComponent()))
+        precondition(!installed.allowsDownload(to:URL(fileURLWithPath:"/Applications/Vesper.app/Contents")))
         let portable = AppPaths(bundle:file.appendingPathComponent("Vesper.app"))
         precondition(portable.data.path == file.appendingPathComponent(".vesper").path)
         precondition(portable.allowsDownload(to:portable.defaultFolder))
@@ -32,7 +33,10 @@ import Foundation
         precondition(reopened.watching.first?.continuation == second.source)
         precondition(reopened.history.map { $0.continuation?.tab } == [1,0])
         var torrent = second
-        torrent.source = .torrent(release:"release",file:3)
+        let oldTorrent = Data(#"{"torrent":{"release":"release","file":3}}"#.utf8)
+        let decoded = try JSONDecoder().decode(WatchSource.self,from:oldTorrent)
+        precondition(decoded == .torrent(release:"release",file:3))
+        torrent.source = .torrent(release:"release",file:3,voice:"Русский")
         reopened.record(torrent)
         let again = Library(file:file)
         precondition(again.history.count == 2 && again.watching.first?.continuation == torrent.source)
@@ -43,12 +47,21 @@ import Foundation
         reopened.record(first)
         precondition(reopened.watching.isEmpty && reopened.history.first?.finished == true)
         precondition(reopened.history.first?.continuation == nil)
+        precondition(reopened.completedIDs(in:[film]).isEmpty)
+        let show = FilmInfo(id:"test",title:"Сезон",original:"",poster:"",backdrop:"",overview:"",
+            series:true,anime:true,year:2025,episodes:2,season:1,liberty:10,shiki:1,minutes:20,rating:8,genres:[],countries:[]).card
+        reopened.record(Mark(film:show,season:1,episode:1,seconds:98,duration:100))
+        reopened.record(Mark(film:show,season:2,episode:2,seconds:98,duration:100))
+        precondition(reopened.completedIDs(in:[show]).isEmpty)
+        reopened.record(Mark(film:show,season:1,episode:2,seconds:98,duration:100))
+        precondition(reopened.completedIDs(in:[show])==[show.id])
         reopened.toggle(film)
         precondition(Library(file:file).favorites.isEmpty)
         reopened.theme = "Индиго"
-        reopened.hideEmpty = true
+        precondition(reopened.hideEmpty)
+        reopened.hideEmpty = false
         let preferences = Library(file:file)
-        precondition(preferences.theme == "Индиго" && preferences.hideEmpty)
+        precondition(preferences.theme == "Индиго" && !preferences.hideEmpty)
         let oldData = Data(#"{"history":[],"favorites":[]}"#.utf8)
         try oldData.write(to:file)
         let oldLibrary = Library(file:file)
@@ -57,8 +70,12 @@ import Foundation
         try invalid.write(to:file)
         let broken = Library(file:file)
         broken.toggle(film)
-        let unchanged = try Data(contentsOf:file)
-        precondition(broken.issue != nil && unchanged == invalid)
+        let backup = try FileManager.default.contentsOfDirectory(at:file.deletingLastPathComponent(),includingPropertiesForKeys:nil)
+            .first { broken.issue?.contains($0.lastPathComponent)==true && $0.lastPathComponent.hasPrefix("library.corrupt-") }
+        guard let backup else { fatalError("Нет резервной копии") }
+        let bytes = try Data(contentsOf:backup)
+        precondition(bytes == invalid && Library(file:file).contains(film))
+        try FileManager.default.removeItem(at:backup)
         print("Проверки медиатеки прошли")
     }
 }
