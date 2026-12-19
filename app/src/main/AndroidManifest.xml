@@ -10,7 +10,7 @@
         <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH"/></intent>
     </queries>
     <application android:name=".Luch" android:theme="@style/Theme.Vesper" android:icon="@drawable/icon"
-        android:banner="@drawable/banner" android:label="Vesper" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/private_data"
+        android:banner="${appBanner}" android:label="${appLabel}" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/private_data"
         android:usesCleartextTraffic="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
         <activity android:name=".SitePlayer" android:exported="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode"/>
         <activity android:name=".Watch" android:exported="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode"/>

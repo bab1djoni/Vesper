@@ -8,11 +8,8 @@
 
 Нашли фильм на выходные? Удерживайте «ОК», чтобы добавить его в избранное. А если вчера остановились на середине серии, нажмите «Продолжить» на главной.
 
-## macOS на Apple Silicon
+## Скачать Vesper
 
-[Сборка и управление](macos/README.md) для macOS 15 и новее.
-
-## Скачать Vesper 1.8.6
-
-- Windows 10 и 11 x64 — [установщик MSI](https://github.com/bab1djoni/vesper-tv/releases/download/v1.8.6/Vesper-1.8.6-win-x64.msi) или [архив ZIP](https://github.com/bab1djoni/vesper-tv/releases/download/v1.8.6/Vesper-1.8.6-win-x64.zip). [Установка и управление](windows/README.md).
-- Android TV и Google TV — [файл APK](https://github.com/bab1djoni/vesper-tv/releases/download/v1.8.6/Vesper-TV-1.8.6.apk). [Установка и управление](GUIDE.md).
+- macOS 15 и новее, Apple Silicon — [установщик 2.3](https://github.com/bab1djoni/vesper-tv/releases/download/macos-v2.3/Vesper-2.3-macos-arm64.pkg). Пакет без подписи Developer ID Installer и нотариализации. [Установка и управление](macos/README.md).
+- Android TV и Google TV — [Vesper TV 1.8.7](https://github.com/bab1djoni/vesper-tv/releases/download/android-tv-v1.8.7/Vesper-TV-1.8.7-standalone.apk). Устанавливается рядом с 1.8.6, история и настройки отдельные. [Установка и управление](GUIDE.md).
+- Windows 10 и 11 x64, версия 1.8.6 — [установщик MSI](https://github.com/bab1djoni/vesper-tv/releases/download/v1.8.6/Vesper-1.8.6-win-x64.msi) или [архив ZIP](https://github.com/bab1djoni/vesper-tv/releases/download/v1.8.6/Vesper-1.8.6-win-x64.zip). [Установка и управление](windows/README.md).
