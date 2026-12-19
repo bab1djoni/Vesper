@@ -2,15 +2,16 @@ package tv.luch.cinema;
 
 import org.json.*;
 import java.util.*;
-import java.io.*;
-import java.net.*;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.net.URI;
 import static tv.luch.cinema.AnimeCatalog.*;
 
 /** Resolve a public, available AniLiberty episode on demand. No playback URLs on disk. */
 final class AniLiberty {
-    private static final String API=LIB+"/api/v1/";
+    private final EmbeddedStreams.Launcher launcher;
     private volatile Cached last;
+    AniLiberty(EmbeddedStreams.Launcher launcher){this.launcher=launcher;}
     private static final class Cached {
         final String key;
         final List<Source> options;
@@ -43,20 +44,6 @@ final class AniLiberty {
             .put("season",season(title+" "+original)).put("episodes",episode)
             .put("desc",desc.substring(0,Math.min(3000,desc.length()))));
     }
-    static boolean same(Film f,JSONObject row){
-        String kind=text(row.optJSONObject("type"),"value");
-        if(row.optInt("id",0)<=0||!allowed(row)||row.optInt("year",0)!=f.year||
-                !(f.series?kind.matches("TV|ONA|OVA"):kind.equals("MOVIE")))return false;
-        int own=value(f,"liberty");
-        if(own>0)return row.optInt("id")==own;
-        JSONObject shiki=row.optJSONObject("shikimori");
-        int expected=value(f,"shiki");
-        if(expected<=0)return false;
-        if(shiki!=null&&shiki.optInt("id",0)>0)return shiki.optInt("id")==expected;
-        JSONObject mal=row.optJSONObject("mal");
-        return mal!=null&&mal.optInt("id",0)==expected&&ReleaseFeed.normalized(f.name)
-            .equals(ReleaseFeed.normalized(text(row.optJSONObject("name"),"main")));
-    }
     static boolean video(String url){
         if(url.length()>4096)return false;
         try{
@@ -75,44 +62,37 @@ final class AniLiberty {
         }
         return result;
     }
-    static List<Source> episode(StreamTarget target,JSONObject data){
-        if(!same(target.film,data))return Collections.emptyList();
-        JSONArray episodes=data.optJSONArray("episodes");
-        if(episodes==null)return Collections.emptyList();
-        List<Source> found=null;
-        for(int i=0;i<episodes.length();i++){
-            JSONObject row=episodes.optJSONObject(i);
-            if(row==null||row.optInt("release_id")!=data.optInt("id")||
-                row.optDouble("ordinal",-1)!=Math.max(1,target.episode))continue;
-            if(found!=null)return Collections.emptyList();
-            found=quality(row);
+    private static List<Source> streams(JSONObject reply)throws IOException{
+        JSONArray rows=reply.optJSONArray("streams");
+        if(rows==null||rows.length()>3)throw new IOException("Неверный ответ AniLiberty");
+        List<Source> options=new ArrayList<>();
+        int previous=Integer.MAX_VALUE;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row==null||!(row.opt("height") instanceof Integer h)||h>=previous||
+                    (h!=1080&&h!=720&&h!=480)||!(row.opt("url") instanceof String url)||!video(url))
+                throw new IOException("Неверный ответ AniLiberty");
+            options.add(new Source(url,h+"p",h,-1));
+            previous=h;
         }
-        return found==null?Collections.emptyList():found;
-    }
-    private static String get(String path)throws IOException{
-        return new String(Luch.get(API+path,4*1024*1024),StandardCharsets.UTF_8);
-    }
-    synchronized List<Source> resolve(StreamTarget target)throws Exception{
-        if(target==null||!owns(target.film))return Collections.emptyList();
-        Cached cache=last;
-        if(cache!=null&&cache.key.equals(target.key)&&System.nanoTime()-cache.time<120_000_000_000L)return cache.options;
-        Film film=target.film;
-        int release=value(film,"liberty");
-        if(release<=0){
-            JSONArray rows=new JSONArray(get("app/search/releases?query="+URLEncoder.encode(film.name,"UTF-8").replace("+","%20")));
-            for(int i=0;i<rows.length();i++){
-                JSONObject row=rows.optJSONObject(i);
-                if(row!=null&&same(film,row)){
-                    if(release!=0&&release!=row.optInt("id"))return Collections.emptyList();
-                    release=row.optInt("id");
-                }
-            }
-        }
-        if(release<=0)return Collections.emptyList();
-        JSONObject data=new JSONObject(get("anime/releases/"+release));
-        if(data.optInt("id")!=release)return Collections.emptyList();
-        List<Source> options=episode(target,data);
-        if(!options.isEmpty())last=new Cached(target.key,options);
         return options;
+    }
+    synchronized List<Source> resolve(StreamTarget target)throws IOException,JSONException{
+        if(target==null||!owns(target.film))return Collections.emptyList();
+        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+        RemoteStreams.Query q=target.query();
+        JSONObject query=new JSONObject().put("title",q.title).put("anime",q.anime).put("year",q.year)
+            .put("season",q.season).put("episode",q.episode).put("shiki",q.shiki).put("liberty",q.liberty);
+        // A catalog refresh can correct the provider ID for the same card.
+        String key=query.toString();
+        Cached cache=last;
+        if(cache!=null&&cache.key.equals(key)&&System.nanoTime()-cache.time<120_000_000_000L)return cache.options;
+        JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
+        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(launcher);
+        try{
+            List<Source> options=streams(channel.start(request,14000));
+            if(!options.isEmpty())last=new Cached(key,options);
+            return options;
+        }finally{channel.stop();}
     }
 }

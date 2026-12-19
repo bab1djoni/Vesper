@@ -134,37 +134,4 @@ internal static class AnimeText
     {
         return parent.HasValue ? Int(parent.Value, name, fallback) : fallback;
     }
-
-    internal static double Double(JsonElement parent, string name, double fallback = 0)
-    {
-        if (!TryGetProperty(parent, name, out JsonElement value)) return fallback;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number))
-            return number;
-        if (value.ValueKind == JsonValueKind.String &&
-            double.TryParse(value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
-            return parsed;
-        return fallback;
-    }
-
-    internal static double Double(JsonElement? parent, string name, double fallback = 0)
-    {
-        return parent.HasValue ? Double(parent.Value, name, fallback) : fallback;
-    }
-
-    internal static bool Bool(JsonElement parent, string name, bool fallback)
-    {
-        if (!TryGetProperty(parent, name, out JsonElement value)) return fallback;
-        return value.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.String => bool.TryParse(value.GetString(), out bool parsed) ? parsed : fallback,
-            _ => fallback
-        };
-    }
-
-    internal static bool Bool(JsonElement? parent, string name, bool fallback)
-    {
-        return parent.HasValue ? Bool(parent.Value, name, fallback) : fallback;
-    }
 }
