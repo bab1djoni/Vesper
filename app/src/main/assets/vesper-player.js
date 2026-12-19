@@ -316,6 +316,9 @@
         }
     }
     function onMedia(e) {
+        if (handoff && (e.type === 'ended' || e.type === 'error' ||
+            (e.type === 'timeupdate' && !video.seeking && video.readyState >= 3 &&
+             video.currentTime > handoff.at + 0.5))) cancelHandoff();
         if (e.type === 'playing' || e.type === 'pause' || e.type === 'ended' || e.type === 'error') resetStart();
         if (e.type === 'loadedmetadata' && video.paused) resetStart();
         if (e.type === 'playing') watchFirstFrame();
@@ -352,6 +355,67 @@
     const active = el => el.matches('.vjs-quality-option-active,.vjs-audio-option-active');
     const current = items => items.find(active) || items[0];
     const label = el => el.textContent.trim().replace(/\s+/g,' ');
+    // A site-driven MP4 → HLS switch replaces currentSrc, cancelling the
+    // normal seek watchdog. Reapply only the exact, still active rendition.
+    let handoff = null;
+    function closeHandoffDrawer() {
+        const drawer = handoff.drawer;
+        handoff.drawer = null;
+        if (drawer && drawer.isConnected) {
+            press(one('.vjs-settings-closeBtn',drawer));
+            setTimeout(() => drawer.removeAttribute('data-v-handoff'),230);
+        }
+    }
+    function cancelHandoff() {
+        if (!handoff) return;
+        clearTimeout(handoff.timer);
+        closeHandoffDrawer();
+        handoff = null;
+    }
+    function watchHandoff(row) {
+        const name = label(row);
+        if (!/\bHLS\b/i.test(name) || video.paused || active(row) || isStream() ||
+            !rows().some(b => active(b) && /\bmp4\b/i.test(label(b)))) return;
+        handoff = {name, at:video.currentTime, attempts:0, loads:0, timer:setTimeout(checkHandoff,3500)};
+    }
+    function checkHandoff() {
+        const change = handoff;
+        if (!change) return;
+        if (!bound || !video.isConnected || video.ended || video.error || video.paused ||
+            pointer || popup || lookup || document.hidden ||
+            (!video.seeking && video.readyState >= 3 && video.currentTime > change.at + 0.5)) {
+            cancelHandoff();
+            return;
+        }
+        // Slow metadata should not consume either retry.
+        if (!isStream() || !video.readyState) {
+            if (++change.loads >= 5) cancelHandoff();
+            else change.timer = setTimeout(checkHandoff,2000);
+            return;
+        }
+        if (!change.drawer) {
+            press(one('.vjs-quality-button',player));
+            change.drawer = one('.vjs-settings-popup:not(.vjs-zoom-popup)');
+            if (!change.drawer) { cancelHandoff(); return; }
+            change.drawer.setAttribute('data-v-handoff','');
+            // Let the site finish inserting and reordering rows before selecting.
+            change.timer = setTimeout(checkHandoff,500);
+            return;
+        }
+        const tracks = audioRows(change.drawer);
+        const matches = tracks.filter(b => label(b) === change.name);
+        if (matches.length !== 1 || !active(matches[0]) || tracks.filter(active).length !== 1 ||
+            !present(matches[0])) {
+            cancelHandoff();
+            return;
+        }
+        press(matches[0]);
+        if (handoff !== change) return;
+        closeHandoffDrawer();
+        if (handoff !== change) return;
+        if (++change.attempts >= 2) cancelHandoff();
+        else change.timer = setTimeout(checkHandoff,3500);
+    }
     function matchingDash(tracks) {
         const selected = tracks.filter(active);
         if (selected.length !== 1) return null;
@@ -434,6 +498,7 @@
             return;
         }
         popup = el;
+        popup.removeAttribute('data-v-handoff');
         popup.setAttribute('data-v-menu','');
         describeOptions();
         // The site can show an empty drawer while it fetches the first choices.
@@ -451,6 +516,7 @@
         const index = list.indexOf(focus);
         if (key === 'ok') {
             if (index < 0) { highlight(current(tracks) || current(levels)); return; }
+            if (!onLevel) watchHandoff(focus);
             press(focus);
             if (onLevel && popup.isConnected) highlight(current(rows()) || current(tabs()));
             else closeMenu();
@@ -507,6 +573,7 @@
     }
     function command(key) {
         if (!bound) return;
+        if (key !== 'sleep' && key !== 'wake' && key !== 'panel') cancelHandoff();
         if (key === 'restore') { restoreByRequest(); return; }
         if (lookup && !['sleep','wake','panel'].includes(key)) {
             finishLookup(true);
@@ -546,6 +613,7 @@
 
     function detach() {
         if (!bound) return;
+        cancelHandoff();
         stopStartup();
         finishLookup(true);
         bound = false;
@@ -602,6 +670,7 @@
         attempt();
     }
     window.addEventListener('pagehide',() => {
+        cancelHandoff();
         stopStartup();
         finishLookup(true);
         stopMounting();

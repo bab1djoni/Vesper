@@ -588,3 +588,97 @@ test('a late resume prompt after an early user click does not lock the play butt
 });
 
 
+
+function switchFromMp4({format='HLS', preferDash=false}={}) {
+    const f=fixture({preferDash,media:{currentSrc:'https://example.org/film.mp4',paused:false,currentTime:102}});
+    const [next,old]=f.rows;
+    old.textContent='Дубляж 3 mp4';
+    next.textContent='Студия 32 '+format;
+    let clicks=0;
+    next.click=()=>{
+        ++clicks;
+        old.matches=()=>false;
+        next.matches=s=>s.includes('-active');
+        f.video.currentSrc='blob:film';
+        f.video.readyState=1;
+        f.video.seeking=true;
+        f.media('emptied');
+        f.media('seeking');
+    };
+    f.send('quality'); f.send('down'); f.send('up'); f.send('ok');
+    assert.equal(clicks,1);
+    return {...f, clicks:()=>clicks};
+}
+
+for (const preferDash of [false,true]) test('MP4 to HLS retries the same stalled track, preferDash='+preferDash,()=>{
+    const f=switchFromMp4({preferDash});
+    f.advance(4500);
+    assert.equal(f.clicks(),2);
+    f.video.readyState=4; f.video.seeking=false;
+    f.setTime(103); f.media('timeupdate');
+    f.advance(30000);
+    assert.equal(f.clicks(),2);
+    assert.deepEqual(f.writes,[]);
+    assert.equal(f.messages.at(-1).waiting,false);
+});
+
+test('HLS with a full buffer and frozen clock has bounded retries',()=>{
+    const f=switchFromMp4();
+    f.video.readyState=4; f.video.seeking=false;
+    f.video.buffered={length:1,start:()=>100,end:()=>160};
+    f.advance(30000);
+    assert.equal(f.clicks(),3);
+    assert.deepEqual(f.writes,[]);
+});
+
+for(const mode of ['progress','pause','menu','pointer','hide','leave','duplicate','other','seek','DASH','error']){
+    test('cancel HLS recovery on '+mode,()=>{
+        const f=switchFromMp4({format:mode==='DASH'?'DASH':'HLS'});
+        if(mode==='progress') { f.video.readyState=4;f.video.seeking=false;f.setTime(103);f.media('timeupdate'); }
+        if(mode==='pause') { f.send('pause'); f.send('play'); }
+        if(mode==='menu') { f.send('quality'); f.send('back'); }
+        if(mode==='pointer') f.send('pointer');
+        if(mode==='hide') f.document.hidden=true;
+        if(mode==='leave') f.leave();
+        if(mode==='duplicate') f.rows[1].textContent=f.rows[0].textContent;
+        if(mode==='other') f.rows[0].matches=()=>false;
+        if(mode==='seek') f.send('forward');
+        if(mode==='error') f.media('error');
+        f.advance(30000);
+        assert.equal(f.clicks(),1);
+    });
+}
+
+test('HLS waits for delayed menu rows and never trusts a stale index',()=>{
+    const f=switchFromMp4();
+    const [selected,other]=f.rows.splice(0);
+    f.advance(3600);
+    f.rows.push(other,selected);
+    f.advance(600);
+    assert.equal(f.clicks(),2);
+});
+
+test('HLS recovery allows slow metadata and leaves the remote in control',()=>{
+    const f=switchFromMp4();
+    f.video.readyState=0;
+    f.advance(8200);
+    assert.equal(f.clicks(),1);
+    f.video.readyState=1;
+    f.advance(4000);
+    assert.equal(f.clicks(),2);
+    f.send('quality');
+    f.advance(12000);
+    assert.equal(f.clicks(),2);
+    assert.equal(f.messages.at(-1).menu,true);
+});
+
+test('opening the menu during recovery returns control to the viewer',()=>{
+    const f=switchFromMp4();
+    f.advance(3700);
+    assert.equal(f.popup.hasAttribute('data-v-handoff'),true);
+    f.send('quality');
+    f.advance(15000);
+    assert.equal(f.clicks(),1);
+    assert.equal(f.popup.hasAttribute('data-v-handoff'),false);
+    assert.equal(f.messages.at(-1).menu,true);
+});
