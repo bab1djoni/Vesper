@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod aniliberty;
 mod bencode;
 pub mod catalog;
 mod discovery;

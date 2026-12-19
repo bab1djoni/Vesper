@@ -133,7 +133,10 @@ fn address(origin: &str, q: &Query) -> Result<Url, ()> {
     Ok(url)
 }
 
-async fn read_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ()> {
+pub(crate) async fn read_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, ()> {
     if response.content_length().is_some_and(|n| n > limit as u64) {
         return Err(());
     }
