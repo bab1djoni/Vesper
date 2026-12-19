@@ -1491,7 +1491,7 @@ public final class Main extends Stage {
             }else{
                 StreamTarget target=StreamTarget.of(f,f.id);
                 p.item("Смотреть онлайн · Провайдеры",RIGHT,()->streams.providers(target));
-                p.item("Плеер сайта",PLAY,()->launchCinema(f,f.web,0,false));
+                p.item("Плеер сайта",PLAY,()->launchCinema(target));
                 p.item("Торренты",RIGHT,()->streams.search(target));
             }
             String note=!app.streamItem(f).isEmpty()?"Торренты · русская озвучка":app.fromSite(f)?"Позицию хранит сайт Кино":"";
@@ -1560,11 +1560,9 @@ public final class Main extends Stage {
                 }
                 case "file" -> {chooseFile(f,key,title);return;}
                 case "published" -> {launch(f.id,key,title,new Source(PublishedVideo.PREFIX+f.web,"Кино",0,-1),false,null);return;}
-                case "legacy" -> {
-                    if(f.series&&parts.length>=3){
-                        String url=f.web.replaceFirst("/season-[0-9]+$","")+"/season-"+parts[parts.length-2];
-                        if(CinemaWeb.allowed(url)){launch(f.id,key,title,new Source(CinemaWebMedia.PREFIX+url+"#"+parts[parts.length-1],"Кино",0,-1),false,null);return;}
-                    }else if(!f.web.isEmpty()){launch(f.id,key,title,new Source(CinemaWebMedia.PREFIX+f.web,"Кино",0,-1),false,null);return;}
+                case "legacy", "episodeSite" -> {
+                    StreamTarget target=StreamTarget.of(f,key);
+                    if(target!=null&&!target.playerAddress().isEmpty()){launchCinema(target);return;}
                 }
                 case "service" -> {
                     String imdb=matchedService(f,key);
@@ -1611,18 +1609,13 @@ public final class Main extends Stage {
                 .setType("video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),14);
         }catch(ActivityNotFoundException e){pendingFile=null;message("На телевизоре нет приложения для выбора файлов");}
     }
-    void launchCinema(Film f,String url,int ep,boolean fromStart){
-        if(!CinemaWeb.allowed(url))return;
+    void launchCinema(StreamTarget target){
+        if(target==null||target.playerAddress().isEmpty()){message("Не удалось открыть страницу видео");return;}
+        Film f=target.film;
         app.remember(f);
-        String season=url.contains("/season-")?url.substring(url.lastIndexOf('-')+1):"1";
-        String key=ep==0?f.id:f.id+":"+season+":"+ep;
-        String title=ep==0?f.name:f.name+"\u2003Сезон "+season+", серия "+ep;
-        if(ep==0&&!f.series&&PublishedVideo.validPage(url)){
-            startActivityForResult(new Intent(this,SitePlayer.class).putExtra("card",url).putExtra("film",f.id).putExtra("name",f.name),13);
-            return;
-        }
-        String link=CinemaWebMedia.PREFIX+url+(ep>0?"#"+ep:"");
-        launch(f.id,key,title,new Source(link,"Кино",0,-1),fromStart,null);
+        startActivityForResult(new Intent(this,SitePlayer.class)
+            .putExtra("card",f.web).putExtra("film",f.id).putExtra("name",target.title())
+            .putExtra("season",target.season).putExtra("episode",target.episode),13);
     }
     void cinemaSeason(Film f,String url){
         Panel p=panel(f.name,"Получаем список серий…");
@@ -1662,7 +1655,7 @@ public final class Main extends Stage {
         if(f.series){
             String base=f.web.replaceFirst("/season-[0-9]+$","");
             cinemaSeason(f,base+"/season-1");
-        }else launchCinema(f,f.web,0,false);
+        }else launchCinema(StreamTarget.of(f,f.id));
     }
     // Release feeds do not always have a matching season guide. Never invent episode counts.
     void animeEpisodes(Film f,int count,int start){
