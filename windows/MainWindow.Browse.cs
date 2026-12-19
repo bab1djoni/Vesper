@@ -8,7 +8,7 @@ namespace Vesper;
 
 public partial class MainWindow
 {
-    private const double BrowseNearBottomPx = 360;
+    private const double BrowseAheadScreens = 3;
 
     private enum BrowseEmptyAction { Retry, ClearSearch, ResetFilters }
 
@@ -49,7 +49,7 @@ public partial class MainWindow
         section is "home" or "movies" or "series" or "anime-movies" or "anime-series" or "search";
 
     private static bool IsSearchReturnSection(string section) =>
-        section is "home" or "favorites" or "settings" or "movies" or "series" or "anime-movies" or "anime-series";
+        section is "home" or "history" or "favorites" or "settings" or "movies" or "series" or "anime-movies" or "anime-series";
 
     private bool IsCurrentBrowse(BrowseState? state) =>
         state is not null && ReferenceEquals(_currentBrowse, state) && !_isClosing
@@ -93,16 +93,7 @@ public partial class MainWindow
         if (display.Count == 0)
             return;
 
-        Film? hero = null;
-        if (!string.IsNullOrEmpty(state.HeroFilmId))
-            hero = display.FirstOrDefault(f => string.Equals(f.Id, state.HeroFilmId, StringComparison.Ordinal));
-        if (hero is null)
-        {
-            hero = display.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f.Backdrop)) ?? display[0];
-            state.HeroFilmId = hero.Id;
-        }
-        if (_heroFilm is null || !ReferenceEquals(_heroFilm, hero))
-            SetHeroFilm(hero);
+        ShowSlides(state, display);
     }
 
     private void ShowHomeContent(BrowseState state, IReadOnlyList<Film> display)
@@ -146,12 +137,13 @@ public partial class MainWindow
             if (_currentSection != "search" && IsSearchReturnSection(_currentSection))
                 _searchOrigin = _currentSection;
         }
-        else if (section != "favorites" && !IsBrowseSection(section))
+        else if (section != "favorites" && section != "history" && !IsBrowseSection(section))
         {
             section = "home";
             query = string.Empty;
         }
 
+        if (section == "history") { ShowHistory(); return; }
         if (section == "favorites")
         {
             ShowFavoritesSection();
@@ -899,7 +891,7 @@ public partial class MainWindow
             return true;
         if (extent <= viewport)
             return true;
-        return MainScroll.VerticalOffset + viewport >= extent - BrowseNearBottomPx;
+        return MainScroll.VerticalOffset + viewport >= extent - viewport * BrowseAheadScreens;
     }
 
     private async Task RestoreBrowsePositionAsync(BrowseState state, double offset, bool restoreFocus)
