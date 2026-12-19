@@ -190,6 +190,7 @@ final class EmbeddedStreams {
     private static InterruptedIOException cancelled(){return new InterruptedIOException("Запрос отменён");}
     private static IOException error(String code){
         return new IOException(switch(code){
+            case "denied"->"Сервер ответил HTTP 403";
             case "network"->"Каталог недоступен. Проверьте адрес и подключение";
             case "unavailable"->"Раздача недоступна. Повторите поиск";
             case "metadata"->"Участники раздачи не ответили. Выберите другую раздачу";

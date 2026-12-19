@@ -18,6 +18,7 @@ import org.json.*;
 public final class Luch extends Application {
     final RewindCache rewind=new RewindCache(this);
     final ReleaseFeed feed=new ReleaseFeed(this);
+    final VideoProviders videos=new VideoProviders(EmbeddedStreams.launcher(this));
     final AnimeCatalog anime=new AnimeCatalog(this);
     private static final int PICTURE_SLOTS=3;
     final ExecutorService io=Executors.newFixedThreadPool(4), pictures=Executors.newFixedThreadPool(PICTURE_SLOTS);

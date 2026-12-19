@@ -896,7 +896,7 @@ public final class Main extends Stage {
         app.feed.search(query,blend::feed,()->{blend.feedDone=true;if(blend.webDone)blend.publish();});
         app.io.execute(()->{
             List<Film> rows=new ArrayList<>();
-            try{rows.addAll(RutubeVideo.catalog(query));}catch(Exception ignored){}
+            try{rows.addAll(app.videos.catalog(query));}catch(Exception ignored){}
             app.ui.post(()->{
                 if(!blend.current())return;
                 blend.rutubeDone=true;

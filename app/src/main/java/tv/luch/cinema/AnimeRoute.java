@@ -30,28 +30,11 @@ enum AnimeRoute {
         return left;
     }
     List<Source> resolve(AnimeCatalog anime,StreamTarget target)throws Exception{
-        List<Source> found=switch(this){
-            case ANILIBERTY -> anime.online.resolve(target);
-            case SAMEBAND -> anime.band.resolve(target);
-            case ANIMEVOST -> anime.vost.resolve(target);
-            case TSM -> anime.mir.resolve(target);
-            case ANIMEDIA -> anime.media.resolve(target);
-            case ANIDUB -> anime.dub.resolve(target);
-        };
-        if(this!=ANIMEVOST||found==null)return found;
-        List<Source> safe=new ArrayList<>();
-        for(Source item:found)if(item!=null&&AnimeVost.video(item.uri))safe.add(item);
-        return safe;
+        return this==ANILIBERTY?anime.online.resolve(target):anime.videos.anime(this,target);
     }
     void clear(AnimeCatalog anime){
-        switch(this){
-            case ANILIBERTY -> anime.online.clear();
-            case SAMEBAND -> anime.band.clear();
-            case ANIMEVOST -> anime.vost.clear();
-            case TSM -> anime.mir.clear();
-            case ANIMEDIA -> anime.media.clear();
-            case ANIDUB -> anime.dub.clear();
-        }
+        if(this==ANILIBERTY)anime.online.clear();
+        else anime.videos.clear(this);
     }
     static String nextEpisode(StreamTarget current){
         if(current==null||!AnimeCatalog.owns(current.film)||!current.film.series||current.episode<=0)return "";

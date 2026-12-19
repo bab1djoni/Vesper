@@ -1,0 +1,208 @@
+package tv.luch.cinema;
+
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.Assume;
+import org.json.*;
+import org.junit.Test;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.*;
+import static tv.luch.cinema.DirectVideo.*;
+
+public class VideoProvidersTest {
+    static final class Reply extends Process {
+        private final ByteArrayOutputStream sent=new ByteArrayOutputStream();
+        private final String result;
+        Reply(String result){this.result=result;}
+        @Override public OutputStream getOutputStream(){return sent;}
+        @Override public InputStream getInputStream(){return new ByteArrayInputStream((result+"\n").getBytes(UTF_8));}
+        @Override public InputStream getErrorStream(){return new ByteArrayInputStream(new byte[0]);}
+        @Override public void destroy(){}
+        @Override public int waitFor(){return 0;}
+        @Override public int exitValue(){return 0;}
+        JSONObject request(String provider,String mode)throws Exception{
+            String line=sent.toString("UTF-8");
+            assertEquals(line.length()-1,line.indexOf('\n'));
+            JSONObject request=new JSONObject(line);
+            assertEquals("provider",request.getString("op"));
+            assertEquals(provider,request.getString("provider"));
+            assertEquals(mode,request.getString("mode"));
+            assertEquals(VideoHttp.AGENT,request.getString("userAgent"));
+            assertFalse(request.has("origin"));
+            assertFalse(request.has("token"));
+            return request;
+        }
+    }
+
+    private static StreamTarget target(String id,int episode)throws Exception{
+        Film film=new Film(new JSONObject().put("name","Звезда").put("original","Star").put("id",id)
+            .put("year",2026).put("type","series").put("season",2).put("episodes",12)
+            .put("minutes",23).put("shiki",53).put("liberty",85).put("poster","https://example.org/star.jpg"));
+        return StreamTarget.of(film,id+":2:"+episode);
+    }
+
+    private static final String PATH="/s1/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private static final String DUB="https://cdn1.anivids.link/vod2"+PATH+"/fhd.mp4/chunk.m3u8?temporary";
+    private static final String OK="{'streams':[{'provider':'ok','key':'23','height':720,'voice':'Дубляж',"+
+        "'seconds':1430,'channel':'Канал','url':'https://video.okcdn.ru/a.mp4?temporary'}]}";
+    private static String anime(String provider,String url){
+        return "{'streams':[{'provider':'"+provider+"','url':'"+url+"','height':720"+
+            ("anidub".equals(provider)?",'master':'"+PATH+"'":"")+"}]}";
+    }
+
+    @Test public void allStudiosUseTheSameEpisodeContractAndCacheOnlyTheirOwnResult()throws Exception{
+        Queue<Reply> replies=new ArrayDeque<>();
+        VideoProviders videos=new VideoProviders(replies::remove);
+        StreamTarget episode=target("anime-53",3);
+        for(AnimeRoute route:AnimeRoute.values()){
+            String url=switch(route){
+                case SAMEBAND -> "https://sameband.studio/v/anime/a/index.m3u8";
+                case ANIMEVOST -> "https://video.animetop.info/720/245.mp4";
+                case TSM -> "https://nero.studiomir.club/a.m3u8";
+                case ANIMEDIA -> "https://a1.aser.pro/a.m3u8";
+                case ANIDUB -> DUB;
+                default -> "";
+            };
+            if(url.isEmpty())continue;
+            Reply reply=new Reply(anime(route.route,url));
+            replies.add(reply);
+            List<Source> options=videos.anime(route,episode);
+            assertEquals(url,options.get(0).uri);
+            assertEquals("720p",options.get(0).label);
+            assertSame(options,videos.anime(route,episode));
+            JSONObject q=reply.request(route.route,"resolve").getJSONObject("query");
+            assertEquals("anime-53",q.getString("filmId"));
+            assertEquals("Звезда",q.getString("title"));
+            assertEquals("Star",q.getString("original"));
+            assertEquals(2026,q.getInt("year"));
+            assertEquals(2,q.getInt("season"));
+            if(route==AnimeRoute.TSM)assertEquals(2,q.getInt("declaredSeason"));
+            assertEquals(3,q.getInt("episode"));
+            assertEquals(12,q.getInt("episodes"));
+            assertEquals(23,q.getInt("minutes"));
+            assertEquals(53,q.getInt("shiki"));
+            assertEquals(85,q.getInt("liberty"));
+            assertEquals("https://example.org/star.jpg",q.getString("poster"));
+            videos.clear(route);
+            replies.add(new Reply(anime(route.route,url)));
+            assertNotSame(options,videos.anime(route,episode));
+            replies.add(new Reply("{'streams':[]}"));
+            assertTrue(videos.anime(route,target("anime-53",4)).isEmpty());
+            assertTrue(replies.isEmpty());
+        }
+    }
+
+    @Test public void dubRefreshSendsOnlyTheSelectedMasterAndHeight()throws Exception{
+        Source selected=new Source(DUB,"720p",720,-1,PATH);
+        Reply reply=new Reply(anime("anidub",DUB.replace("cdn1","cdn2")));
+        Source fresh=new VideoProviders(()->reply).prepare(selected);
+        assertEquals(DUB.replace("cdn1","cdn2"),fresh.uri);
+        JSONObject request=reply.request("anidub","refresh");
+        assertEquals(PATH,request.getString("master"));
+        assertEquals(720,request.getInt("height"));
+        assertFalse(request.toString().contains("temporary"));
+        for(String bad:new String[]{anime("anidub",DUB).replace("720","480"),anime("anidub",DUB).replace("/s1/","/s2/")}){
+            assertThrows(IOException.class,()->new VideoProviders(()->new Reply(bad)).prepare(selected));
+        }
+    }
+
+    @Test public void mobileForwardsExactPublicationToOwningProviderForRefresh()throws Exception{
+        Reply lookup=new Reply(OK),renew=new Reply(OK.replace("temporary","fresh"));
+        Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(lookup,renew,new Reply(OK.replace("23","24"))));
+        VideoProviders videos=new VideoProviders(replies::remove);
+        StreamTarget target=target("show",7);
+        Option option=videos.direct(Provider.MOBILE,target,null).get(0);
+        assertEquals(7,lookup.request("mobile","resolve").getJSONObject("query").getInt("episode"));
+        assertEquals(Provider.OK,option.provider);
+        assertEquals("OK:23:720",option.identity());
+        assertEquals(1430,option.seconds);
+        assertEquals("Дубляж",option.voice);
+        assertTrue(option.refresh(target,videos).url.endsWith("fresh"));
+        JSONObject request=renew.request("ok","extract");
+        assertFalse(request.toString().contains("temporary"));
+        JSONObject source=request.getJSONObject("source");
+        assertEquals("ok",source.getString("provider"));
+        assertEquals("23",source.getString("key"));
+        assertEquals("Канал",source.getString("channel"));
+        assertEquals("Дубляж",source.getString("voice"));
+        assertEquals(1430,source.getInt("seconds"));
+        assertNull(option.refresh(target,videos));
+    }
+
+    @Test public void malformedAndForeignRepliesAreNotCached()throws Exception{
+        for(String bad:new String[]{"{}","{'streams':[null]}",OK,anime("anidub",DUB.replace("anivids.link","anivids.link.invalid")),
+            anime("anidub",DUB).replace("720","'720'"),anime("anidub",DUB.replace("https:","http:")),
+            anime("anidub",DUB.replace("cdn1","info@cdn1")),anime("anidub",DUB.replace(".m3u8",".mp4"))}){
+            Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(new Reply(bad),new Reply(anime("anidub",DUB))));
+            VideoProviders videos=new VideoProviders(replies::remove);
+            StreamTarget t=target("anime-53",2);
+            IOException error=assertThrows(IOException.class,()->videos.anime(AnimeRoute.ANIDUB,t));
+            assertFalse(error.getMessage().contains("temporary"));
+            assertEquals(DUB,videos.anime(AnimeRoute.ANIDUB,t).get(0).uri);
+        }
+    }
+
+    @Test public void conflictingCardSeasonDoesNotLaunchTheProvider()throws Exception{
+        VideoProviders video=new VideoProviders(()->{throw new AssertionError("Unexpected launch");});
+        StreamTarget t=StreamTarget.of(target("anime-53",2).film,"anime-53:3:2");
+        assertTrue(video.anime(AnimeRoute.ANIMEVOST,t).isEmpty());
+        assertTrue(video.anime(AnimeRoute.TSM,t).isEmpty());
+    }
+
+    @Test public void clearWhileInFlightDoesNotRestoreAnOldResult()throws Exception{
+        CountDownLatch started=new CountDownLatch(1),resume=new CountDownLatch(1);
+        Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(new Reply(anime("anidub",DUB)),new Reply("{'streams':[]}")));
+        VideoProviders videos=new VideoProviders(()->{
+            started.countDown();
+            try{if(!resume.await(3,TimeUnit.SECONDS))throw new IOException();}
+            catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+            return replies.remove();
+        });
+        StreamTarget t=target("anime-53",2);
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        try{
+            Future<List<Source>> first=worker.submit(()->videos.anime(AnimeRoute.ANIDUB,t));
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            videos.clear(AnimeRoute.ANIDUB);
+            resume.countDown();
+            assertEquals(1,first.get(3,TimeUnit.SECONDS).size());
+            assertTrue(videos.anime(AnimeRoute.ANIDUB,t).isEmpty());
+        }finally{resume.countDown();worker.shutdownNow();}
+    }
+
+    @Test public void engineResolvesTwoSameBandEpisodesWithoutPlayback()throws Exception{
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        Assume.assumeTrue(binary!=null&&!binary.isEmpty());
+        List<Process> children=new ArrayList<>();
+        VideoProviders videos=new VideoProviders(()->{
+            Process child=new ProcessBuilder(binary).start();
+            children.add(child);
+            return child;
+        });
+        Film film=new Film("{'id':'anime-63293','name':'Свадьба светлячков','original':'Hotaru no Yomeiri',"+
+            "'year':2026,'type':'series','season':1}");
+        StreamTarget first=StreamTarget.of(film,film.id+":1:1");
+        List<Source> rows=videos.anime(AnimeRoute.SAMEBAND,first);
+        assertFalse(rows.isEmpty());
+        assertSame(rows,videos.anime(AnimeRoute.SAMEBAND,first));
+        StreamTarget second=StreamTarget.of(film,film.id+":1:2");
+        List<Source> next=videos.anime(AnimeRoute.SAMEBAND,second);
+        assertFalse(next.isEmpty());
+        assertFalse(rows.get(0).uri.equals(next.get(0).uri));
+        assertEquals(2,children.size());
+        for(Process process:children)assertTrue(process.waitFor(3,TimeUnit.SECONDS));
+    }
+
+    @Test public void catalogRequestsMetadataOnly()throws Exception{
+        String id="rutube-"+"aF".repeat(16);
+        Reply reply=new Reply("{'films':[{'id':'"+id+"','name':'Кино','year':2020,'type':'movie',"+
+            "'poster':'https://pic.rtbcdn.ru/star.jpg','imdbRating':7.4}]}");
+        Film film=new VideoProviders(()->reply).catalog("Кино (2020)").get(0);
+        assertEquals(id,film.id);
+        assertTrue(film.media.isEmpty());
+        JSONObject query=reply.request("rutube","catalog").getJSONObject("query");
+        assertEquals("Кино",query.getString("title"));
+        assertEquals(2020,query.getInt("year"));
+    }
+}

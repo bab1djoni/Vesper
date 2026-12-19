@@ -27,7 +27,7 @@ final class VideoSearchSession {
             pending++;
             work.add(pool.submit(()->{
                 List<Option> result=null;
-                try{result=provider.resolve(target,new VideoHttp(provider.timeout));}catch(Exception ignored){}
+                try{result=app.videos.direct(provider,target,null);}catch(Exception ignored){}
                 List<Option> rows=result;
                 app.ui.post(()->complete(rows));
             }));

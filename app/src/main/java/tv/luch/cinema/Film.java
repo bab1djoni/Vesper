@@ -138,9 +138,12 @@ final class Film {
 }
 
 final class Source {
-    final String uri,label;
+    final String uri,label,master;
     final int height, file;
-    Source(String u,String text,int quality,int fileIndex){uri=u; label=text; height=quality; file=fileIndex;}
+    Source(String u,String text,int quality,int fileIndex){this(u,text,quality,fileIndex,"");}
+    Source(String u,String text,int quality,int fileIndex,String master){
+        uri=u;label=text;height=quality;file=fileIndex;this.master=master;
+    }
     boolean torrent(){String s=uri.toLowerCase(Locale.ROOT);return s.startsWith("magnet:?")||s.startsWith("torrent+")||s.split("[?#]",2)[0].endsWith(".torrent");}
     static boolean accepts(String uri){
         if(uri==null)return false;

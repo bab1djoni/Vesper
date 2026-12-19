@@ -326,16 +326,15 @@ final class Transport {
         Film film=a.app.byId.get(a.film);
         if(player!=null&&film!=null&&!a.source.uri.isEmpty()&&!a.source.torrent()){
             for(Source alternative:a.animeSources.isEmpty()?film.media:a.animeSources)if(!alternative.torrent()&&alternative.height>0){
+                if(!a.animeSources.isEmpty()){
+                    option(alternative.label,a.currentAnimeOption(alternative),()->a.chooseAnime(alternative));
+                    continue;
+                }
                 option(alternative.label,alternative.uri.equals(a.source.uri),()->{
                     if(a.source.uri.equals(alternative.uri))return;
                     long at=position();
                     a.source=alternative;
-                    if(a.animeSources.isEmpty())a.getIntent().putExtra("source",alternative.uri);
-                    else{
-                        a.getIntent().putExtra("animeHeight",alternative.height);
-                        a.app.prefs.edit().putInt("animeQuality",alternative.height)
-                            .putInt("animeHeight:"+a.id,alternative.height).apply();
-                    }
+                    a.getIntent().putExtra("source",alternative.uri);
                     a.setVideo(MediaItem.fromUri(alternative.uri),at);player.prepare();
                 });
             }
