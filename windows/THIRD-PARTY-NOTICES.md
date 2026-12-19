@@ -18,16 +18,11 @@ Vesper использует следующие сторонние компоне
 
 LibVLCSharp и LibVLC распространяются по лицензии GNU Lesser General Public License версии 2.1 или любой более поздней версии. Исходный код LibVLCSharp доступен по адресу https://code.videolan.org/videolan/LibVLCSharp, исходный код LibVLC и видеоплеера VLC — на https://www.videolan.org/. Пользователь вправе заменить библиотеки LibVLCSharp/LibVLC совместимыми версиями; для этого достаточно заменить соответствующие DLL и папку `libvlc` рядом с `Vesper.exe`.
 
-## Torrent-движок `vesper-engine.exe`
+## Торрент-движок `vesper-engine.exe`
 
-`vesper-engine.exe` собирается из каталога `engine/` этого репозитория и использует:
-
-- Go runtime и стандартную библиотеку — BSD-3-Clause, Copyright 2009 The Go Authors;
-- Rust, Tokio, sha1, tempfile и getrandom для обмена с пирами и кэширования. Условия лицензий приведены в `LICENSE-RUST.txt`.
-- Пакеты `bencode` и `metainfo` из `github.com/anacrolix/torrent` для разбора метаданных. Полный Go-клиент используется только в тестах как локальный сид.
-- `golang.org/x/net`, `golang.org/x/crypto`, `golang.org/x/sys`, `golang.org/x/text`, `golang.org/x/time`, `golang.org/x/sync`, `golang.org/x/exp` — BSD-3-Clause.
-
-Сводный текст лицензий движка и его зависимостей находится в файле `LICENSE-ENGINE.txt` (взят из `app/src/main/assets/licenses/engine.txt`).
+Cargo собирает движок из `engine/torrent`. Список версий зависимостей хранится в `engine/torrent/Cargo.lock`.
+Движок использует Tokio для обмена с пирами, reqwest и rustls для HTTPS, scraper для разбора страниц и serde_json для обмена с приложением.
+Тексты лицензий поставляются в `LICENSE-ENGINE.txt` и `LICENSE-RUST.txt`.
 
 ## Каталоги, постеры и онлайн-источники
 

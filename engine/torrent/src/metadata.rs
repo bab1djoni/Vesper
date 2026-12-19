@@ -9,6 +9,40 @@ pub(crate) struct Metadata<'a> {
     pub hashes: &'a [u8],
 }
 
+// Hash the original bytes of "info". Re-encoding a dictionary changes the
+// swarm ID if its keys arrived in a different order.
+pub(crate) fn public_info(data: &[u8]) -> Result<Option<&[u8]>, ()> {
+    let mut input = data.strip_prefix(b"d").ok_or(())?;
+    let mut budget = 200_000;
+    let mut info = None;
+    while !input.starts_with(b"e") {
+        let key = decode(&mut input, 1, &mut budget)
+            .and_then(|v| v.bytes())
+            .ok_or(())?;
+        let raw = input;
+        let value = decode(&mut input, 1, &mut budget).ok_or(())?;
+        if key == b"info" {
+            if info.is_some() {
+                return Err(());
+            }
+            let Value::Dict(fields) = value else {
+                return Err(());
+            };
+            if fields
+                .iter()
+                .any(|(key, value)| *key == b"private" && !matches!(value, Value::Int(0)))
+            {
+                return Ok(None);
+            }
+            info = Some(&raw[..raw.len() - input.len()]);
+        }
+    }
+    if input != b"e" || info.is_none() {
+        return Err(());
+    }
+    Ok(info)
+}
+
 fn length(value: &Value) -> Option<i64> {
     match value.field(b"length")? {
         Value::Int(n) if *n >= 0 => Some(*n),

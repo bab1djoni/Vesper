@@ -12,4 +12,4 @@
 
 AndroidX, Media3, Guava — Apache License 2.0. Тексты лицензий в assets/licenses.
 
-Встроенный плеер использует Go и anacrolix/torrent (MPL 2.0). Лицензии компонентов собраны в assets/licenses/engine.txt. Для поиска раздач используются JacRed, RuTor, MegaPeer, The Pirate Bay, а для аниме также AniLiberty и SENU. Если указан свой каталог раздач, поисковые запросы идут только в него.
+Торрент-движок Vesper написан на Rust. Лицензии компонентов собраны в assets/licenses/engine.txt. Для поиска раздач используются JacRed, RuTor, MegaPeer, The Pirate Bay, а для аниме также AniLiberty и SENU. Если указан свой каталог раздач, поисковые запросы идут только в него.
