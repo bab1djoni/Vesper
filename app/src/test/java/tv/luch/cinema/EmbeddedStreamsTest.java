@@ -234,6 +234,42 @@ public class EmbeddedStreamsTest {
         }
     }
 
+    @Test public void manualChoiceSendsNativeIndexAndKeepsSession()throws Exception{
+        Stub child=new Stub("{'error':'episode','files':[{'index':8,'name':'B.mkv','size':80},{'index':32,'name':'A.mkv','size':90}]}\n"+PLAY);
+        EmbeddedStreams client=client(child);
+        try{
+            String id=client.play(QUERY,ID,files->{
+                assertEquals(2,files.size());assertEquals("A.mkv",files.get(1).name);
+                return 1;
+            });
+            assertTrue(child.request().getBoolean("allowFileChoice"));
+            assertEquals(32,new JSONObject(child.readCommands()).getInt("fileIndex"));
+            assertNotNull(client.playback(id));
+        }finally{client.cancel();}
+        child.assertStopped();
+    }
+    @Test public void invalidChoiceNeverSendsFileCommand()throws Exception{
+        Stub child=new Stub("{'error':'episode','files':[{'index':4,'name':'B.mkv','size':80}]}\n"+PLAY);
+        assertThrows(IOException.class,()->client(child).play(QUERY,ID,files->9));
+        assertEquals("",child.readCommands());
+        child.assertStopped();
+    }
+    @Test public void backInterruptsPendingFileChoice()throws Exception{
+        Stub child=new Stub("{'error':'episode','files':[{'index':4,'name':'B.mkv','size':80}]}\n");
+        EmbeddedStreams client=client(child);
+        CountDownLatch waiting=new CountDownLatch(1);
+        FutureTask<String> play=new FutureTask<>(()->client.play(QUERY,ID,files->{
+            waiting.countDown();new CountDownLatch(1).await();return 0;
+        }));
+        new Thread(play).start();
+        try{
+            assertTrue(waiting.await(2,TimeUnit.SECONDS));
+            client.cancel();
+            assertTrue(assertThrows(ExecutionException.class,()->play.get(2,TimeUnit.SECONDS)).getCause() instanceof IOException);
+            child.assertStopped();
+        }finally{client.cancel();}
+    }
+
     private static EmbeddedStreams client(Stub child){return new EmbeddedStreams(ORIGIN,()->child);}
     private static InputStream bytes(String value){return new ByteArrayInputStream(value.getBytes(UTF_8));}
     private static InputStream frames(String... blocks)throws IOException{

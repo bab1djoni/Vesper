@@ -136,10 +136,23 @@ final class EmbeddedStreams {
         }
         finally{finish(channel);}
     }
-    String play(RemoteStreams.Query query,String id)throws IOException{
+    interface FilePicker { int choose(List<VideoFile> files)throws InterruptedException; }
+    static final class VideoFile {
+        final int index;
+        final String name;
+        final long size;
+        VideoFile(JSONObject row)throws IOException {
+            index=row.optInt("index",-1);
+            name=row.optString("name","").replaceAll("[\\p{Cntrl}]+"," ").trim();
+            size=row.optLong("size");
+            if(index<0||name.isEmpty()||name.length()>1024||size<=0)throw new IOException(INVALID);
+        }
+    }
+    String play(RemoteStreams.Query query,String id)throws IOException{return play(query,id,null);}
+    String play(RemoteStreams.Query query,String id,FilePicker picker)throws IOException{
         Channel channel=begin();
         try{
-            Object value=channel.start("play",query,id,75000).opt("length");
+            Object value=channel.start("play",query,id,75000,picker).opt("length");
             if(!(value instanceof Number n)||n.longValue()<=0)throw new IOException(INVALID);
             synchronized(this){
                 if(active!=channel)throw cancelled();
@@ -189,6 +202,9 @@ final class EmbeddedStreams {
         private int buffered;
 
         JSONObject start(String op,RemoteStreams.Query query,String id,int timeoutMs)throws IOException{
+            return start(op,query,id,timeoutMs,null);
+        }
+        JSONObject start(String op,RemoteStreams.Query query,String id,int timeoutMs,FilePicker picker)throws IOException{
             JSONObject reply=call(()->{
                 Process process=launcher.start();
                 synchronized(this){if(!stopped)child=process;}
@@ -198,16 +214,35 @@ final class EmbeddedStreams {
                 JSONObject request=new JSONObject().put("op",op).put("origin",origin)
                         .put("query",query==null?new JSONObject():query.localJson()).put("id",id);
                 if("play".equals(op))request.put("selection",selection(origin,query,id));
+                if(picker!=null)request.put("allowFileChoice",true);
                 writeLine(request.toString());
-                ByteArrayOutputStream line=new ByteArrayOutputStream();
-                for(int b;(b=input.readUnsignedByte())!='\n';){
-                    if(line.size()>=256*1024)throw new IOException();
-                    line.write(b);
-                }
-                return new JSONObject(new String(line.toByteArray(),UTF_8));
+                return readReply();
             },timeoutMs);
+            if(picker!=null&&"episode".equals(reply.optString("error"))&&reply.optJSONArray("files")!=null){
+                org.json.JSONArray rows=reply.optJSONArray("files");
+                if(rows.length()==0||rows.length()>2048)throw new IOException(INVALID);
+                List<VideoFile> choices=new java.util.ArrayList<>();
+                for(int i=0;i<rows.length();i++){
+                    if(rows.optJSONObject(i)==null)throw new IOException(INVALID);
+                    choices.add(new VideoFile(rows.optJSONObject(i)));
+                }
+                int slot=call(()->picker.choose(choices),170000);
+                if(slot<0||slot>=choices.size())throw cancelled();
+                reply=call(()->{
+                    writeLine(new JSONObject().put("fileIndex",choices.get(slot).index).toString());
+                    return readReply();
+                },75000);
+            }
             if(reply.has("error"))throw error(reply.optString("error"));
             return reply;
+        }
+        private JSONObject readReply()throws Exception {
+            ByteArrayOutputStream line=new ByteArrayOutputStream();
+            for(int b;(b=input.readUnsignedByte())!='\n';){
+                if(line.size()>=256*1024)throw new IOException();
+                line.write(b);
+            }
+            return new JSONObject(new String(line.toByteArray(),UTF_8));
         }
         private void writeLine(String line)throws IOException{
             output.write((line+"\n").getBytes(UTF_8));

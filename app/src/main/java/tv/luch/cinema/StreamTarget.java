@@ -23,10 +23,7 @@ final class StreamTarget {
     String title(){
         return episode==0?film.name:film.name+" · Сезон "+season+", серия "+episode;
     }
-    String cinemaUrl(){
-        if(episode==0)return film.web;
-        return film.web.isEmpty()?"":film.web.replaceFirst("/season-[0-9]+$","")+"/season-"+season;
-    }
+    String playerAddress(){return CinemaWeb.playerAddress(film.web,season,episode);}
     RemoteStreams.Query query(){
         boolean chiq="CHiQ".equalsIgnoreCase(android.os.Build.BRAND)&&"AI PONT".equalsIgnoreCase(android.os.Build.MODEL);
         boolean anime=AnimeCatalog.owns(film);

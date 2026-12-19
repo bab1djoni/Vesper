@@ -7,8 +7,8 @@ import android.text.Spanned;
 import android.text.style.RelativeSizeSpan;
 import android.widget.TextView;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
+import java.util.concurrent.Future;
 import static tv.luch.cinema.Stage.*;
 import static tv.luch.cinema.DirectVideo.*;
 
@@ -17,7 +17,8 @@ final class StreamMenu {
     private static final String JACRED="https://jac.red";
     private static final String NOTICE="Сайты поиска увидят название и ваш IP. При просмотре ваш IP виден участникам раздачи. VPN не используется. Встроенный режим включается только по вашему выбору.";
     private final Main a;
-    private Main.Panel owner;
+    private Main.Panel owner,animePanel;
+    private final Map<AnimeRoute,Future<List<Source>>> checks=new EnumMap<>(AnimeRoute.class);
     private Main.Panel videoOwner;
     private Main.Panel choicesPanel;
     private Main.Panel sourcePanel;
@@ -40,20 +41,29 @@ final class StreamMenu {
         if(target==null){a.message("Выберите сезон и серию ещё раз");return;}
         Film f=target.film;
         Main.Panel p=a.panel("Выберите источник",target.title());
+        preload(p,target);
         Runnable torrents=()->row(p,"Торренты","Русская озвучка · HD и 4K",RIGHT,()->search(target));
         if(AnimeCatalog.owns(f)){
             // Torrents are the primary way to find SENU and Студия МИР voiceovers.
             // The local P2P engine is still enabled only by an explicit user action.
             row(p,"Торренты","Выбор озвучки и качества",RIGHT,()->search(target));
+            animePanel=p;
             for(AnimeRoute route:AnimeRoute.values()){
                 if(!route.available(f))continue;
-                String detail=switch(route){
-                    case ANILIBERTY -> AnimeCatalog.value(f,"liberty")>0?"Русская озвучка · выберите качество":"Проверить онлайн · русская озвучка";
-                    case SAMEBAND -> "SameBand · проверить русский дубляж";
-                    case ANIMEVOST -> "Проверить онлайн · русская озвучка";
-                    case TSM -> "Смотреть онлайн без торрентов";
-                };
-                row(p,route.menu,detail,PLAY,()->online(target,route));
+                TextView button=row(p,route.menu,"Проверяем выпуск…",PLAY,()->online(target,route));
+                checks.put(route,a.app.io.submit(()->{
+                    String message;
+                    List<Source> found=null;
+                    try{
+                        found=route.resolve(a.app.anime,target);
+                        List<String> sizes=new ArrayList<>();
+                        if(found!=null)for(Source item:found)sizes.add(item.height+"p");
+                        message=sizes.isEmpty()?"Нет этого выпуска":Film.join(sizes,"  ·  ");
+                    }catch(Exception e){message="Нет ответа · ОК для повтора";}
+                    String detail=message;
+                    a.app.ui.post(()->{if(p.active())rowText(button,route.menu,detail);});
+                    return found;
+                }));
             }
             return;
         }
@@ -63,7 +73,7 @@ final class StreamMenu {
         session.changed=this::updateStatus;
         if(!f.web.isEmpty()){
             row(p,"Плеер сайта","Кино · управление с пульта",PLAY,
-                ()->a.launchCinema(f,target.cinemaUrl(),target.episode,false));
+                ()->a.launchCinema(target));
         }else{
             row(p,"Мой источник","Ссылка или подключённый сервис",PLAY,()->{
                 a.pop();
@@ -79,9 +89,50 @@ final class StreamMenu {
             if(session!=null)session.cancel();
             a.app.video=session=new VideoSearchSession(t);
             session.start(a.app);
-            if(videoOwner==null||!videoOwner.active())videoOwner=owner;
         }
+        if(videoOwner==null||!videoOwner.active())videoOwner=owner;
         return session;
+    }
+    void returnedFromVideo(){
+        if(videoOwner==null&&a.app.video!=null){
+            a.app.video.cancel();
+            a.app.video=null;
+        }
+    }
+    private void launchDirect(StreamTarget target,Option item){
+        a.app.remember(target.film);
+        a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
+            .putExtra("key",target.key).putExtra("name",target.title()).putExtra("source",item.url)
+            .putExtra("route","direct").putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label())
+            .putExtra("hls",item.provider==Provider.RUTUBE||item.provider==Provider.MOSFILM),13);
+    }
+    void continueDirect(StreamTarget target){
+        String preference=a.app.prefs.getString("directPick:"+target.key,"");
+        String identity=a.app.prefs.getString("directId:"+target.key,"");
+        if(preference.isEmpty()){providers(target);return;}
+        Main.Panel progress=a.panel("Продолжить просмотр","Ищем прежнюю озвучку и качество…");
+        VideoSearchSession session=prepare(progress,target,false);
+        progress.reloadOnReturn=false;
+        Runnable choose=()->{
+            session.changed=null;
+            if(videoOwner==progress)videoOwner=null;
+            a.pop();
+            providers(target);
+        };
+        progress.item("Выбрать другой вариант",RIGHT,choose);
+        session.changed=()->{
+            if(!top(progress)||a.stopped())return;
+            Option match=session.resume(identity,preference);
+            if(match!=null){
+                session.changed=null;
+                // Keep the search alive for the player's track menu, without leaving
+                // an intermediate screen between playback and the original card.
+                if(videoOwner==progress)videoOwner=null;
+                a.pop();
+                launchDirect(target,match);
+            }else if(session.pending==0)choose.run();
+        };
+        session.changed.run();
     }
     void providers(StreamTarget target){
         Main.Panel p=a.panel("Провайдеры",target.title());
@@ -89,16 +140,14 @@ final class StreamMenu {
         class Choices {
             Provider filter;
             boolean expanded;
+            String voice;
+            int height;
             void play(Option item){
                 if(!session.fresh(target.key)){
                     a.message("Обновляем список. Выберите вариант ещё раз.");
                     show(true);return;
                 }
-                a.app.remember(target.film);
-                a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
-                    .putExtra("key",target.key).putExtra("name",target.title()).putExtra("source",item.url)
-                    .putExtra("route","direct").putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label())
-                    .putExtra("hls",item.provider==Provider.RUTUBE||item.provider==Provider.MOSFILM),13);
+                launchDirect(target,item);
             }
             VideoSearchSession session;
             void show(boolean refresh){
@@ -119,9 +168,17 @@ final class StreamMenu {
                 java.util.Set<Provider> available=new java.util.LinkedHashSet<>();
                 for(Option option:session.options)available.add(option.provider);
                 if(filter!=null&&!available.contains(filter))filter=null;
-                Option best=session.preferred(a.app.quality(),filter);
+                Set<String> voices=new LinkedHashSet<>();
+                SortedSet<Integer> levels=new TreeSet<>(Collections.reverseOrder());
+                for(Option option:session.options){
+                    if(filter!=null&&filter!=option.provider)continue;
+                    voices.add(option.voice);
+                    if(voice==null||voice.equals(option.voice))levels.add(option.height);
+                }
                 List<Option> visible=new ArrayList<>();
-                for(Option item:session.options)if(filter==null||item.provider==filter)visible.add(item);
+                for(Option item:session.options)if((filter==null||item.provider==filter)
+                    &&(voice==null||voice.equals(item.voice))&&(height==0||height==item.height))visible.add(item);
+                Option best=session.preferred(a.app.quality(),filter,visible);
                 boolean grouped=visible.size()>3;
                 TextView selected=null;
                 if(grouped){
@@ -140,6 +197,26 @@ final class StreamMenu {
                         }
                     }).setTag("filter");
                 }
+                if(voices.size()>1||voice!=null){
+                    p.item(voice==null?"Все озвучки":voice.isEmpty()?"Без названия":voice,TUNE,()->{
+                        Main.Panel pick=a.panel("Озвучка",target.title());
+                        pick.item("Все озвучки",voice==null?CHECK:null,()->setVoice(null));
+                        for(String v:voices){
+                            TextView button=pick.item(v.isEmpty()?"Без названия":v,v.equals(voice)?CHECK:null,()->setVoice(v));
+                            if(v.equals(voice))a.focus(button);
+                        }
+                    }).setTag("voice");
+                }
+                if(levels.size()>1||height!=0){
+                    p.item(height==0?"Любое качество":height+"p",TUNE,()->{
+                        Main.Panel pick=a.panel("Качество",target.title());
+                        pick.item("Любое качество",height==0?CHECK:null,()->setHeight(0));
+                        for(int h:levels){
+                            TextView button=pick.item(h+"p",h==height?CHECK:null,()->setHeight(h));
+                            if(h==height)a.focus(button);
+                        }
+                    }).setTag("height");
+                }
                 if(grouped){
                     p.item(expanded?"Свернуть варианты":"Все варианты · "+visible.size(),TUNE,()->{
                         expanded=!expanded;render(false);
@@ -150,7 +227,8 @@ final class StreamMenu {
                     for(Option item:visible){
                         String voice=item.voice.isEmpty()?"Без указания озвучки":item.voice;
                         String group=voice+" · ~"+item.tier()+"p";
-                        groups.computeIfAbsent(group,k->new ArrayList<>()).add(item);
+                        if(!groups.containsKey(group))groups.put(group,new ArrayList<>());
+                        groups.get(group).add(item);
                     }
                     for(var entry:groups.entrySet()){
                         List<Option> items=entry.getValue();
@@ -177,7 +255,11 @@ final class StreamMenu {
                 else if(p.list.getChildCount()==0)a.focus(p.back);
             }
             void select(Provider provider){
-                expanded=false;filter=provider;a.pop();render(true);
+                filter=provider;setVoice(null);
+            }
+            void setVoice(String value){voice=value;setHeight(0);}
+            void setHeight(int value){
+                height=value;expanded=false;a.pop();render(true);
             }
         }
         Choices choices=new Choices();
@@ -191,9 +273,13 @@ final class StreamMenu {
         p.reload=()->{
             p.clear();a.focus(p.back);
             p.subtitle.setText("Проверяем выпуск и качество…");
+            Future<List<Source>> current=checks.get(route);
+            Future<List<Source>> running=current!=null&&!current.isDone()?current:null;
             a.app.io.execute(()->{
                 List<Source> found=null;
-                try{found=route.resolve(a.app.anime,target);}catch(Exception ignored){}
+                try{
+                    found=running==null?route.resolve(a.app.anime,target):running.get();
+                }catch(Exception ignored){}
                 List<Source> options=found;
                 a.app.ui.post(()->{
                     if(!top(p))return;
@@ -207,7 +293,7 @@ final class StreamMenu {
                         return;
                     }
                     p.subtitle.setText(target.title()+" · Русская озвучка");
-                    int saved=a.app.prefs.getInt("animeQuality",a.app.quality());
+                    int saved=a.app.prefs.getInt("animeHeight:"+target.key,a.app.prefs.getInt("animeQuality",a.app.quality()));
                     TextView first=null,selected=null;
                     for(Source item:options){
                         TextView quality=p.item(item.label,item.height==saved?CHECK:PLAY,()->playAnime(target,item.height,route));
@@ -222,7 +308,7 @@ final class StreamMenu {
     }
     void playAnime(StreamTarget t,int height,AnimeRoute route){
         a.app.remember(t.film);a.app.persist(t.film);
-        a.app.prefs.edit().putInt("animeQuality",height).apply();
+        a.app.prefs.edit().putInt("animeQuality",height).putInt("animeHeight:"+t.key,height).apply();
         a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",t.film.id)
             .putExtra("key",t.key).putExtra("name",t.title()).putExtra("source","")
             .putExtra("route",route.route).putExtra("animeHeight",height),13);
@@ -242,7 +328,7 @@ final class StreamMenu {
         if(target==null)return false;
         String release=a.app.streamPick(target.key);
         if(release.isEmpty())return false;
-        watch(target,release,a.app.streamsHistory.getString("studio:"+target.key+":"+release,""));
+        watch(target,release,a.app.streamsHistory.getString("studio:"+target.key+":"+release,""),true);
         return true;
     }
     private void selectRelease(StreamTarget target,RemoteStreams.Result row){
@@ -251,12 +337,13 @@ final class StreamMenu {
         for(String name:row.studios)p.item(name,PLAY,()->watch(target,row.id,AnimeVoices.track(row,name)));
         p.item("Первая русская дорожка",PLAY,()->watch(target,row.id,""));
     }
-    private void watch(StreamTarget target,String release,String studio){
+    private void watch(StreamTarget target,String release,String studio){watch(target,release,studio,false);}
+    private void watch(StreamTarget target,String release,String studio,boolean resume){
         a.app.remember(target.film);
         a.app.persist(target.film);
         a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
             .putExtra("key",target.key).putExtra("name",target.title())
-            .putExtra("route","remote").putExtra("release",release).putExtra("studio",studio),15);
+            .putExtra("route","remote").putExtra("release",release).putExtra("studio",studio).putExtra("resumeFile",resume),15);
     }
     private TextView row(Main.Panel p,String headline,String detail,String icon,Runnable action){
         TextView t=p.item(headline,icon,action);
@@ -274,6 +361,12 @@ final class StreamMenu {
         return p.active()&&a.panels.get(a.panels.size()-1)==p;
     }
     void onPop(Main.Panel p){
+        if(animePanel==p){
+            for(Future<?> job:checks.values())job.cancel(true);
+            checks.clear();animePanel=null;
+        }
+        if(warm!=null&&warm.owner==p)clearWarm();
+        if(warm!=null&&warm.waiter==p)warm.waiter=null;
         if(owner==p)cancel();
         if(p==sourcePanel){sourcePanel=null;providerButton=null;}
         if(p==choicesPanel){
@@ -292,6 +385,8 @@ final class StreamMenu {
     }
     void stop(){
         Main.Panel p=owner;
+        if(warm!=null&&warm.waiter!=null)p=warm.waiter;
+        clearWarm();
         cancel();
         if(connecting!=null)connecting.dismiss();
         if(p!=null&&top(p)&&p.list.getChildCount()==0){
@@ -299,13 +394,72 @@ final class StreamMenu {
             if(p.reload!=null)p.item("Повторить поиск",AGAIN,p.reload);
         }
     }
-    private void search(StreamTarget target){
+    // A single, short-lived lookup. Only search after the user configured torrents.
+    private Lookup warm;
+    private void clearWarm(){
+        if(warm==null)return;
+        if(warm.client!=null)warm.client.cancel();
+        if(warm.task!=null)warm.task.cancel(true);
+        warm=null;
+    }
+    void preload(Main.Panel panel,StreamTarget target){
+        if(target==null||!a.app.prefs.getBoolean("preloadTorrents",true))return;
+        if(warm!=null&&warm.fresh(target.key))return;
+        clearWarm();
+        warm=new Lookup(panel,target);
+        warm.start();
+    }
+    private final class Lookup {
+        final Main.Panel owner;
+        final StreamTarget target;
+        final long created=System.nanoTime();
+        Main.Panel waiter;
+        RemoteStreams client;
+        Future<?> task;
+        List<RemoteStreams.Result> rows;
+        Lookup(Main.Panel owner,StreamTarget target){this.owner=owner;this.target=target;}
+        boolean fresh(String key){
+            return owner.active()&&target.key.equals(key)&&System.nanoTime()-created<90000000000L;
+        }
+        void start(){
+            task=a.app.io.submit(()->{
+                RemoteStreams.Config cfg=RemoteStreams.load(a.getApplicationContext());
+                a.app.ui.post(()->{
+                    if(warm!=this)return;
+                    if(cfg==null){finish(null);return;}
+                    client=new RemoteStreams(cfg);
+                    task=a.app.io.submit(()->{
+                        try{
+                            List<RemoteStreams.Result> result=client.search(target.query());
+                            a.app.ui.post(()->finish(result));
+                        }catch(IOException e){a.app.ui.post(()->finish(null));}
+                    });
+                });
+            });
+        }
+        void finish(List<RemoteStreams.Result> result){
+            if(warm!=this)return;
+            rows=result;
+            if(rows==null)warm=null;
+            if(waiter!=null&&top(waiter)){
+                if(rows==null)waiter.reload.run();
+                else show(waiter,target,generation,rows,null,client.sourceSummary());
+            }
+        }
+    }
+    void search(StreamTarget target){
         Main.Panel p=a.panel("Торренты",target.title());
         p.reload=()->{
             if(!top(p)||owner==p)return;
             cancel();
             p.clear();a.focus(p.back);
             p.subtitle.setText("Ищем раздачи с русской озвучкой…");
+            if(warm!=null&&warm.fresh(target.key)&&warm.waiter==null){
+                warm.waiter=p;
+                if(warm.rows!=null)warm.finish(warm.rows);
+                return;
+            }
+            clearWarm();
             owner=p;
             int run=generation;
             a.app.io.execute(()->{
@@ -347,19 +501,56 @@ final class StreamMenu {
             p.item("Настройки торрентов",TUNE,()->settings(p));
             return;
         }
-        if(AnimeCatalog.owns(target.film)){
-            List<AnimeVoices.Group> groups=AnimeVoices.groups(results);
-            if(!groups.isEmpty()){
-                p.headline.setText("Выберите озвучку");
-                p.subtitle.setText(summary+target.title());
-                for(AnimeVoices.Group group:groups)row(p,group.name,group.hint(),RIGHT,()->
-                    releaseList(a.panel(group.name,target.title()),target,group.releases,"",group.name));
-                row(p,"Все русские озвучки","Включая русские дорожки без названия студии",RIGHT,()->
-                    releaseList(a.panel("Все русские озвучки",target.title()),target,results,"",""));
-                return;
+        class Filters {
+            int height;
+            String voice="";
+            boolean hideEmpty=a.app.prefs.getBoolean("hideEmptySeeds",false);
+            void render(){
+                p.clear();
+                List<RemoteStreams.Result> rows=filterResults(results,hideEmpty,height);
+                List<AnimeVoices.Group> groups=AnimeVoices.groups(rows);
+                Set<Integer> levels=new TreeSet<>(Collections.reverseOrder());
+                for(RemoteStreams.Result r:results)if(r.height>0)levels.add(r.height);
+                p.item("Скрыть без сидов",hideEmpty?CHECK:PLUS,()->{
+                    hideEmpty=!hideEmpty;voice="";
+                    a.app.prefs.edit().putBoolean("hideEmptySeeds",hideEmpty).apply();
+                    render();a.focus(p.list.getChildAt(0));
+                });
+                if(!levels.isEmpty())p.item(height==0?"Любое качество":height+"p",TUNE,()->{
+                    Main.Panel pick=a.panel("Качество",target.title());
+                    pick.item("Любое качество",height==0?CHECK:null,()->level(0));
+                    for(int h:levels){
+                        TextView option=pick.item(h+"p",height==h?CHECK:null,()->level(h));
+                        if(height==h)a.focus(option);
+                    }
+                });
+                if(!groups.isEmpty()){
+                    p.item(voice.isEmpty()?"Все озвучки":voice,TUNE,()->{
+                        Main.Panel pick=a.panel("Озвучка",target.title());
+                        pick.item("Все русские озвучки",voice.isEmpty()?CHECK:null,()->studio(""));
+                        for(AnimeVoices.Group group:groups){
+                            TextView option=row(pick,group.name,group.hint(),voice.equals(group.name)?CHECK:RIGHT,()->studio(group.name));
+                            if(voice.equals(group.name))a.focus(option);
+                        }
+                    });
+                    for(AnimeVoices.Group group:groups)if(voice.equals(group.name))rows=group.releases;
+                }
+                int first=p.list.getChildCount();
+                releaseList(p,target,rows,summary,voice);
+                if(rows.isEmpty())p.subtitle.setText("Нет раздач по этим условиям. Измените фильтры.");
+                else if(p.list.getChildAt(0).hasFocus())a.focus(p.list.getChildAt(first));
+                p.item("Обновить список",AGAIN,p.reload);
             }
+            void level(int h){a.pop();height=h;voice="";render();}
+            void studio(String v){a.pop();voice=v;render();}
         }
-        releaseList(p,target,results,summary,"");
+        new Filters().render();
+    }
+    static List<RemoteStreams.Result> filterResults(List<RemoteStreams.Result> results,boolean hideEmpty,int height){
+        List<RemoteStreams.Result> visible=new ArrayList<>();
+        for(RemoteStreams.Result r:results)
+            if((!hideEmpty||r.seeds!=0)&&(height==0||r.height==height))visible.add(r);
+        return visible;
     }
     private void releaseList(Main.Panel p,StreamTarget target,List<RemoteStreams.Result> results,String summary,String voice){
         p.subtitle.setText(summary+target.title());
@@ -386,6 +577,7 @@ final class StreamMenu {
     }
 
     void settings(Main.Panel search){
+        clearWarm();
         Main.Panel p=a.panel("Торренты","Проверяем настройки…");
         p.reload=()->{
             p.clear();

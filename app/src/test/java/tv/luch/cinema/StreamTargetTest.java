@@ -9,10 +9,23 @@ public class StreamTargetTest {
         for(String invalid:new String[]{null,"show","show:0:1","show:2","show:1:0","show:1:2:file:1","show2:1:2"})
             assertNull(StreamTarget.of(f,invalid));
         StreamTarget item=StreamTarget.of(f,"show:2:7");
-        assertEquals("https://w1."+CatalogContract.WEB+".im/tvseries/river/season-2",item.cinemaUrl());
+        assertEquals("https://w1."+CatalogContract.WEB+".im/tvseries/river/season-2/episode-7",item.playerAddress());
         RemoteStreams.Query q=item.query();
         assertEquals(2,q.season);assertEquals(7,q.episode);
         assertEquals("The River",q.original);assertEquals("Река",q.title);assertEquals(2024,q.year);
+    }
+    @Test public void desktopPlayerPages() throws Exception {
+        String show="/tvseries/sverhestestvennoe-2005";
+        Film film=new Film("{'id':'show','type':'series','name':'Сверхъестественное','web':'"+CinemaWeb.BASE+show+"'}");
+        assertEquals(CinemaWeb.PLAYER_ORIGIN+show+"/season-1/episode-1",StreamTarget.of(film,"show:1:1").playerAddress());
+        assertEquals(CinemaWeb.PLAYER_ORIGIN+"/movies/river",CinemaWeb.playerAddress(CinemaWeb.BASE+"/movies/river",0,0));
+        for(String invalid:new String[]{null,"https://other.invalid"+show,CinemaWeb.BASE+show+"?x=1",
+            CinemaWeb.BASE+show+"#2",CinemaWeb.BASE+"/tvseries/embed/a",CinemaWeb.BASE+"/movies/river",
+            CinemaWeb.BASE+show+"/season-1/episode-1",CinemaWeb.BASE+show+"/season-0"})
+            assertEquals("",CinemaWeb.playerAddress(invalid,1,1));
+        for(int[] pair:new int[][]{{0,0},{1,0},{0,1},{1000,1},{1,100000},{-1,2}})
+            assertEquals("",CinemaWeb.playerAddress(film.web,pair[0],pair[1]));
+        assertFalse(PublishedVideo.validPage(film.web));
     }
     @Test public void movieKeysAndOldCatalog() throws Exception {
         Film f=new Film("{'id':'movie','name':'Река','media':[{'url':'https://example.org/a.mp4','torrent':'https://example.org/a.torrent'},{'url':'magnet:?xt=urn:btih:1'}]}");

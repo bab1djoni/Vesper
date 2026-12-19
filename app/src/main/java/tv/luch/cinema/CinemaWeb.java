@@ -40,6 +40,18 @@ final class CinemaWeb {
         String title=titlePage(url);
         return title.isEmpty()?"":PLAYER_ORIGIN+title.substring(BASE.length());
     }
+    // The catalog lists seasons. The desktop player opens an individual episode, even for episode 1.
+    static String playerAddress(String card,int season,int episode){
+        if(!allowed(card)||card.length()>512)return "";
+        URI uri=URI.create(card);
+        if(uri.getRawQuery()!=null||uri.getRawFragment()!=null)return "";
+        String path=uri.getRawPath();
+        if(season==0&&episode==0)
+            return path.matches("/movies/[a-zA-Z0-9_-]+")?PLAYER_ORIGIN+path:"";
+        if(season<1||season>999||episode<1||episode>99999||
+            !path.matches("/tvseries/[a-zA-Z0-9_-]+(/season-[1-9][0-9]{0,2})?"))return "";
+        return modern(card)+"/season-"+season+"/episode-"+episode;
+    }
     static String original(Film film){
         try{
             String title=new JSONObject(film.json).optString("original","").trim();
@@ -152,6 +164,7 @@ final class CinemaWeb {
     static Film parseDetail(Film f,String html)throws Exception{
         Document doc=Jsoup.parse(html,f.web);
         JSONObject obj=new JSONObject(f.json);
+        obj.put("stills",StillGallery.cinema(doc));
         String embed=doc.select("link[itemprop=embedUrl]").attr("abs:href");
         String photo=doc.select("video[poster]").attr("abs:poster");
         if(allowed(embed))obj.put("embed",embed);
