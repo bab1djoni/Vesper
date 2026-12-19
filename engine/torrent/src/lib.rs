@@ -7,6 +7,7 @@ mod discovery;
 mod metadata;
 mod peer;
 mod protocol;
+mod providers;
 mod stream;
 mod window;
 
