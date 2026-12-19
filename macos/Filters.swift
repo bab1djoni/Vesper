@@ -22,6 +22,7 @@ struct FilterPanel:View {
     let list:[Film]
     @State var draft:Criteria
     let apply:(Criteria)->Void
+    let close:()->Void
     @State private var section=0
     @State private var yearStart=""
     @State private var yearEnd=""
@@ -44,6 +45,13 @@ struct FilterPanel:View {
         TextField(hint,text:text).textFieldStyle(.plain).monospacedDigit().frame(width:54).padding(9)
             .background(Color.dusk,in:.rect(cornerRadius:8))
             .onChange(of:text.wrappedValue){ text.wrappedValue=String(text.wrappedValue.filter(\.isNumber).prefix(4)) }
+    }
+    func commit() {
+        guard !invalid else {return}
+        var current = draft
+        current.start=Int(yearStart) ?? 0
+        current.end=Int(yearEnd) ?? 0
+        apply(current)
     }
     var invalid:Bool {
         let a=Int(yearStart) ?? 0,b=Int(yearEnd) ?? 0
@@ -93,11 +101,14 @@ struct FilterPanel:View {
             HStack {
                 Switcher(title:"Скрыть просмотренное",on:$draft.fresh)
                 Spacer()
-                Button("Сбросить"){apply(Criteria())}.buttonStyle(ActionStyle())
-                Button("Применить"){draft.start=Int(yearStart) ?? 0;draft.end=Int(yearEnd) ?? 0;apply(draft)}
+                Button("Сбросить"){draft=Criteria();yearStart="";yearEnd="";apply(draft)}.buttonStyle(ActionStyle())
+                Button("Готово"){commit();close()}
                     .buttonStyle(ActionStyle(primary:true)).disabled(invalid)
             }
         }.padding(20).background(Color.panel,in:.rect(cornerRadius:16))
+        .onChange(of:draft){commit()}
+        .onChange(of:yearStart){commit()}
+        .onChange(of:yearEnd){commit()}
         .onAppear {yearStart=draft.start>0 ? String(draft.start):"";yearEnd=draft.end>0 ? String(draft.end):""}
     }
 }

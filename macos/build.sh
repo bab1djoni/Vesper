@@ -13,6 +13,7 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+bash vlckit.sh
 bash engine.sh
 bash sources.sh
 bash swift.sh Catalog.swift Tests.swift -o "$work/catalog-tests"
