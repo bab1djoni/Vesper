@@ -1094,7 +1094,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
         UpdateLocalFavorites();
         _continueItems.Clear();
-        foreach (var entry in StateStore.GetProgressEntries().DistinctBy(p => p.Film!.Id).Take(8))
+        foreach (var entry in StateStore.History().DistinctBy(p => p.Film!.Id).Where(p => p.DurationMs > 0).Take(8))
             _continueItems.Add(new ContinueItemVm(entry));
 
         var hasItems = _continueItems.Count > 0;
@@ -4096,7 +4096,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
-        if (key is Key.Escape or Key.BrowserBack)
+        if (key == Key.J && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            _downloadManager.Show();
+            e.Handled = true;
+            return;
+        }
+
+        if (key is Key.Escape or Key.BrowserBack ||
+            (key == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt && DetailOverlay.IsVisible))
         {
             if (DetailOverlay.Visibility == Visibility.Visible)
             {

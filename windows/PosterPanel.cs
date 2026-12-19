@@ -9,6 +9,9 @@ namespace Vesper;
 // Preserve its pixel offset and materialize only the rows around its viewport.
 public sealed class PosterPanel : VirtualizingPanel
 {
+    public double TileWidth { get; set; }
+    public double TileHeight { get; set; }
+    private double WidthPerItem => TileWidth > 0 ? TileWidth : (Window.GetWindow(this) as MainWindow)?.CardWidth ?? 200;
     private ScrollViewer? scroll;
     private double pitch, top = double.NaN;
     private int columns, first;
@@ -58,10 +61,10 @@ public sealed class PosterPanel : VirtualizingPanel
     {
         var owner = ItemsControl.GetItemsOwner(this);
         if (owner == null || owner.Items.Count == 0) return default;
-        var width = (Window.GetWindow(this) as MainWindow)?.CardWidth ?? 200;
+        var width = WidthPerItem;
         var available = double.IsFinite(size.Width) ? size.Width : width;
         columns = Math.Max(1, (int)(available / width));
-        pitch = Math.Round((width - 18) * 1.5) + 104;
+        pitch = TileHeight > 0 ? TileHeight : Math.Round((width - 18) * 1.5) + 104;
         var count = owner.Items.Count;
         var start = double.IsNaN(top) ? 0 : Math.Max(0, top);
         var height = Math.Max(600, scroll?.ViewportHeight ?? 0);
@@ -98,7 +101,7 @@ public sealed class PosterPanel : VirtualizingPanel
     protected override Size ArrangeOverride(Size size)
     {
         if (columns == 0) return size;
-        var width = (Window.GetWindow(this) as MainWindow)?.CardWidth ?? 200;
+        var width = WidthPerItem;
         for (int i = 0; i < InternalChildren.Count; i++)
         {
             int index = first + i;

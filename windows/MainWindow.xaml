@@ -16,7 +16,7 @@
         Loaded="Window_Loaded"
         Closing="Window_Closing"
         SizeChanged="Window_SizeChanged"
-        PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewKeyDown="Window_PreviewKeyDown" PreviewMouseDown="Window_PreviewMouseDown"
         PreviewTextInput="Window_PreviewTextInput">
 
     <Window.Resources>
@@ -653,7 +653,7 @@
                                 </Grid>
                                 <ItemsControl x:Name="HistoryList" Visibility="Collapsed" ItemTemplate="{Binding ItemTemplate, ElementName=ContinueList}">
                                     <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                        <ItemsPanelTemplate><local:PosterPanel TileWidth="288" TileHeight="248" /></ItemsPanelTemplate>
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
                                 <ItemsControl x:Name="CatalogGrid" ItemContainerStyle="{StaticResource PosterItemContainerStyle}"
@@ -870,8 +870,16 @@
         </Grid>
 
         <!-- Карточка фильма: полноценная страница внутри главного окна -->
-        <Grid x:Name="DetailOverlay" Grid.ColumnSpan="2" Panel.ZIndex="10" Visibility="Collapsed"
+        <Grid x:Name="DetailOverlay" PreviewTouchDown="DetailTouchDown" PreviewTouchMove="DetailTouchMove"
+              PreviewTouchUp="DetailTouchUp" LostTouchCapture="DetailLostCapture" Grid.ColumnSpan="2" Panel.ZIndex="10" Visibility="Collapsed"
               Background="{DynamicResource InkBrush}">
+            <Border x:Name="BackPreview" Width="48" Height="48" CornerRadius="24"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"
+                    Background="{DynamicResource AccentBrush}" Panel.ZIndex="1" IsHitTestVisible="False">
+                <Border.RenderTransform><TranslateTransform x:Name="BackOffset" /></Border.RenderTransform>
+                <TextBlock Text="←" Foreground="{DynamicResource InkBrush}" FontSize="26"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
             <Border x:Name="DetailCard" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                     Background="{DynamicResource InkBrush}" BorderThickness="0" SnapsToDevicePixels="True">
                 <Grid>
@@ -883,7 +891,7 @@
                             BorderBrush="{StaticResource HairlineBrush}" BorderThickness="0,0,0,1" Height="58">
                         <Button x:Name="DetailCloseButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
                                 VerticalAlignment="Center" Height="38" Padding="16,0" MinWidth="112" Margin="28,0,0,0"
-                                Click="DetailClose_Click" ToolTip="Назад (Esc)"
+                                Click="DetailClose_Click" ToolTip="Назад (Esc или Alt+←)"
                                 AutomationProperties.Name="Назад к каталогу" Content="← Назад" />
                     </Border>
 

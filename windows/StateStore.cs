@@ -5,7 +5,6 @@ using System.Text.Json;
 
 namespace Vesper;
 
-/// <summary>Сохранённая позиция просмотра одного фильма или серии.</summary>
 internal sealed record WatchSource(string Tab, string? Provider = null, string? Voice = null,
     int Height = 0, string? Release = null, int? FileIndex = null, string? Quality = null)
 {
@@ -17,6 +16,7 @@ internal sealed record WatchSource(string Tab, string? Provider = null, string? 
             .OrderBy(r => Math.Abs((long)r.Height - Height)).FirstOrDefault();
 }
 
+/// <summary>Сохранённая позиция просмотра одного фильма или серии.</summary>
 internal sealed class ProgressEntry
 {
     public Film? Film { get; set; }
@@ -59,7 +59,7 @@ internal static class StateStore
 {
     public const long ResumeThresholdMs = 5_000;
     public const double FinishedFraction = 0.97;
-    private const int MaxProgressEntries = 100;
+    private const int MaxProgressEntries = 500;
     private const int MaxWatchedEntries = 500;
 
     private static readonly object Gate = new();

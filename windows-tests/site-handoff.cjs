@@ -27,3 +27,37 @@ retry.stopHandoff();now+=4000;retry.checkHandoff();
 assert.equal(clicks,5);
 assert.equal(video.muted,true);
 console.log('PASS HLS switching, retry limit, cancellation, audio selection');
+
+// A fresh site page can populate quality first, and reorder voice buttons.
+let pending, rows = [], chosen = [];
+const saved = {audio:'HLS RU',quality:'1080p'};
+const delayed = new Function('video','performance','siteRows','drawer','choices','setInterval','clearInterval',
+    'let scrubbing=false,seekArmed=false;'+code.replace('trackChoice={}', 'trackChoice='+JSON.stringify(saved))+
+    'return {restoreTracks,checkHandoff}');
+const restore=delayed(video,{now:()=>now},()=>rows,()=>({}),{hidden:false},
+    fn=>{pending=fn;return 1},()=>{pending=null});
+const option=(kind,label)=>({kind,label,node:{click:()=>chosen.push(label)}});
+restore.restoreTracks(27000);
+pending();
+rows=[option('quality','720p'),option('quality','1080p')];
+pending();
+pending();
+rows=[option('audio','MP4'),option('audio','HLS RU')];
+pending();
+restore.checkHandoff();
+assert.equal(pending,null);
+assert.deepEqual(chosen,['1080p','HLS RU']);
+assert.equal(video.currentTime,27);
+assert.equal(video.muted,true);
+console.log('PASS delayed controls, reordered voices, resume at 27s');
+
+function script(name, key='Script') {
+    const file = fs.readFileSync('windows/Cinema/'+name+'.cs','utf8');
+    return file.split('const string '+key+' = """')[1].split('"""')[0];
+}
+const combined=script('CinemaPlayerView','BrowserControllerTemplate')
+    .replace('__CONTROLS__',script('SitePlayerControls'))
+    .replace('__OPTIONS_MENU__',script('SiteOptionsMenu'))
+    .replace('__SAVED_TRACKS__',JSON.stringify(saved));
+new Function(combined);
+console.log('PASS combined WebView2 controller syntax');
