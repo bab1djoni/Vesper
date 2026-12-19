@@ -1,0 +1,7 @@
+.work/
+.build.*
+.vesper/
+Vesper.app/
+.DS_Store
+Загрузки/
+*.pkg
