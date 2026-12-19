@@ -1094,7 +1094,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
         UpdateLocalFavorites();
         _continueItems.Clear();
-        foreach (var entry in StateStore.History().DistinctBy(p => p.Film!.Id).Where(p => p.DurationMs > 0).Take(8))
+        foreach (var entry in StateStore.History(watching: true).Take(8))
             _continueItems.Add(new ContinueItemVm(entry));
 
         var hasItems = _continueItems.Count > 0;
@@ -3197,20 +3197,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         if (QualityFilterSection.Visibility == Visibility.Visible && _qualityFilter is not null)
             query = query.Where(o => UiText.QualityHeight(o) is int h && $"≈{QualityTier(h)}p" == _qualityFilter);
 
-        var saved = StateStore.LastDirect;
-        var list = query.OrderBy(o => o.Source?.RuntimeRank ?? 0)
-            .ThenByDescending(o => saved != null && o.Preference == saved).ToList();
-        _filteredOnline = list;
+        _filteredOnline = PlaybackOrder(query.ToArray(), StateStore.LastDirect);
         UpdateQuickWatchInfo();
         _showAllOptions = false;
         RenderOnlineOptions();
     }
 
-    internal static int QualityTier(int h) => h switch
+    private static IReadOnlyList<StreamOption> PlaybackOrder(IReadOnlyList<StreamOption> options, string? saved)
     {
-        >= 1800 => 2160, >= 1260 => 1440, >= 900 => 1080, >= 600 => 720,
-        >= 420 => 480, >= 300 => 360, >= 200 => 240, _ => 144
-    };
+        var order = PlaybackCore.Call(new
+        {
+            op = "selection.order", saved,
+            rows = options.Select(o => new { rank = o.Source?.RuntimeRank ?? 0, o.Preference })
+        }).GetProperty("order");
+        return order.EnumerateArray().Select(i => options[i.GetInt32()]).ToArray();
+    }
+
+    internal static int QualityTier(int h) =>
+        PlaybackCore.Call(new { op = "selection.tier", height = h }).GetProperty("height").GetInt32();
 
     private bool _showAllOptions;
     private void ToggleOptions_Click(object sender, RoutedEventArgs e)
@@ -3279,7 +3283,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         try
         {
             var ready = await DirectStreams.Default.RefreshAsync(option, ct);
-            return Current() ? ready : null;
+            if (!Current()) return null;
+            return SavedProgressFor(film, season, episode)?.Source?.RestoreAudio(ready) ?? ready;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
         catch (CinemaPlayback.PageUnavailableException ex)
@@ -3644,12 +3649,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 throw new InvalidOperationException("Движок не вернул адрес потока.");
 
             var label = string.IsNullOrWhiteSpace(choice.Label) ? "Торрент" : $"Торрент · {Shorten(choice.Label.Trim(), 80)}";
-            var source = new StreamOption(label, session.Url, choice.Height, choice.Studio ?? string.Empty);
+            var source = new StreamOption(label, session.Url, choice.Height, choice.Studio ?? string.Empty)
+            {
+                Track = resume?.AudioFor(choice.Id, index)
+            };
             if (PlaybackHost.IsActive(this))
                 PlaybackHost.Stop(this);
+            var start = StartMsFor(film, season, episode);
+            var prior = SavedProgressFor(film, season, episode)?.Source;
+            if (prior?.Release == choice.Id && prior.FileIndex.HasValue && index.HasValue)
+            {
+                start = PlaybackCore.Call(new
+                {
+                    op = "library.torrentPosition", saved = prior.FileIndex, selected = index, position = start
+                }).GetProperty("position").GetInt64();
+            }
             await PlayMediaAsync(film, season, episode, PlaybackTitle(film, season, episode), source,
-                StartMsFor(film, season, episode), new WatchSource("torrents", Voice: choice.Studio,
-                    Height: choice.Height, Release: choice.Id, FileIndex: index));
+                start, new WatchSource("torrents", Voice: choice.Studio,
+                    Height: choice.Height, Release: choice.Id, FileIndex: index, Track: source.Track));
         }
         catch (OperationCanceledException)
         {
@@ -3851,10 +3868,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
     private long StartMsFor(Film film, int season, int episode)
     {
         var entry = SavedProgressFor(film, season, episode);
-        if (entry is null)
-            return 0;
-        var maxStart = Math.Max(0d, entry.DurationMs - 1000d);
-        return (long)Math.Round(Math.Clamp(entry.PositionMs, 0d, maxStart));
+        return entry is null ? 0 : StateStore.ResumeAt(entry);
     }
 
     private static string PlaybackTitle(Film film, int season, int episode)
@@ -3880,7 +3894,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 : (positionMs, durationMs) => OnPlaybackProgress(film, season, episode, positionMs, durationMs, current);
 
             await PlaybackHost.PlayAsync(this, title, source, startMs, callback, _lifetimeCts.Token,
-                row => { if (torrent == null) current = WatchSource.From(row); });
+                row => current = torrent == null ? WatchSource.From(row) : torrent with { Track = row.Track });
         }
         catch (Exception ex)
         {
@@ -3935,8 +3949,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
     {
         if (_currentSourceTab == "online" && _filteredOnline.Count > 1 && StateStore.LastDirect is { } saved)
         {
-            _filteredOnline = _filteredOnline.OrderBy(o => o.Source?.RuntimeRank ?? 0)
-                .ThenByDescending(o => o.Preference == saved).ToArray();
+            _filteredOnline = PlaybackOrder(_filteredOnline, saved);
         }
         UpdateContinueShelf();
         RefreshCardStates();

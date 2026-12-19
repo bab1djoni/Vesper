@@ -7,8 +7,6 @@ namespace Vesper;
 
 internal sealed class RewindSession : IAsyncDisposable
 {
-    private const int First = 256 << 10;
-    private const int Chunk = 2 << 20;
     private readonly RewindStore store = new();
     private readonly HttpClient http;
     private readonly Uri source;
@@ -44,7 +42,7 @@ internal sealed class RewindSession : IAsyncDisposable
                     await session.OpenPlaylistAsync(start.Token).ConfigureAwait(false);
                 else
                 {
-                    await session.GetBlockAsync(0, start.Token).ConfigureAwait(false);
+                    await session.GetBlockAsync(0, Block(0, 0).End, start.Token).ConfigureAwait(false);
                     session.bridge = new PlaybackBridge(new Resource(session.length, session.ReadAsync,
                         kind == OnlineDownloadKind.DirectWebM ? "video/webm" : "video/mp4"));
                     session.Url = session.bridge.Url;
@@ -80,13 +78,18 @@ internal sealed class RewindSession : IAsyncDisposable
     private static bool Valid(Uri uri) => uri.Scheme == "https" && uri.IsDefaultPort && !uri.IsLoopback
         && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0;
 
-    private async Task<byte[]> GetBlockAsync(long start, CancellationToken ct)
+    private static (long Start, long End) Block(long offset, long length)
+    {
+        var range = PlaybackCore.Call(new { op = "downloads.block", offset, length });
+        return (range.GetProperty("start").GetInt64(), range.GetProperty("end").GetInt64());
+    }
+
+    private async Task<byte[]> GetBlockAsync(long start, long end, CancellationToken ct)
     {
         if (lastStart == start) return lastBlock!;
         var bytes = store.Read(start);
         if (bytes == null)
         {
-            long end = start == 0 ? First - 1 : start + Math.Min(length - start, Chunk) - 1;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(25));
             using var response = await FetchAsync(source, new RangeHeaderValue(start, end), timeout.Token).ConfigureAwait(false);
@@ -109,11 +112,11 @@ internal sealed class RewindSession : IAsyncDisposable
 
     private async Task<int> ReadAsync(long offset, Memory<byte> destination, CancellationToken ct)
     {
-        long start = offset < First ? 0 : offset - (offset - First) % Chunk;
+        var (start, end) = Block(offset, length);
         await reading.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var data = await GetBlockAsync(start, ct).ConfigureAwait(false);
+            var data = await GetBlockAsync(start, end, ct).ConfigureAwait(false);
             return Copy(data, offset - start, destination);
         }
         catch when (!ct.IsCancellationRequested)

@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <UsesPlaybackCore Condition="'$(MSBuildProjectName)' == 'StateTests' or '$(MSBuildProjectName)' == 'TorrentsTests'
+        or '$(MSBuildProjectName)' == 'DownloadsTests' or '$(MSBuildProjectName)' == 'SegmentedTests'
+        or '$(MSBuildProjectName)' == 'Vesper.CinemaQA'">true</UsesPlaybackCore>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UsesPlaybackCore)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)../windows/PlaybackCore.cs" Link="PlaybackCore.cs" />
+  </ItemGroup>
+  <Import Project="../windows/PlaybackCore.targets" Condition="'$(UsesPlaybackCore)' == 'true'" />
+</Project>

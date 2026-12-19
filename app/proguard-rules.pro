@@ -1,1 +1,2 @@
 -keepattributes InnerClasses,EnclosingMethod,Signature,AnnotationDefault
+-keep class tv.luch.cinema.PlaybackCore { native <methods>; }

@@ -1,13 +1,12 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace Vesper;
 
-internal record Request(string Op, Film? Film, int Season, int Episode, string? Section, string? Query, int Page, CatalogFilter? Filter, string? Url, string? File, bool Refresh);
+internal record Request(string Op, Film? Film, int Season, int Episode, string? Section, string? Query, int Page, CatalogFilter? Filter, bool Refresh);
 internal record Source(string Provider,string Voice,int Height,string Url,string Key,string Note);
 internal record Reply(IReadOnlyList<Film>? Items = null,bool HasMore = false,string[]? Images = null,
-    Source[]? Sources = null,string? Path = null, long? Bytes = null, bool Done = false, string? Error = null, bool Preview = false);
+    Source[]? Sources = null,string? Path = null, string? Error = null, bool Preview = false);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy=JsonKnownNamingPolicy.CamelCase,PropertyNameCaseInsensitive=true, DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(Request)),JsonSerializable(typeof(Reply)),JsonSerializable(typeof(CatalogHttp.RawDisk)),JsonSerializable(typeof(CatalogCache.ResultFile))]
@@ -24,13 +23,12 @@ internal static class Program {
         using var limit = new CancellationTokenSource();
         try {
             var q = JsonSerializer.Deserialize(Console.ReadLine() ?? "", Wire.Default.Request)!;
-            using var stop = q.Op is "sources" or "catalog"
-                ? PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => {
-                    signal.Cancel = true;
-                    limit.Cancel();
-                }) : null;
+            using var stop = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => {
+                signal.Cancel = true;
+                limit.Cancel();
+            });
             var ct = limit.Token;
-            limit.CancelAfter(TimeSpan.FromSeconds(q.Op == "save" ? 21600 : 38));
+            limit.CancelAfter(TimeSpan.FromSeconds(38));
             var film = q.Film!;
             CatalogHttp.Refresh = q.Refresh;
             switch(q.Op) {
@@ -60,20 +58,6 @@ internal static class Program {
                     }));
                 }
                 break;
-            case "rewind":
-                await using (var session = await RewindSession.TryOpenAsync(new PlayerSourceInfo(q.Url!),ct))
-                {
-                    if (session == null) { Send(new(Error:"Кэш недоступен")); break; }
-                    Send(new(Path:session.Url));
-                    await Task.Run(Console.ReadLine);
-                }
-                break;
-            case "save":
-                if(!DownloadSources.TryValidateOnlineUrl(q.Url,out var kind,out var uri,out _)||kind!=OnlineDownloadKind.Hls)throw new IOException();
-                var path=Path.GetFullPath(q.File!);
-                if(Path.GetDirectoryName(path)!=Environment.CurrentDirectory)throw new IOException();
-                await SegmentedVideo.SaveAsync(uri,path,new Progress<long>(n=>Send(new(Bytes:n))),ct);
-                Send(new(Done:true));break;
             }
         } catch(Exception) { Send(new(Error:"Источник недоступен")); }
         finally { CatalogHttp.TrimCache(); }
@@ -89,22 +73,4 @@ internal static class CinemaPlayback {
     internal const string PageConnectionMessage="Не удалось подключиться.";
     internal class PageUnavailableException(string message,Exception? cause=null):IOException(message,cause);
 }
-internal record PlayerSourceInfo(string Location);
 internal static class DownloadTransfer { internal const long MaxDownloadBytes=64L*1024*1024*1024; }
-internal static class SegmentedRemuxer {
-    internal static async Task RemuxTsToMp4Async(string input, string output,CancellationToken ct){
-        var directory = Path.GetDirectoryName(input);
-        if (directory == null || Path.GetFileName(input) != "input.ts" || output != Path.Combine(directory,"output.mp4"))
-            throw new IOException("Неизвестный путь загрузки");
-        var config = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "vesper-remux"))
-        {
-            UseShellExecute = false, WorkingDirectory = directory
-        };
-        using var process=Process.Start(config) ?? throw new IOException();
-        using var stop=ct.Register(()=>{
-            try { if(!process.HasExited)process.Kill(); } catch(InvalidOperationException) {}
-        });
-        await process.WaitForExitAsync(ct);
-        if(process.ExitCode!=0) throw new IOException();
-    }
-}

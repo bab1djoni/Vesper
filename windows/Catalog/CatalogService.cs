@@ -29,43 +29,37 @@ public static class CatalogService
 
     private sealed record SourcePage(List<Film> Films, bool HasMore, bool Ok);
 
-    private sealed record SearchPart(List<Film> Films, bool Ok, bool HasMore, int Priority)
+    private static async Task<PageCore> ComposeAsync(
+        string section, int page, CatalogFilter filter, CancellationToken caller,
+        (string Name, SourcePage Source)[] parts, string query = "", int year = 0)
     {
-        internal static SearchPart Failed(int priority) => new(new List<Film>(), false, false, priority);
-    }
-
-    private sealed record RankedFilm(Film Film, int Priority, int Order);
-
-    private sealed class FilmKeys
-    {
-        private readonly HashSet<string> keys = new(StringComparer.Ordinal);
-
-        internal bool Add(Film film)
+        var items = parts.SelectMany(part => part.Source.Films).ToList();
+        var result = await CatalogCore.CallAsync("page", w =>
         {
-            if (film == null || string.IsNullOrWhiteSpace(film.Id) || string.IsNullOrWhiteSpace(film.Title)) return false;
-            List<string> filmKeys = KeysOf(film);
-            foreach (string key in filmKeys)
-                if (keys.Contains(key)) return false;
-            foreach (string key in filmKeys) keys.Add(key);
-            return true;
-        }
-
-        private static List<string> KeysOf(Film film)
-        {
-            string year = film.Year.ToString(CultureInfo.InvariantCulture);
-            string type = film.Series ? "s:" : "m:";
-            List<string> list = new(4)
+            w.WriteString("section", section);
+            w.WriteNumber("page", page);
+            w.WriteString("query", query);
+            w.WriteNumber("year", year);
+            CatalogCore.WriteFilter(w, filter);
+            w.WriteStartArray("sources");
+            foreach (var (name, source) in parts)
             {
-                "id:" + film.Id,
-                type + year + ":" + CatalogText.Normalized(film.Title)
-            };
-            if (film.Anime && film.Shiki > 0)
-                list.Add("shiki:" + type + year + ":" + film.Shiki.ToString(CultureInfo.InvariantCulture));
-            if (film.Anime && film.Liberty > 0)
-                list.Add("lib:" + film.Liberty.ToString(CultureInfo.InvariantCulture));
-            return list;
-        }
+                w.WriteStartObject();
+                w.WriteString("name", name);
+                w.WriteBoolean("ok", source.Ok);
+                w.WriteBoolean("more", source.HasMore);
+                w.WriteNumber("count", source.Films.Count);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            CatalogCore.WriteItems(w, items);
+        }, caller).ConfigureAwait(false);
+        return new PageCore(CatalogCore.Select(result, items), result.GetProperty("hasMore").GetBoolean(),
+            result.GetProperty("allOk").GetBoolean());
     }
+
+    private static Task<List<Film>> FilterPageAsync(List<Film> films, CatalogFilter filter, CancellationToken ct)
+        => CatalogCore.FilterAsync(films, filter with { Sort = 0, Fresh = false }, null, ct);
 
     /// <summary>
     /// Loads a catalog section. Sections: home, movies, series, anime, anime-movies, anime-series, search.
@@ -110,7 +104,7 @@ public static class CatalogService
         if (Array.IndexOf(KnownSections, name) < 0)
             return new CatalogPage(Array.Empty<Film>(), false);
         string rawQuery = NormalizeQuery(query);
-        if (name == "search" && !CatalogText.TryParseQuery(rawQuery, out _, out _))
+        if (name == "search" && rawQuery.Length == 0)
             return new CatalogPage(Array.Empty<Film>(), false);
         filter ??= new CatalogFilter();
         page = Math.Max(1, page);
@@ -127,7 +121,7 @@ public static class CatalogService
             stale = hit;
             Memory.TryRemove(memoryKey, out _);
         }
-        if (CatalogCache.TryLoad(name, scope, ttl, out IReadOnlyList<Film> fresh, out bool freshHasMore))
+        if (!CatalogHttp.Refresh && CatalogCache.TryLoad(name, scope, ttl, out IReadOnlyList<Film> fresh, out bool freshHasMore))
         {
             CatalogPage cached = new(fresh, freshHasMore);
             RememberMemory(memoryKey, cached, ttl);
@@ -241,6 +235,7 @@ public static class CatalogService
     private static async Task<PageCore> LoadCorePageAsync(
         string section, string query, int page, CatalogFilter filter, CancellationToken caller, IProgress<IReadOnlyList<Film>>? preview)
     {
+        using var session = CatalogCore.BeginPage();
         int budgetMs = section switch
         {
             "home" => 18000,
@@ -294,65 +289,9 @@ public static class CatalogService
         }
     }
 
-    private static async Task<SearchPart> RunSearchPart(
-        Func<CancellationToken, Task<SearchPart>> load, CancellationToken caller, CancellationToken ct, int priority)
-    {
-        caller.ThrowIfCancellationRequested();
-        try
-        {
-            SearchPart part = await load(ct).ConfigureAwait(false);
-            caller.ThrowIfCancellationRequested();
-            return part;
-        }
-        catch (OperationCanceledException) when (caller.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            return SearchPart.Failed(priority);
-        }
-    }
-
-    private static void AppendUnique(List<Film> output, FilmKeys keys, IEnumerable<Film> films)
-    {
-        foreach (Film film in films)
-        {
-            if (!keys.Add(film)) continue;
-            output.Add(film);
-        }
-    }
-
     private static bool HasExactFilterValue(string[]? values)
     {
         return values != null && values.Any(value => !string.IsNullOrWhiteSpace(value));
-    }
-
-    private static bool MatchesFilter(Film film, CatalogFilter filter)
-    {
-        if (film.Rating < filter.Rating) return false;
-        if (filter.Start > 0 && film.Year < filter.Start) return false;
-        if (filter.End > 0 && (film.Year == 0 || film.Year > filter.End)) return false;
-        string[] include = CatalogFilterNames.Usable(filter.Include);
-        string[] exclude = CatalogFilterNames.Usable(filter.Exclude);
-        string[] yes = CatalogFilterNames.Usable(filter.Yes);
-        string[] no = CatalogFilterNames.Usable(filter.No);
-        string[] genres = film.Genres ?? Array.Empty<string>();
-        string[] countries = film.Countries ?? Array.Empty<string>();
-        if (include.Length > 0 && !genres.Any(genre => include.Any(item => CatalogFilterNames.SameGenre(item, genre)))) return false;
-        if (exclude.Length > 0 && genres.Any(genre => exclude.Any(item => CatalogFilterNames.SameGenre(item, genre)))) return false;
-        if (yes.Length > 0 && !countries.Any(country => yes.Any(item => CatalogFilterNames.SameCountry(item, country)))) return false;
-        if (no.Length > 0 && countries.Any(country => no.Any(item => CatalogFilterNames.SameCountry(item, country)))) return false;
-        return true;
-    }
-
-    private static List<Film> FilterFilms(IEnumerable<Film> films, CatalogFilter filter)
-    {
-        if (filter.Count == 0 || (filter.Count == 1 && filter.Fresh)) return films.ToList();
-        List<Film> result = new();
-        foreach (Film film in films)
-            if (MatchesFilter(film, filter)) result.Add(film);
-        return result;
     }
 
     private static List<Film> WithRequiredArtwork(IEnumerable<Film> films, bool requireBackdrop)
@@ -468,11 +407,9 @@ public static class CatalogService
                 tasks.Add(Work(index, item, batchResults));
             }
             await Task.WhenAll(tasks).ConfigureAwait(false);
-            for (int i = 0; i < batchResults.Length && output.Count < target; i++)
-            {
-                Film? film = batchResults[i];
-                if (film != null) output.Add(film);
-            }
+            var candidates = batchResults.OfType<Film>().ToList();
+            var matches = await FilterPageAsync(candidates, filter, ct).ConfigureAwait(false);
+            output.AddRange(matches.Take(target - output.Count));
             if (Volatile.Read(ref networkFailures) > 0) break;
         }
         bool sourceOk = networkFailures == 0 || successes > 0;
@@ -498,7 +435,6 @@ public static class CatalogService
                 if (art == null) return;
                 Film film = CatalogReleaseFeed.ToFilm(item, art);
                 if (string.IsNullOrWhiteSpace(film.Poster) || string.IsNullOrWhiteSpace(film.Backdrop)) return;
-                if (!MatchesFilter(film, filter)) return;
                 batchResults[index] = film;
             }
             catch (Exception)
@@ -524,15 +460,8 @@ public static class CatalogService
         SourcePage feed = await feedTask.ConfigureAwait(false);
         caller.ThrowIfCancellationRequested();
 
-        List<Film> merged = new();
-        FilmKeys keys = new();
-        AppendUnique(merged, keys, feed.Films);
-        AppendUnique(merged, keys, zona.Films);
-        List<Film> filtered = FilterFilms(merged, filter);
-        bool allOk = zona.Ok;
-        if (!feed.Ok && zona.Films.Count == 0) allOk = false;
-        bool hasMore = zona.HasMore || !allOk;
-        return new PageCore(filtered, hasMore, allOk);
+        return await ComposeAsync(series ? "series" : "movies", page, filter, caller,
+            [("zona", zona), ("feed", feed)]).ConfigureAwait(false);
     }
 
     private static async Task<PageCore> LoadHomePageAsync(
@@ -556,7 +485,7 @@ public static class CatalogService
             {
                 var ready = await Task.WhenAny(pending).ConfigureAwait(false);
                 pending.Remove(ready);
-                var first = FilterFilms((await ready.ConfigureAwait(false)).Films, filter);
+                var first = await FilterPageAsync((await ready.ConfigureAwait(false)).Films, filter, caller).ConfigureAwait(false);
                 if (first.Count == 0) continue;
                 preview.Report(first);
                 break;
@@ -570,19 +499,9 @@ public static class CatalogService
         SourcePage feedSeries = await feedSeriesTask.ConfigureAwait(false);
         caller.ThrowIfCancellationRequested();
 
-        List<Film> merged = new();
-        FilmKeys keys = new();
-        AppendUnique(merged, keys, feedMovies.Films);
-        AppendUnique(merged, keys, feedSeries.Films);
-        AppendUnique(merged, keys, movies.Films);
-        AppendUnique(merged, keys, anime.Films);
-        AppendUnique(merged, keys, series.Films);
-        List<Film> filtered = FilterFilms(merged, filter);
-        bool allOk = movies.Ok && series.Ok && anime.Ok;
-        if ((!feedMovies.Ok || !feedSeries.Ok) && movies.Films.Count == 0 && series.Films.Count == 0 && anime.Films.Count == 0)
-            allOk = false;
-        bool hasMore = movies.HasMore || series.HasMore || anime.HasMore || !allOk;
-        return new PageCore(filtered, hasMore, allOk);
+        return await ComposeAsync("home", page, filter, caller,
+            [("movies", movies), ("series", series), ("anime", anime), ("feedMovies", feedMovies), ("feedSeries", feedSeries)])
+            .ConfigureAwait(false);
     }
 
     private static async Task<SourcePage> LoadHomeAnimeSourceAsync(
@@ -622,7 +541,8 @@ public static class CatalogService
             t => LoadAniLibertyKindPageAsync(movies, page, filter, t), caller, ct).ConfigureAwait(false);
         if (primary.Ok && primary.Films.Count > 0)
         {
-            return new PageCore(FilterFilms(primary.Films, filter), primary.HasMore, true);
+            return await ComposeAsync(movies ? "anime-movies" : "anime-series", page, filter, caller,
+                [("anime", primary)]).ConfigureAwait(false);
         }
         if (primary.Ok && page > 1)
         {
@@ -632,10 +552,8 @@ public static class CatalogService
             t => LoadShikimoriFallbackPageAsync(movies, page, filter, t), caller, ct).ConfigureAwait(false);
         if (fallback.Films.Count > 0)
         {
-            return new PageCore(
-                FilterFilms(fallback.Films, filter),
-                fallback.HasMore || !fallback.Ok,
-                fallback.Ok);
+            return await ComposeAsync(movies ? "anime-movies" : "anime-series", page, filter, caller,
+                [("anime", fallback)]).ConfigureAwait(false);
         }
         if (primary.Ok && fallback.Ok)
         {
@@ -659,14 +577,8 @@ public static class CatalogService
         caller.ThrowIfCancellationRequested();
         if ((series.Ok && series.Films.Count > 0) || (movies.Ok && movies.Films.Count > 0))
         {
-            List<Film> merged = new();
-            FilmKeys keys = new();
-            AppendUnique(merged, keys, series.Films);
-            AppendUnique(merged, keys, movies.Films);
-            List<Film> filtered = FilterFilms(merged, filter);
-            bool allOk = series.Ok && movies.Ok;
-            bool hasMore = series.HasMore || movies.HasMore || !allOk;
-            return new PageCore(filtered, hasMore, allOk);
+            return await ComposeAsync("anime", page, filter, caller,
+                [("series", series), ("movies", movies)]).ConfigureAwait(false);
         }
         if (series.Ok && movies.Ok && page > 1)
         {
@@ -679,15 +591,10 @@ public static class CatalogService
         SourcePage fbSeries = await fbSeriesTask.ConfigureAwait(false);
         SourcePage fbMovies = await fbMoviesTask.ConfigureAwait(false);
         caller.ThrowIfCancellationRequested();
-        List<Film> fallbackMerged = new();
-        FilmKeys fallbackKeys = new();
-        AppendUnique(fallbackMerged, fallbackKeys, fbSeries.Films);
-        AppendUnique(fallbackMerged, fallbackKeys, fbMovies.Films);
-        List<Film> fallbackFiltered = FilterFilms(fallbackMerged, filter);
-        if (fallbackMerged.Count > 0)
+        if (fbSeries.Films.Count > 0 || fbMovies.Films.Count > 0)
         {
-            bool fbOk = fbSeries.Ok && fbMovies.Ok;
-            return new PageCore(fallbackFiltered, fbSeries.HasMore || fbMovies.HasMore || !fbOk, fbOk);
+            return await ComposeAsync("anime", page, filter, caller,
+                [("series", fbSeries), ("movies", fbMovies)]).ConfigureAwait(false);
         }
         bool confirmedEmpty = series.Ok && movies.Ok && fbSeries.Ok && fbMovies.Ok;
         bool hasMoreFinal = series.HasMore || movies.HasMore || fbSeries.HasMore || fbMovies.HasMore || !confirmedEmpty;
@@ -697,108 +604,43 @@ public static class CatalogService
     private static async Task<PageCore> LoadSearchPageAsync(
         string query, int page, CatalogFilter filter, CancellationToken caller, CancellationToken ct)
     {
-        if (!CatalogText.TryParseQuery(query, out string text, out int year))
-            return new PageCore(new List<Film>(), false, true);
-        IReadOnlyList<string> tokens = CatalogText.Tokens(text);
+        var (text, year) = await CatalogText.ParseQueryAsync(query, caller).ConfigureAwait(false);
+        Task<SourcePage> First(Func<CancellationToken, Task<SourcePage>> search)
+            => page == 1 ? RunSource(search, caller, ct) : Task.FromResult(new SourcePage([], false, true));
 
-        Task<SearchPart> zonaTask = page == 1
-            ? RunSearchPart(t => SearchZonaAsync(text, year, tokens, t), caller, ct, 4)
-            : Task.FromResult(new SearchPart(new List<Film>(), true, false, 4));
-        Task<SearchPart> libTask = page == 1
-            ? RunSearchPart(t => SearchAniLibertyAsync(text, year, t), caller, ct, 5)
-            : Task.FromResult(new SearchPart(new List<Film>(), true, false, 5));
-        Task<SearchPart> feedTask = RunSearchPart(
-            t => SearchFeedAsync(text, year, tokens, page, t), caller, ct, 3);
-        Task<SearchPart> rutubeTask = page == 1
-            ? RunSearchPart(t => SearchRutubeAsync(text, year, t), caller, ct, 1)
-            : Task.FromResult(new SearchPart(new List<Film>(), true, false, 1));
-        Task<SearchPart> shikiTask = RunSearchPart(
-            t => SearchShikimoriAsync(text, year, page, filter, t), caller, ct, 2);
+        int zonaYear = year == 0 && filter.Start == filter.End ? filter.Start : year;
+        var zona = First(t => SearchZonaAsync(text, zonaYear, t));
+        var lib = First(t => SearchAniLibertyAsync(text, year, t));
+        var feed = RunSource(t => SearchFeedAsync(text, year, page, t), caller, ct);
+        var rutube = First(t => SearchRutubeAsync(text, year, t));
+        var shiki = RunSource(t => SearchShikimoriAsync(text, year, page, filter, t), caller, ct);
 
-        SearchPart zona = await zonaTask.ConfigureAwait(false);
-        SearchPart lib = await libTask.ConfigureAwait(false);
-        SearchPart feed = await feedTask.ConfigureAwait(false);
-        SearchPart shiki = await shikiTask.ConfigureAwait(false);
-        SearchPart rutube = await rutubeTask.ConfigureAwait(false);
-        caller.ThrowIfCancellationRequested();
-
-        List<RankedFilm> candidates = new();
-        int order = 0;
-        foreach (SearchPart part in new[] { lib, zona, feed, shiki, rutube })
-        {
-            foreach (Film film in part.Films)
-                candidates.Add(new RankedFilm(film, part.Priority, order++));
-        }
-
-        // Choose the richest duplicate first (AniLiberty > zona > release feed > Shikimori-only).
-        candidates.Sort((a, b) =>
-        {
-            int compare = b.Priority.CompareTo(a.Priority);
-            if (compare != 0) return compare;
-            compare = (b.Film.Backdrop.Length > 0).CompareTo(a.Film.Backdrop.Length > 0);
-            if (compare != 0) return compare;
-            compare = (b.Film.Poster.Length > 0).CompareTo(a.Film.Poster.Length > 0);
-            if (compare != 0) return compare;
-            return a.Order.CompareTo(b.Order);
-        });
-        FilmKeys keys = new();
-        List<RankedFilm> unique = new();
-        foreach (RankedFilm entry in candidates)
-            if (keys.Add(entry.Film)) unique.Add(entry);
-
-        unique.Sort((a, b) =>
-        {
-            int compare = MatchQuality(a.Film, text).CompareTo(MatchQuality(b.Film, text));
-            if (compare != 0) return compare;
-            compare = b.Priority.CompareTo(a.Priority);
-            if (compare != 0) return compare;
-            return a.Order.CompareTo(b.Order);
-        });
-        List<Film> output = FilterFilms(unique.Select(entry => entry.Film), filter);
-
-        bool allOk;
-        if (page == 1)
-        {
-            allOk = zona.Ok && feed.Ok && lib.Ok;
-        }
-        else
-        {
-            allOk = shiki.Ok && feed.Ok;
-        }
-        bool optionalFailure = page == 1 && !shiki.Ok;
-        bool hasMore = zona.HasMore || lib.HasMore || feed.HasMore || shiki.HasMore || !allOk || optionalFailure;
-        return new PageCore(output, hasMore, allOk);
+        return await ComposeAsync("search", page, filter, caller,
+            [("zona", await zona.ConfigureAwait(false)), ("liberty", await lib.ConfigureAwait(false)),
+             ("feed", await feed.ConfigureAwait(false)), ("shiki", await shiki.ConfigureAwait(false)),
+             ("rutube", await rutube.ConfigureAwait(false))], text, year).ConfigureAwait(false);
     }
 
-    private static async Task<SearchPart> SearchRutubeAsync(string text, int year, CancellationToken ct) =>
-        new(await RutubeCatalog.SearchAsync(text, year, ct).ConfigureAwait(false), true, false, 1);
+    private static async Task<SourcePage> SearchRutubeAsync(string text, int year, CancellationToken ct) =>
+        new(await RutubeCatalog.SearchAsync(text, year, ct).ConfigureAwait(false), false, true);
 
-    private static async Task<SearchPart> SearchZonaAsync(
-        string text, int year, IReadOnlyList<string> tokens, CancellationToken ct)
+    private static async Task<SourcePage> SearchZonaAsync(
+        string text, int year, CancellationToken ct)
     {
         (List<ZonaCard> cards, bool ok, _) = await ZonaCatalog.SearchPageAsync(text, year, 1, ct).ConfigureAwait(false);
-        if (!ok) return SearchPart.Failed(4);
+        if (!ok) return new SourcePage([], false, false);
         (List<Film> films, bool detailsOk) = await ResolveZonaDetailsAsync(cards, false, ct).ConfigureAwait(false);
-        List<Film> filtered = new();
-        foreach (Film film in films)
-        {
-            if (string.IsNullOrWhiteSpace(film.Poster)) continue;
-            if (year > 0 && film.Year != year) continue;
-            string haystack = CatalogText.Normalized(film.Title + " " + film.Original);
-            if (!CatalogText.ContainsAll(haystack, tokens)) continue;
-            filtered.Add(film);
-        }
-        return new SearchPart(filtered, detailsOk, false, 4);
+        return new SourcePage(films, false, detailsOk);
     }
 
-    private static async Task<SearchPart> SearchAniLibertyAsync(string text, int year, CancellationToken ct)
+    private static async Task<SourcePage> SearchAniLibertyAsync(string text, int year, CancellationToken ct)
     {
         (List<Film> films, bool ok, bool hasMore) =
             await AniLibertyCatalog.SearchPageAsync(text, year, 1, ct).ConfigureAwait(false);
-        return new SearchPart(films, ok, hasMore, 5);
+        return new SourcePage(films, hasMore, ok);
     }
 
-    private static async Task<SearchPart> SearchShikimoriAsync(
+    private static async Task<SourcePage> SearchShikimoriAsync(
         string text, int year, int page, CatalogFilter filter, CancellationToken ct)
     {
         HashSet<string> earlierIds = new(StringComparer.Ordinal);
@@ -860,11 +702,11 @@ public static class CatalogService
                 }).ToList();
             }
         }
-        return new SearchPart(films, ok, hasMore, 2);
+        return new SourcePage(films, hasMore, ok);
     }
 
-    private static async Task<SearchPart> SearchFeedAsync(
-        string text, int year, IReadOnlyList<string> tokens, int page, CancellationToken ct)
+    private static async Task<SourcePage> SearchFeedAsync(
+        string text, int year, int page, CancellationToken ct)
     {
         Task<(List<CatalogFeedItem> Items, bool Ok)> movieTask = CatalogReleaseFeed.GetAsync(false, 0, ct);
         Task<(List<CatalogFeedItem> Items, bool Ok)> seriesTask = CatalogReleaseFeed.GetAsync(true, 0, ct);
@@ -872,22 +714,30 @@ public static class CatalogService
         (List<CatalogFeedItem> Items, bool Ok) series = await seriesTask.ConfigureAwait(false);
         bool ok = movies.Ok || series.Ok;
 
-        List<CatalogFeedItem> hits = new();
-        hits.AddRange(CatalogReleaseFeed.Filter(movies.Items, tokens, year));
-        hits.AddRange(CatalogReleaseFeed.Filter(series.Items, tokens, year));
-        HashSet<string> seenIds = new(StringComparer.Ordinal);
-        HashSet<string> seenKeys = new(StringComparer.Ordinal);
-        List<CatalogFeedItem> uniqueHits = new();
-        foreach (CatalogFeedItem item in hits.OrderByDescending(item => item.FreshTicks))
+        var hits = movies.Items.Concat(series.Items).ToList();
+        int primary = hits.Count;
+        Task<System.Text.Json.JsonElement> Match() => CatalogCore.CallAsync("feed", w =>
         {
-            if (!seenIds.Add(item.FilmId)) continue;
-            string key = (item.Series ? "s:" : "m:") + item.Year.ToString(CultureInfo.InvariantCulture) + ":" +
-                         CatalogText.Normalized(item.Title);
-            if (!seenKeys.Add(key)) continue;
-            uniqueHits.Add(item);
-        }
+            w.WriteString("query", text);
+            w.WriteNumber("year", year);
+            w.WriteNumber("page", page);
+            w.WriteNumber("primary", primary);
+            w.WriteStartArray("items");
+            foreach (var hit in hits)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", hit.FilmId);
+                w.WriteString("title", hit.Title);
+                w.WriteNumber("year", hit.Year);
+                w.WriteBoolean("series", hit.Series);
+                w.WriteNumber("freshTicks", hit.FreshTicks);
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+        }, ct);
 
-        if (uniqueHits.Count < 3 && year == 0 && text.Length > 0)
+        var matches = await Match().ConfigureAwait(false);
+        if (matches.GetProperty("extra").GetBoolean())
         {
             Task<(List<CatalogFeedItem> Items, bool Ok)>[] extras =
             {
@@ -905,23 +755,12 @@ public static class CatalogService
             foreach (Task<(List<CatalogFeedItem> Items, bool Ok)> extra in extras)
             {
                 if (!extra.IsCompletedSuccessfully || !extra.Result.Ok) continue;
-                foreach (CatalogFeedItem item in CatalogReleaseFeed.Filter(extra.Result.Items, tokens, year))
-                {
-                    if (!seenIds.Add(item.FilmId)) continue;
-                    string key = (item.Series ? "s:" : "m:") + item.Year.ToString(CultureInfo.InvariantCulture) + ":" +
-                                 CatalogText.Normalized(item.Title);
-                    if (!seenKeys.Add(key)) continue;
-                    uniqueHits.Add(item);
-                }
+                hits.AddRange(extra.Result.Items);
             }
-            uniqueHits = uniqueHits.OrderByDescending(item => item.FreshTicks).ToList();
+            if (hits.Count > primary) matches = await Match().ConfigureAwait(false);
         }
-
-        const int feedPageSize = 10;
-        int start = (page - 1) * feedPageSize;
-        if (start >= uniqueHits.Count) return new SearchPart(new List<Film>(), ok, false, 3);
-        List<CatalogFeedItem> slice = uniqueHits.Skip(start).Take(feedPageSize).ToList();
-        bool hasMore = uniqueHits.Count > start + slice.Count;
+        var slice = CatalogCore.Select(matches, hits);
+        bool hasMore = matches.GetProperty("hasMore").GetBoolean();
 
         Film?[] results = new Film?[slice.Count];
         int failures = 0;
@@ -941,7 +780,7 @@ public static class CatalogService
         }
         List<Film> films = results.Where(film => film != null).Select(film => film!).ToList();
         bool artworkOk = failures == 0;
-        return new SearchPart(films, ok && artworkOk, hasMore, 3);
+        return new SourcePage(films, hasMore, ok && artworkOk);
 
         async Task Work(int index)
         {
@@ -972,17 +811,5 @@ public static class CatalogService
                 if (acquired) gate.Release();
             }
         }
-    }
-
-    private static int MatchQuality(Film film, string text)
-    {
-        string query = CatalogText.Normalized(text);
-        if (query.Length == 0) return 0;
-        string title = CatalogText.Normalized(film.Title);
-        string original = CatalogText.Normalized(film.Original);
-        if (title == query || original == query) return 0;
-        if (title.StartsWith(query, StringComparison.Ordinal) || original.StartsWith(query, StringComparison.Ordinal)) return 1;
-        if (title.Contains(query, StringComparison.Ordinal) || original.Contains(query, StringComparison.Ordinal)) return 2;
-        return 3;
     }
 }

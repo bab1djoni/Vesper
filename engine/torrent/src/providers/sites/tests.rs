@@ -213,6 +213,53 @@ async fn dub_refresh_retries_same_quality_and_refuses_foreign_paths() {
 }
 
 #[tokio::test]
+async fn dub_refresh_avoids_a_reassigned_unreachable_cdn() {
+    let masters = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    let http = Http::mock(move |url, _| match url {
+        MASTER => Ok(match masters.fetch_add(1, Ordering::Relaxed) {
+            0 => playlist(1),
+            1 | 2 => playlist(1).replace("temporary", "renewed"),
+            3 => playlist(2),
+            _ => panic!("unbounded master refresh"),
+        }),
+        v if v.starts_with("https://cdn1.anivids.link/") => {
+            assert_eq!(failed.fetch_add(1, Ordering::Relaxed), 0);
+            Err(Error::Network)
+        }
+        v if v.starts_with("https://cdn2.anivids.link/") => {
+            Ok("#EXTM3U\n#EXTINF:8,\n1.ts\n#EXT-X-ENDLIST".into())
+        }
+        _ => panic!("unexpected request"),
+    });
+    let rows = refresh(&http, PATH, 720).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].height, 720);
+    assert_eq!(rows[0].master, PATH);
+    assert!(rows[0].url.starts_with("https://cdn2.anivids.link/"));
+}
+
+#[tokio::test]
+async fn dub_refresh_bounds_repeated_outages_and_propagates_denials() {
+    for error in [Error::Network, Error::Status(403), Error::Legal] {
+        let masters = AtomicUsize::new(0);
+        let requests = AtomicUsize::new(0);
+        let http = Http::mock(move |url, _| {
+            if url == MASTER {
+                assert!(masters.fetch_add(1, Ordering::Relaxed) < 4);
+                return Ok(playlist(1));
+            }
+            match requests.fetch_add(1, Ordering::Relaxed) {
+                0 => Err(Error::Network),
+                1 => Err(error),
+                _ => panic!("more than two playlist requests"),
+            }
+        });
+        assert_eq!(refresh(&http, PATH, 720).await, Err(error));
+    }
+}
+
+#[tokio::test]
 async fn band_skips_subtitles_foreign_frames_and_invalid_video_paths() {
     let q = series();
     let target = Target::new(&q, "sameband").unwrap();

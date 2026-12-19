@@ -1,0 +1,21 @@
+<Project>
+  <!-- A project that references Vesper inherits its native content. Standalone
+       test projects import this file alongside the linked C# sources. -->
+  <PropertyGroup>
+    <PlaybackManifest>$(MSBuildThisFileDirectory)../engine/torrent/Cargo.toml</PlaybackManifest>
+    <PlaybackTargetDir>$(CARGO_TARGET_DIR)</PlaybackTargetDir>
+    <PlaybackTargetDir Condition="'$(PlaybackTargetDir)' == ''">$(MSBuildThisFileDirectory)../engine/torrent/target</PlaybackTargetDir>
+    <PlaybackName Condition="'$(OS)' == 'Windows_NT' or '$(RuntimeIdentifier)' == 'win-x64'">vesper_playback.dll</PlaybackName>
+    <PlaybackName Condition="'$(PlaybackName)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">libvesper_playback.dylib</PlaybackName>
+    <PlaybackName Condition="'$(PlaybackName)' == ''">libvesper_playback.so</PlaybackName>
+    <PlaybackBinary>$(PlaybackTargetDir)/release/$(PlaybackName)</PlaybackBinary>
+    <PlaybackBinary Condition="'$(VESPER_PLAYBACK_LIB)' != ''">$(VESPER_PLAYBACK_LIB)</PlaybackBinary>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="$(PlaybackBinary)" Link="$(PlaybackName)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildPlaybackCore" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(VESPER_PLAYBACK_LIB)' == '' and '$(MSBuildProjectExtension)' == '.csproj'">
+    <Exec Command="cargo build --locked --release -p vesper-playback --manifest-path &quot;$(PlaybackManifest)&quot; --target-dir &quot;$(PlaybackTargetDir)&quot;" />
+  </Target>
+</Project>

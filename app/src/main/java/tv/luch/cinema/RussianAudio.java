@@ -6,54 +6,41 @@ import androidx.media3.common.*;
 import androidx.media3.exoplayer.source.TrackGroupArray;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection.Definition;
-import java.util.Locale;
-import java.util.regex.Pattern;
+import java.util.ArrayList;
+import org.json.JSONArray;
 
 /** Torrent audio is opt-in. Media3's preferred language alone allows a foreign fallback. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class RussianAudio {
-    private static final Pattern TAG=Pattern.compile("rus|ru(?:-[a-z0-9]{1,8})*");
-
-    private static final Pattern OTHER=Pattern.compile(
-        "(?:^| )(?:ukr?|ua|ukrainian|украинск\\p{L}*|українськ\\p{L}*|eng?|english|английск\\p{L}*|jpn|ja|japanese|японск\\p{L}*|"+
-        "bel|belarusian|белорусск\\p{L}*|deu|german|немецк\\p{L}*|fra|french|французск\\p{L}*|spa|spanish|испанск\\p{L}*|"+
-        "commentary|комментар\\p{L}*|subtitles?|субтитр\\p{L}*)(?: |$)");
-
+    private static boolean supported(int type,int support,Format format){
+        return type==C.TRACK_TYPE_AUDIO && support==C.FORMAT_HANDLED &&
+                (format.roleFlags&(C.ROLE_FLAG_SUBTITLE|C.ROLE_FLAG_CAPTION))==0;
+    }
     static boolean allowed(int type,int support,Format format){
-        if(type!=C.TRACK_TYPE_AUDIO||support!=C.FORMAT_HANDLED||
-                (format.roleFlags&(C.ROLE_FLAG_SUBTITLE|C.ROLE_FLAG_CAPTION))!=0)return false;
-        if(format.label!=null&&OTHER.matcher(ReleaseFeed.normalized(format.label)).find())return false;
-        String language=format.language==null?"":format.language.trim().toLowerCase(Locale.ROOT);
-        if(!language.isEmpty()&&!language.equals("und"))return TAG.matcher(language).matches();
-        if(format.label==null)return false;
-        return switch(format.label.trim().toLowerCase(Locale.ROOT)){
-            case "русский","русский язык","русская","русская озвучка","russian","ru","rus" -> true;
-            default -> false;
-        };
+        return supported(type,support,format) && PlaybackCore.call("selection.allowed",
+            "language",format.language,"label",format.label).optBoolean("allowed");
+    }
+    static boolean sameStudio(String choice,String label){
+        return PlaybackCore.call("selection.sameStudio","studio",choice,"label",label).optBoolean("match");
     }
 
-    // Choose a single supported track on the playback thread, before a decoder can start.
-    // The old override is only a preference until the new renderer confirms support.
-    static boolean sameStudio(String choice,String label){
-        if(choice==null||choice.isEmpty()||label==null||label.isEmpty())return false;
-        if(choice.equalsIgnoreCase(label))return true;
-        String key=AnimeVoices.key(choice);
-        return !key.isEmpty()&&key.equals(AnimeVoices.key(label));
-    }
+    // Only the renderer knows which tracks are supported. Pass those to Rust
+    // together, including the previous override, before a decoder can start.
     static final class Selector extends DefaultTrackSelector {
         private final TrackSelectionParameters saved;
         private final String studio;
-        Selector(Context context,TrackSelectionParameters saved){this(context,saved,null);}
-        Selector(Context context,TrackSelectionParameters saved,String studio){
+        private final int track;
+        Selector(Context context,TrackSelectionParameters saved){this(context,saved,null,0);}
+        Selector(Context context,TrackSelectionParameters saved,String studio,int track){
             super(context);
             this.studio=studio;
+            this.track=track;
             this.saved=saved;
         }
         @Override protected Pair<Definition,Integer> selectAudioTrack(MappedTrackInfo info,
                 int[][][] supports,int[] mixedMimeSupport,Parameters params){
-            Pair<Definition,Integer> first=null,match=null;
-            int russianTracks=0;
-            boolean unnamed=false;
+            ArrayList<Pair<Definition,Integer>> tracks=new ArrayList<>();
+            JSONArray rows=new JSONArray();
             for(int r=0;r<info.getRendererCount();r++){
                 if(info.getRendererType(r)!=C.TRACK_TYPE_AUDIO)continue;
                 TrackGroupArray groups=info.getTrackGroups(r);
@@ -61,20 +48,17 @@ final class RussianAudio {
                     TrackGroup group=groups.get(g);
                     TrackSelectionOverride previous=saved==null?null:saved.overrides.get(group);
                     for(int i=0;i<group.length;i++){
-                        if(!allowed(group.type,info.getTrackSupport(r,g,i),group.getFormat(i)))continue;
-                        if(previous!=null&&previous.trackIndices.contains(i))
-                            return Pair.create(new Definition(group,i),r);
-                        if(sameStudio(studio,group.getFormat(i).label))match=Pair.create(new Definition(group,i),r);
-                        russianTracks++;
-                        String label=group.getFormat(i).label;
-                        unnamed=label==null||AnimeVoices.key(label).isEmpty();
-                        if(first==null)first=Pair.create(new Definition(group,i),r);
+                        Format format=group.getFormat(i);
+                        if(!supported(group.type,info.getTrackSupport(r,g,i),format))continue;
+                        tracks.add(Pair.create(new Definition(group,i),r));
+                        rows.put(PlaybackCore.fields("label",format.label,"language",format.language,
+                            "previous",previous!=null&&previous.trackIndices.contains(i)));
                     }
                 }
             }
-            // Release-level credits can describe the only, unnamed Russian track.
-            if(studio==null||studio.isEmpty()||russianTracks==1&&unnamed)return first;
-            return match;
+            int i=PlaybackCore.call("selection.audio","rows",rows,"studio",studio,
+                    "strict",true,"track",track).optInt("index",-1);
+            return i<0?null:tracks.get(i);
         }
     }
 

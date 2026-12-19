@@ -176,6 +176,94 @@ if (args.Length >= 2 && args[0] == "--probe-seasons")
     return ok ? 0 : 1;
 }
 
+await Check("catalog sessions isolate concurrent pages and survive rejected documents", async () =>
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+    await Task.WhenAll(Enumerable.Range(0, 8).Select(async page =>
+    {
+        using var session = CatalogCore.BeginPage();
+        async Task Query(int index)
+        {
+            string label = $"page-{page}-item-{index}";
+            var reply = await CatalogCore.CallAsync("query", w =>
+            {
+                w.WriteString("query", label + " (2020)");
+                w.WriteNumber("latest", 2026);
+            }, timeout.Token);
+            Assert(reply.GetProperty("title").GetString() == label && reply.GetProperty("year").GetInt32() == 2020,
+                "catalog responses crossed");
+        }
+        await Task.WhenAll(Enumerable.Range(0, 16).Select(Query));
+        try
+        {
+            await CatalogCore.CallAsync("unknown", _ => { }, timeout.Token);
+            throw new Exception("unknown operation accepted");
+        }
+        catch (InvalidDataException) { }
+        await Query(17);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        try
+        {
+            await CatalogCore.CallAsync("version", _ => { }, cancelled.Token);
+            throw new Exception("pre-cancelled call succeeded");
+        }
+        catch (OperationCanceledException) { }
+        await Query(18);
+    }));
+});
+
+await Check("Shikimori cached searches do not wait for a pending network request", async () =>
+{
+    string? previous = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    string root = Path.Combine(Path.GetTempPath(), "vesper-shiki-" + Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    int calls = 0;
+    CatalogHttp.ClearMemory();
+    CatalogHttp.NetworkOverride = async (url, _, ct) =>
+    {
+        Interlocked.Increment(ref calls);
+        if (url.Contains("pending"))
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(ct);
+        }
+        return "[]";
+    };
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    try
+    {
+        var seed = await ShikimoriCatalog.SearchAsync("cached", 0, timeout.Token);
+        Assert(seed.Ok, "cannot seed cache");
+        CatalogHttp.ClearMemory();
+        var pending = ShikimoriCatalog.SearchAsync("pending", 0, timeout.Token);
+        await started.Task.WaitAsync(timeout.Token);
+        var duplicate = ShikimoriCatalog.SearchAsync("pending", 0, timeout.Token);
+        try
+        {
+            var cached = await ShikimoriCatalog.SearchAsync("cached", 0, timeout.Token).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert(cached.Ok && !pending.IsCompleted && calls == 2, "fresh disk entry waited for the network");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await Task.WhenAll(pending, duplicate);
+        }
+        Assert(pending.Result.Ok && duplicate.Result.Ok && calls == 2, "duplicate fetch");
+    }
+    finally
+    {
+        release.TrySetResult();
+        timeout.Cancel();
+        CatalogHttp.NetworkOverride = null;
+        CatalogHttp.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+    }
+});
+
 await Check("query parser and text helpers", () =>
 {
     Assert(CatalogText.TryParseQuery("Интерстеллар 2014", out string text, out int year) && text == "Интерстеллар" && year == 2014, "space year");
@@ -929,6 +1017,97 @@ await Check("unknown section is empty", async () =>
 {
     IReadOnlyList<Film> rows = await CatalogService.LoadAsync("unknown", "", CancellationToken.None);
     Assert(rows.Count == 0, "unknown section");
+});
+
+await Check("search combines providers, removes duplicates and honors the query year", async () =>
+{
+    string? previous = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    string root = Path.Combine(Path.GetTempPath(), "vesper-merged-" + Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    CatalogService.ClearMemory();
+    CatalogHttp.ClearMemory();
+    CatalogReleaseFeed.ClearMemory();
+    int outdatedDetails = 0;
+    int rutubeYear = 2024;
+    string Card(string slug, string title, int year = 2024) => $"""
+        <li class="results-item-wrap">
+          <meta itemprop="image" content="https://img1.zonapic.com/images/film_240/123/42.jpg">
+          <a class="results-item" href="/movies/{slug}" title="{title} ({year})">
+            <div class="results-item-title">{title}</div><span class="results-item-year">{year}</span>
+          </a>
+        </li>
+        """;
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        if (url == ZonaCatalog.SearchUrl("Ёж"))
+            return Task.FromResult(Card("woods", "Лесной ёж") + Card("other", "Лиса") + Card("old", "Ёж", 2021));
+        if (url == ZonaCatalog.Base + "/movies/old") Interlocked.Increment(ref outdatedDetails);
+        if (url.StartsWith(ZonaCatalog.Base + "/movies/", StringComparison.Ordinal))
+            return Task.FromResult("<html><body></body></html>");
+        if (url.StartsWith("https://rutube.ru/", StringComparison.Ordinal))
+        {
+            Assert(url.Contains($"year={rutubeYear}&"), "query year not sent to RUTUBE");
+            return Task.FromResult("""
+                [
+                  {"id":"rutube-11111111111111111111111111111111","name":"Еж","year":2024,
+                   "type":"movie","poster":"https://pic.rtbcdn.ru/a.jpg"},
+                  {"id":"rutube-22222222222222222222222222222222","name":"Ёж","year":2020,
+                   "type":"movie","poster":"https://pic.rtbcdn.ru/b.jpg"},
+                  {"id":"rutube-33333333333333333333333333333333","name":"Лесной — ёж","year":2024,
+                   "type":"movie","poster":"https://pic.rtbcdn.ru/c.jpg"}
+                ]
+                """);
+        }
+        if (url.StartsWith("https://releases.yourok.ru/", StringComparison.Ordinal))
+            return Task.FromResult("""{"items":[]}""");
+        if (url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal) ||
+            url.StartsWith("https://shikimori.io/", StringComparison.Ordinal)) return Task.FromResult("[]");
+        throw new IOException("unexpected catalog URL " + url);
+    };
+    try
+    {
+        var result = await CatalogService.LoadPageAsync("search", "Ёж (2024)", 1, new(), CancellationToken.None);
+        Assert(result.Items.Select(row => row.Id).SequenceEqual(
+            new[] { "rutube-11111111111111111111111111111111", "zona/movies/woods" }), "search order or duplicates");
+        Assert(!result.HasMore, "complete search is not partial");
+        rutubeYear = 0;
+        var filtered = await CatalogService.LoadPageAsync("search", "Ёж", 1, new() { Start = 2024, End = 2024 }, CancellationToken.None);
+        Assert(filtered.Items.Select(row => row.Id).SequenceEqual(result.Items.Select(row => row.Id)), "exact year filter");
+        Assert(outdatedDetails == 0, "requested details outside the selected year");
+        var range = await CatalogService.LoadPageAsync("search", "Ёж", 1, new() { Start = 2021, End = 2024 }, CancellationToken.None);
+        Assert(range.Items.Any(row => row.Id == "zona/movies/old"), "range excluded older film");
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogHttp.ClearMemory();
+        CatalogService.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+    }
+});
+
+await Check("catalog filter preserves records and uses watched flags only on request", async () =>
+{
+    Film[] rows = [
+        new("a", "Первый", "", 2023, false, false, "", "", "", 7.5) { Genres = ["Короткий метр"] },
+        new("b", "Второй", "", 2024, false, false, "", "", "", 8) { Genres = ["Короткометражка"] },
+        new("c", "Третий", "", 2024, false, false, "", "", "", 8) { Genres = ["Короткий метр"] }
+    ];
+    var filter = new CatalogFilter { Include = ["Короткометражка"], Sort = 2 };
+    var sorted = await CatalogCore.FilterAsync(rows, filter, _ => throw new Exception("unexpected history access"), default);
+    Assert(sorted.SequenceEqual(new[] { rows[1], rows[2], rows[0] }) && ReferenceEquals(sorted[0], rows[1]), "stable indices");
+    var fresh = await CatalogCore.FilterAsync(rows, filter with { Fresh = true }, id => id == "c", default);
+    Assert(fresh.SequenceEqual(new[] { rows[1], rows[0] }), "watched filtering");
+    using var canceled = new CancellationTokenSource();
+    canceled.Cancel();
+    try
+    {
+        await CatalogCore.FilterAsync(rows, filter, null, canceled.Token);
+        throw new Exception("filter cancellation ignored");
+    }
+    catch (OperationCanceledException) when (canceled.IsCancellationRequested) { }
 });
 
 await Check("search empty query is empty", async () =>

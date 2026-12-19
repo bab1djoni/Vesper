@@ -5,15 +5,24 @@ import java.util.*;
 import static org.junit.Assert.*;
 
 public class CinemaWebTest {
-    @Test public void synopsisUsesOnlyDistinctVisibleBlocks(){
+    @Test public void synopsisUsesOnlyDistinctVisibleBlocks()throws Exception{
+        Film film=CinemaWeb.parse(doc,new HashMap<>(),new HashMap<>()).get(0);
         String teaser="<div class='entity-desc-description'>Наступила ночь.</div>";
         String story="<div class='entity-desc-description'>Наступила ночь. Город спит.</div>";
         String end="<div class='entity-desc-description'>Рассвет.</div>";
         for(String body:new String[]{teaser+story,story+teaser,story+story,story}){
-            assertEquals("Наступила ночь. Город спит.\n\nРассвет.",CinemaWeb.synopsis(
-                org.jsoup.Jsoup.parse("<meta name='description' content='Наступила ночь.'>"+body+end)));
+            assertEquals("Наступила ночь. Город спит.\n\nРассвет.",CinemaWeb.parseDetail(film,
+                "<meta name='description' content='Наступила ночь.'>"+body+end).desc);
         }
-        assertEquals("",CinemaWeb.synopsis(org.jsoup.Jsoup.parse("<meta name='description' content='Текст'>")));
+        assertEquals("",CinemaWeb.parseDetail(film,"<meta name='description' content='Текст'>").desc);
+    }
+    @Test public void episodeNumbersAndNames()throws Exception{
+        Map<Integer,String> rows=CinemaWeb.parseEpisodes(
+            "<a class=entity-episode-link data-episode=3><span class=entity-episode-name>Финал</span></a>"+
+            "<a class=entity-episode-link data-episode=01></a><a class=entity-episode-link data-episode=1></a>");
+        assertEquals(Arrays.asList(1,3),new ArrayList<>(rows.keySet()));
+        assertEquals("Серия 1",rows.get(1));
+        assertEquals("Финал",rows.get(3));
     }
     String doc="<form class=filters><select name=country><option value=country-ssha>США</option></select>"+
         "<select name=genre><option value=genre-drama>драма</option></select></form>"+
@@ -93,7 +102,9 @@ public class CinemaWebTest {
         Film.Filter filter=new Film.Filter();
         filter.include.add("Драма");filter.yes.add("США");filter.rating=7;
         assertEquals("/filter/genre-drama/country-ssha/rating-7",CinemaWeb.filters(filter,g,c));
-        assertTrue(filter.test(f,false,false,true));filter.start=2000;assertFalse(filter.test(f,false,false,true));
+        assertFalse(CatalogCore.filter(list,filter,0,true,x->false,x->false).isEmpty());
+        filter.start=2000;
+        assertTrue(CatalogCore.filter(list,filter,0,true,x->false,x->false).isEmpty());
         assertTrue(CinemaWeb.parse(doc.replace("/movies/sample","//invalid.example/"),g,c).isEmpty());
     }
     @Test public void detail()throws Exception{
@@ -103,6 +114,11 @@ public class CinemaWebTest {
         "<video poster='https://img.example.org/a.jpg'></video><link itemprop=embedUrl href='https://other.example/'>");
         assertEquals("Сюжет",item.desc);assertEquals(112,item.minutes);assertEquals("США",item.country);
         assertEquals("Драма",item.genres.get(0));assertEquals("",item.embed);
+    }
+    @Test public void runtimeFromIsoDuration()throws Exception{
+        Film f=CinemaWeb.parse(doc,new HashMap<>(),new HashMap<>()).get(0);
+        Film item=CinemaWeb.parseDetail(f,"<meta itemprop=duration content='PT1H30M'>");
+        assertEquals(90,item.minutes);
     }
     @Test public void series()throws Exception{
         Film f=CinemaWeb.parse(doc.replace("/movies/","/tvseries/"),new HashMap<>(),new HashMap<>()).get(0);

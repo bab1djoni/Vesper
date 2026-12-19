@@ -89,7 +89,9 @@ async fn master(http: &Http, path: &str) -> Result<Vec<Stream>, Error> {
 // Master and chunks must use the same client identification. A new master may
 // assign another CDN, but never silently change the selected episode or quality.
 pub(super) async fn refresh(http: &Http, path: &str, height: i32) -> Result<Vec<Stream>, Error> {
-    for attempt in 0..2 {
+    const MAX_MASTERS: usize = 4;
+    let mut failed_cdn = None;
+    for attempt in 0..MAX_MASTERS {
         let rows = match master(http, path).await {
             Err(Error::Network | Error::Status(500..=599)) if attempt == 0 => continue,
             result => result?,
@@ -97,6 +99,13 @@ pub(super) async fn refresh(http: &Http, path: &str, height: i32) -> Result<Vec<
         let Some(row) = rows.into_iter().find(|r| r.height == height) else {
             return Ok(vec![]);
         };
+        let cdn = url::Url::parse(&row.url)
+            .map_err(|_| Error::Invalid)?
+            .origin();
+        // Spend the second playlist request on a different CDN if the master can offer one.
+        if attempt + 1 < MAX_MASTERS && failed_cdn.as_ref() == Some(&cdn) {
+            continue;
+        }
         match get(http, &row.url).await {
             Ok(body)
                 if body.starts_with("#EXTM3U")
@@ -105,8 +114,10 @@ pub(super) async fn refresh(http: &Http, path: &str, height: i32) -> Result<Vec<
             {
                 return Ok(vec![row])
             }
-            Ok(_) => {}
-            Err(Error::Network | Error::Status(500..=599)) if attempt == 0 => continue,
+            Ok(_) if attempt == 0 => continue,
+            Ok(_) => return Ok(vec![]),
+            Err(Error::Network) if attempt == 0 => failed_cdn = Some(cdn),
+            Err(Error::Status(500..=599)) if attempt == 0 => continue,
             Err(error) => return Err(error),
         }
     }

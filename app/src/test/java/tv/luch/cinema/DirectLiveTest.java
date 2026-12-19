@@ -10,10 +10,13 @@ public class DirectLiveTest {
         Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE")));
         sample(Provider.RUTUBE,"Иван Васильевич меняет профессию","",1973,false);
         sample(Provider.MOSFILM,"Иван Васильевич меняет профессию","",1973,false);
-        sample(Provider.OK,"Высокая кухня","",2014,true);
         sample(Provider.ARCHIVE,"Генерал","The General",1926,false);
         sample(Provider.COMMONS,"Ночь живых мертвецов","Night of the Living Dead",1968,false);
         sample(Provider.MOBILE,"Высокая кухня","",2014,true);
+    }
+    @Test public void publicOkEpisode()throws Exception{
+        Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE")));
+        sample(Provider.OK,"Высокая кухня","",2014,true);
     }
     private void sample(Provider p,String name,String original,int year,boolean series)throws Exception{
         Film f=new Film(new JSONObject().put("name",name).put("original",original).put("id","sample")

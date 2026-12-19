@@ -23,7 +23,8 @@ internal sealed class CatalogPager
     public bool Finished { get; private set; }
     public bool IsLoading { get; set; }
     public string? ErrorMessage { get; private set; }
-    public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
+    public bool FilterFailed { get; set; }
+    public bool HasError => FilterFailed || !string.IsNullOrEmpty(ErrorMessage);
     public bool CanRequest => !IsLoading && !Finished;
     public bool CanAutoLoad => CanRequest && !HasError;
     public int PagesLoaded { get; private set; }

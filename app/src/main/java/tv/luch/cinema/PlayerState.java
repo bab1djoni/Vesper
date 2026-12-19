@@ -74,23 +74,19 @@ final class PlayerState {
         private PlayerState last, saved;
         private boolean timed;
         void observe(PlayerState state,boolean basic) {
-            if(!state.started)return;
-            // Once the live clock has taken over, a late legacy event must not
-            // erase the real position. A paused preview can already have a time.
-            if(basic&&timed)return;
-            if(!basic){
-                if(!state.ended&&(state.position<1200||state.waiting||state.seeking||state.recovering))return;
-                if(!timed&&!state.playing&&!state.ended)return;
-                timed=true;
-            }
+            JSONObject plan=PlaybackCore.call("transport.observe","started",state.started,"basic",basic,
+                "timed",timed,"ended",state.ended,"position",state.position,"waiting",state.waiting,
+                "seeking",state.seeking,"recovering",state.recovering,"playing",state.playing);
+            if(!plan.optBoolean("accepted"))return;
+            timed=plan.optBoolean("timed");
             last=state;
         }
         PlayerState checkpoint(boolean leaving){
             if(last==null||last==saved)return null;
-            if(saved!=null&&saved.ended==last.ended){
-                if(last.position==saved.position&&last.duration==saved.duration)return null;
-                if(!leaving&&saved.position>0&&last.playing&&Math.abs(last.position-saved.position)<10000)return null;
-            }
+            if(saved!=null&&!PlaybackCore.call("transport.checkpoint","leaving",leaving,
+                "position",last.position,"duration",last.duration,"playing",last.playing,
+                "ended",last.ended,"saved",saved.position,"savedDuration",saved.duration,
+                "savedEnded",saved.ended).optBoolean("save"))return null;
             return saved=last;
         }
     }

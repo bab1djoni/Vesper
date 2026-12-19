@@ -57,21 +57,31 @@ struct Detail {
     var episodes: [Int] = []
 }
 
-extension String {
-    func captures(_ pattern: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators, .caseInsensitive]) else { return [] }
-        return regex.matches(in: self, range: NSRange(startIndex..., in: self)).compactMap {
-            guard $0.numberOfRanges > 1, let r = Range($0.range(at: 1), in: self) else { return nil }
-            return String(self[r])
-        }
-    }
+struct Criteria: Codable, Hashable {
+    var start = 0, end = 0, rating = 0, sort = 0
+    var fresh = false
+    var include:[String] = [], exclude:[String] = [], yes:[String] = [], no:[String] = []
+    var count:Int { include.count + exclude.count + yes.count + no.count + [start>0 || end>0,rating>0,fresh,sort>0].filter{$0}.count }
 
-    var plain: String {
-        var s = replacingOccurrences(of: "<[^>]*>", with: " ", options: .regularExpression)
-        for (a,b) in [("&quot;","\""),("&#39;","'"),("&nbsp;"," "),("&laquo;","«"),("&raquo;","»"),("&mdash;","—"),("&amp;","&")] {
-            s = s.replacingOccurrences(of: a, with: b)
+    func apply(_ list:[Film], watched:Set<String>) async throws -> [Film] {
+        guard count > 0, !list.isEmpty else {return list}
+        struct Item:Encodable {
+            let title:String, year:Int, rating:Double, genres:[String], countries:[String], watched:Bool
         }
-        return s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        struct Request:Encodable { let op="filter", filter:Criteria, items:[Item] }
+        struct Result:Decodable { let indices:[Int] }
+        let items=list.map { f in
+            Item(title:f.title, year:f.year, rating:f.numericRating, genres:f.categories,
+                 countries:f.countries, watched:watched.contains(f.id))
+        }
+        var filter=self
+        // Finder-style localized collation also orders numeric suffixes ("2" before "10").
+        if sort == 3 { filter.sort=0 }
+        let reply:Result = try await Catalog.call(Request(filter:filter,items:items))
+        guard reply.indices.allSatisfy(list.indices.contains), Set(reply.indices).count == reply.indices.count
+        else {throw URLError(.cannotParseResponse)}
+        let result=reply.indices.map{list[$0]}
+        return sort == 3 ? result.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending} : result
     }
 }
 
@@ -121,27 +131,57 @@ enum Catalog {
         return data
     }
 
-    static func cards(_ html: String) -> [Film] {
-        var seen = Set<String>()
-        return html.captures(#"<li\b[^>]*\bresults-item-wrap\b[^>]*>(.*?)</li>"#).compactMap { block in
-            guard let id = block.captures(#"href="(/(?:movies|tvseries)/[a-z0-9-]+)""#).first,
-                  let title = block.captures(#"class="results-item-title"[^>]*>(.*?)</div>"#).first?.plain,
-                  !title.isEmpty, let year = block.captures(#"results-item-year"[^>]*>\s*(\d{4})"#).first.flatMap(Int.init),
-                  seen.insert(id).inserted else { return nil }
-            let image = block.captures(#"itemprop="image"[^>]*content="([^"]+)""#).first
-            let rating = block.captures(#"results-item-rating"[^>]*>\s*<span>\s*([\d.,]+)"#).first ?? ""
-            let film = Film(id: id, title: title, year: year, poster: trusted(image, ["zonapic.com"]), rating: rating)
-            return film.valid ? film : nil
+    static func call<Request:Encodable, Reply:Decodable>(_ request:Request) async throws -> Reply {
+        let limit=16 << 20
+        let input=Pipe(), output=Pipe(), process=Process()
+        guard let helper=Bundle.main.url(forAuxiliaryExecutable:"vesper-engine") else {throw URLError(.fileDoesNotExist)}
+        process.executableURL=helper
+        process.arguments=["browse"]
+        process.standardInput=input
+        process.standardOutput=output
+        process.standardError=FileHandle.nullDevice
+        let data=try JSONEncoder().encode(request)
+        guard data.count <= limit else {throw URLError(.dataLengthExceedsMaximum)}
+        try Task.checkCancellation()
+        try process.run()
+        let deadline=DispatchWorkItem { if process.isRunning {process.terminate()} }
+        DispatchQueue.global().asyncAfter(deadline:.now()+6,execute:deadline)
+        defer {
+            deadline.cancel()
+            if process.isRunning {process.terminate()}
         }
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try input.fileHandleForWriting.write(contentsOf:data)
+            try input.fileHandleForWriting.close()
+            var reply=Data()
+            while let chunk=try output.fileHandleForReading.read(upToCount:65536), !chunk.isEmpty {
+                guard chunk.count <= limit-reply.count else {throw URLError(.dataLengthExceedsMaximum)}
+                reply.append(chunk)
+            }
+            process.waitUntilExit()
+            try Task.checkCancellation()
+            guard process.terminationStatus==0 else {throw URLError(.cannotParseResponse)}
+            return try JSONDecoder().decode(Reply.self,from:reply)
+        } onCancel: {if process.isRunning {process.terminate()}}
     }
 
-    static func parseDetail(_ html: String, film: Film) -> Detail {
-        let summary = html.captures(#"class="entity-desc-description[^"]*"[^>]*>(.*?)</div>"#).first?.plain ?? ""
-        let image = html.captures(#"<video\b[^>]*poster="([^"]+)""#).first
-        let seasons = html.captures("href=\"" + NSRegularExpression.escapedPattern(for: film.id) + #"/season-([1-9]\d{0,2})""#)
-        let episodes = html.captures(#"entity-episode-link[^>]*data-episode="([1-9]\d{0,4})""#)
-        return Detail(summary: summary, image: trusted(image, ["imgzona.video","zonapic.com"]),
-                      seasons: Set(seasons.compactMap(Int.init)).sorted(), episodes: Set(episodes.compactMap(Int.init)).sorted())
+    static func cards(_ html: String) async throws -> [Film] {
+        struct Request:Encodable {let op="zona.list", profile="swift", html:String}
+        struct Card:Decodable {let path:String, title:String, year:Int, poster:String, ratingText:String}
+        struct Result:Decodable {let cards:[Card]}
+        let result:Result=try await call(Request(html:html))
+        return result.cards.map { row in
+            Film(id:row.path,title:row.title,year:row.year,poster:trusted(row.poster,["zonapic.com"]),rating:row.ratingText)
+        }.filter(\.valid)
+    }
+
+    static func parseDetail(_ html: String, film: Film) async throws -> Detail {
+        struct Request:Encodable {let op="zona.detail", profile="swift", html:String, path:String, series:Bool}
+        struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
+        let row:Result=try await call(Request(html:html,path:film.id,series:film.serial))
+        return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
+                      seasons:row.seasons,episodes:row.numbers)
     }
 
     static func list(_ shelf: Shelf, page: Int = 1, query: String = "", genre: String = "", year: Int = 0) async throws -> [Film] {
@@ -157,7 +197,8 @@ enum Catalog {
             let (a, m) = await (anime, movies)
             try Task.checkCancellation()
             if m == nil && a == nil { throw URLError(.cannotConnectToHost) }
-            return (m.map { cards(String(decoding: $0, as: UTF8.self)) } ?? []) + (a ?? [])
+            if let m { return try await cards(String(decoding:m,as:UTF8.self)) + (a ?? []) }
+            return a ?? []
         }
         let section = shelf == .shows ? "/tvseries" : "/movies"
         var filters = [String]()
@@ -165,26 +206,18 @@ enum Catalog {
         if year > 0 { filters.append("year-\(year)") }
         let path = filters.isEmpty ? "" : "/filter/" + filters.joined(separator: "/")
         let data = try await get(site + section + path + (page > 1 ? "?page=\(page)" : ""))
-        return cards(String(decoding: data, as: UTF8.self))
-    }
-
-    typealias Row = [String: Any]
-    static func allowed(_ r: Row) -> Bool {
-        r["is_blocked_by_geo"] as? Bool == false && r["is_blocked_by_copyrights"] as? Bool == false
-            && (r["age_rating"] as? Row)?["is_adult"] as? Bool != true
+        return try await cards(String(decoding: data, as: UTF8.self))
     }
 
     static func animeList(_ path: String) async throws -> [Film] {
-        let json = try JSONSerialization.jsonObject(with: await get(liberty + "/api/v1/" + path))
-        guard let rows = json as? [Row] ?? (json as? Row)?["data"] as? [Row] else { throw URLError(.cannotParseResponse) }
-        var seen = Set<Int>()
-        return rows.compactMap { row -> Film? in
-            guard allowed(row), let id = row["id"] as? Int, id > 0, seen.insert(id).inserted,
-                  let title = (row["name"] as? Row)?["main"] as? String, !title.isEmpty else { return nil }
-            let path = (row["poster"] as? Row)?["src"] as? String ?? ""
-            let poster = path.hasPrefix("/storage/releases/posters/\(id)/") ? URL(string: liberty + path) : nil
-            return Film(id: "/anime/\(id)", title: title, year: row["year"] as? Int ?? 0, poster: poster,
-                        summary: (row["description"] as? String ?? "").plain)
+        struct Request:Encodable {let op="anime.liberty", profile="swift", body:String}
+        struct Card:Decodable {let liberty:Int, title:String, year:Int, poster:String, overview:String}
+        struct Result:Decodable {let items:[Card]}
+        let data=try await get(liberty + "/api/v1/" + path)
+        let result:Result=try await call(Request(body:String(decoding:data,as:UTF8.self)))
+        return result.items.map { row in
+            Film(id:"/anime/\(row.liberty)",title:row.title,year:row.year,
+                 poster:trusted(row.poster,["aniliberty.top"]),summary:row.overview)
         }
     }
 
@@ -193,28 +226,20 @@ enum Catalog {
         if !film.anime {
             let suffix = season.map { "/season-\($0)" } ?? ""
             let html = try await get(site + film.id + suffix)
-            return parseDetail(String(decoding: html, as: UTF8.self), film: film)
+            return try await parseDetail(String(decoding: html, as: UTF8.self), film: film)
         }
         let id = String(film.id.dropFirst(7))
         let data = try await get(liberty + "/api/v1/anime/releases/" + id)
-        guard let row = try JSONSerialization.jsonObject(with: data) as? Row, allowed(row),
-              row["id"] as? Int == Int(id), let episodes = row["episodes"] as? [Row] else { throw URLError(.cannotParseResponse) }
-        return Detail(summary: film.summary, episodes: episodeNumbers(episodes, release: film.liberty))
+        return Detail(summary:film.summary, episodes:try await episodeNumbers(data,release:film.liberty))
     }
 
-    // Only the engine resolves HLS. Other studios may offer an episode even
-    // when this catalog entry has no stream for it.
-    static func episodeNumbers(_ episodes: [Row], release: Int) -> [Int] {
-        let numbers = episodes.compactMap { row -> Int? in
-            guard row["release_id"] as? Int == release,
-                  let ordinal = row["ordinal"] as? Int,
-                  (1...99999).contains(ordinal) else { return nil }
-            return ordinal
-        }
-        return Set(numbers).sorted()
+    static func episodeNumbers(_ data:Data, release:Int) async throws -> [Int] {
+        struct Request:Encodable {let op="anime.detail", liberty:Int, body:String}
+        struct Result:Decodable {let episodes:[Int]}
+        let result:Result=try await call(Request(liberty:release,body:String(decoding:data,as:UTF8.self)))
+        return result.episodes
     }
 }
-
 
 struct FilmInfo: Codable,Hashable {
     let id,title,original,poster,backdrop,overview:String
