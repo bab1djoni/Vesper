@@ -6,6 +6,17 @@ using System.Text.Json;
 namespace Vesper;
 
 /// <summary>Сохранённая позиция просмотра одного фильма или серии.</summary>
+internal sealed record WatchSource(string Tab, string? Provider = null, string? Voice = null,
+    int Height = 0, string? Release = null, int? FileIndex = null, string? Quality = null)
+{
+    internal static WatchSource From(StreamOption row) =>
+        new("online", row.Source?.Provider ?? row.AnimeProvider, row.Studio, row.Height);
+
+    internal StreamOption? Match(IEnumerable<StreamOption> rows) =>
+        rows.Where(r => (r.Source?.Provider ?? r.AnimeProvider) == Provider && r.Studio == Voice)
+            .OrderBy(r => Math.Abs((long)r.Height - Height)).FirstOrDefault();
+}
+
 internal sealed class ProgressEntry
 {
     public Film? Film { get; set; }
@@ -13,6 +24,7 @@ internal sealed class ProgressEntry
     public double DurationMs { get; set; }
     public int Season { get; set; }
     public int Episode { get; set; }
+    public WatchSource? Source { get; set; }
     public long UpdatedUtc { get; set; }
 }
 
@@ -179,6 +191,7 @@ internal static class StateStore
                     DurationMs = duration,
                     Season = season,
                     Episode = episode,
+                    Source = raw.Source,
                     UpdatedUtc = raw.UpdatedUtc,
                 };
 
@@ -439,8 +452,34 @@ internal static class StateStore
             DurationMs = entry.DurationMs,
             Season = entry.Season,
             Episode = entry.Episode,
+            Source = entry.Source,
             UpdatedUtc = entry.UpdatedUtc,
         };
+    }
+
+    public static ProgressEntry[] History()
+    {
+        EnsureLoaded();
+        lock (Gate)
+        {
+            var completed = _data.Watched.Where(w => w.Film != null).Select(w => new ProgressEntry
+            {
+                Film = w.Film, Season = w.Season, Episode = w.Episode, UpdatedUtc = w.CompletedUtc
+            });
+            return GetProgressEntries().Concat(completed).OrderByDescending(p => p.UpdatedUtc)
+                .DistinctBy(p => TrackKey(p.Film!, p.Season, p.Episode)).Take(500).ToArray();
+        }
+    }
+
+    public static void Forget(ProgressEntry entry)
+    {
+        EnsureLoaded();
+        lock (Gate)
+        {
+            var key = TrackKey(entry.Film!, entry.Season, entry.Episode);
+            _data.Progress.RemoveAll(p => p.Film != null && TrackKey(p.Film, p.Season, p.Episode) == key);
+            _data.Watched.RemoveAll(p => p.Film != null && TrackKey(p.Film, p.Season, p.Episode) == key);
+        }
     }
 
     public static IReadOnlyList<ProgressEntry> GetProgressEntries()
@@ -458,6 +497,7 @@ internal static class StateStore
                     DurationMs = p.DurationMs,
                     Season = p.Season,
                     Episode = p.Episode,
+                    Source = p.Source,
                     UpdatedUtc = p.UpdatedUtc,
                 })
                 .ToList();
@@ -468,7 +508,7 @@ internal static class StateStore
     /// Обновляет позицию. Позиции короче порога не затирают сохранённый прогресс,
     /// а почти досмотренный фильм убирается из «Продолжить просмотр».
     /// </summary>
-    public static void UpdateProgress(Film film, int season, int episode, long positionMs, long durationMs)
+    public static void UpdateProgress(Film film, int season, int episode, long positionMs, long durationMs, WatchSource? source = null)
     {
         var normalized = NormalizeFilm(film);
         if (normalized is null)
@@ -502,6 +542,7 @@ internal static class StateStore
 
             var entry = existing ?? new ProgressEntry();
             entry.Film = normalized;
+            entry.Source = source;
             entry.PositionMs = position;
             entry.DurationMs = duration;
             entry.Season = safeSeason;

@@ -1,0 +1,21 @@
+name: Windows
+on:
+  pull_request:
+    paths: ['windows/**', 'windows-tests/**', '.github/workflows/windows.yml']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build windows/Vesper.csproj -c Release
+      - run: dotnet run --project windows-tests/State -c Release
+      - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
+      - run: node windows-tests/site-handoff.cjs

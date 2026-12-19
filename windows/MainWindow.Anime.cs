@@ -54,7 +54,7 @@ public partial class MainWindow
         try
         {
             var rows = await ResolveAnime(film, episode, provider, timeout.Token).WaitAsync(timeout.Token);
-            return rows.Where(row => !string.IsNullOrWhiteSpace(row?.Url)).ToArray();
+            return rows.Where(row => !string.IsNullOrWhiteSpace(row?.Url)).Select(row => row with { AnimeProvider = provider }).ToArray();
         }
         catch (Exception)
         {

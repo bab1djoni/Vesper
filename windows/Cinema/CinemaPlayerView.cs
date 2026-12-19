@@ -181,6 +181,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 setVisible(true);
             }
             function toggle(){
+                stopHandoff();
                 try{
                     if(video.paused){var p=video.play();if(p&&p.catch)p.catch(function(){});}
                     else{video.pause();}
@@ -189,6 +190,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 show();
             }
             function nudge(deltaMs){
+                stopHandoff();
                 if(scrubbing)return;
                 var d=isFinite(video.duration)?video.duration:0;
                 if(d<=0)return;
@@ -204,6 +206,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 show();
             }
             function stateObj(){
+                checkHandoff();
                 var dur=(typeof video.duration==='number'&&isFinite(video.duration)&&video.duration>0)?Math.round(video.duration*1000):0;
                 var pos=(typeof video.currentTime==='number'&&isFinite(video.currentTime)&&video.currentTime>0)?Math.round(video.currentTime*1000):0;
                 return {
@@ -211,6 +214,9 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                     ready:video.readyState|0,
                     duration:dur,
                     position:pos,
+                    changing:!!handoff||!!restoreTimer,
+                    voice:trackChoice.audio,
+                    quality:trackChoice.quality,
                     paused:!!video.paused,
                     ended:!!video.ended,
                     seeking:!!video.seeking,
@@ -222,6 +228,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 };
             }
             function start(ms){
+                restoreTracks(ms);
                 updatePlay();updateTime();setVisible(true);
                 if(ms>0&&isFinite(video.duration)&&ms/1000<video.duration-0.5){
                     try{video.currentTime=ms/1000;}catch(e){}
@@ -1191,10 +1198,12 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _videoHeight = candidate.Height;
         _durationMs = candidate.DurationMs;
 
+        var tracks = (_owner as ISiteSelection)?.SiteTracks;
         string script = PaintTheme(BrowserControllerTemplate
             .Replace("__CONTROLS__", SitePlayerControls.Script, StringComparison.Ordinal)
             .Replace("__OPTIONS_MENU__", SiteOptionsMenu.Script, StringComparison.Ordinal)
             .Replace("__NONCE__", JsonSerializer.Serialize(_nonce), StringComparison.Ordinal)
+            .Replace("__SAVED_TRACKS__", JsonSerializer.Serialize(new { audio = tracks?.Voice, quality = tracks?.Quality }), StringComparison.Ordinal)
             .Replace("__SEEK_DELAY__", Math.Max(50, (int)_seekDelay.TotalMilliseconds).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("__FULLSCREEN__", PlaybackHost.IsFullscreen(_owner) ? "true" : "false", StringComparison.Ordinal)
             .Replace("__PLAYBACK_TITLE__", JsonSerializer.Serialize(LoadingTitle(_film, _season, _episode)), StringComparison.Ordinal));
@@ -1293,6 +1302,9 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             found.ValueKind != JsonValueKind.True)
             return;
 
+        if (GetBool(doc.RootElement, "changing")) return;
+        if (_owner is ISiteSelection host)
+            host.SiteTracks = (GetString(doc.RootElement, "voice"), GetString(doc.RootElement, "quality"));
         int error = GetInt(doc.RootElement, "error");
         if (error > 0)
         {

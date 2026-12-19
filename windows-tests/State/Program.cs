@@ -359,6 +359,10 @@ internal static class Program
 
         var partial = Film("zona/movie/new-partial", "New Partial");
         StateStore.UpdateProgress(partial, 1, 3, 50_000, 500_000);
+        var remove = partial with { Id = "history-test" };
+        StateStore.UpdateProgress(remove, 1, 3, 50_000, 500_000);
+        StateStore.Forget(StateStore.History().Single(e => e.Film?.Id == remove.Id));
+        Check(!StateStore.History().Any(e => e.Film?.Id == remove.Id), "history removal");
         Check(!StateStore.IsWatched(partial.Id), "partial film must not be watched");
         Check(StateStore.GetProgress(partial.Id) is { PositionMs: 50_000 }, "new progress not stored");
         Check(StateStore.SaveNow(out string? error), "save failed: " + error);
@@ -593,7 +597,12 @@ internal static class Program
         var series = Film("zona/series/multi", "Multi", series: true, episodes: 2);
         var movie = Film("zona/movie/exact", "Exact Movie");
         StateStore.UpdateProgress(series, 1, 1, 100_000, 1_000_000);
-        StateStore.UpdateProgress(series, 2, 1, 700_000, 1_000_000);
+        StateStore.UpdateProgress(series, 2, 1, 700_000, 1_000_000,
+            new WatchSource("torrents", Release: "release-id", FileIndex: 2));
+        var voice = new WatchSource("online", "tsm", "TSM", 1080);
+        var lower = new StreamOption("label", "temporary", 720, "TSM") { AnimeProvider = "tsm" };
+        Check(voice.Match([lower, lower with { Height = 1080, Studio = "other" }]) == lower,
+            "resume must preserve voice before quality");
         StateStore.UpdateProgress(movie, 0, 0, 60_000, 600_000);
 
         Check(StateStore.GetProgress(series.Id, 1, 1) is { PositionMs: 100_000 }, "season 1 episode 1 position mismatch");
@@ -620,6 +629,8 @@ internal static class Program
         Check(StateStore.GetProgress(movie.Id, 0, 0) is { PositionMs: 60_000 }, "movie progress lost after restart");
         Check(CountProgress(series.Id) == 2, "expected two season progress entries after restart");
 
+        Check(StateStore.GetProgress(series.Id, 2, 1)?.Source is { Release: "release-id", FileIndex: 2 },
+            "torrent choice lost on restart");
         StateStore.UpdateProgress(series, 2, 1, 970_000, 1_000_000);
         Check(StateStore.GetProgress(series.Id, 2, 1) is null, "completed season 2 episode still has progress");
         Check(StateStore.GetProgress(series.Id, 1, 1) is { PositionMs: 100_000 },
