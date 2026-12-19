@@ -1,6 +1,3 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -17,7 +14,7 @@ internal sealed class AniLibertyProvider
     private readonly Func<string, CancellationToken, Task<string>> exchange;
     private readonly AnimeCache cache = new();
 
-    internal AniLibertyProvider() : this(RunEngineAsync) { }
+    internal AniLibertyProvider() : this((request, ct) => ProviderEngine.ExchangeAsync(request, ct, 14)) { }
 
     internal AniLibertyProvider(Func<string, CancellationToken, Task<string>> exchange)
     {
@@ -83,57 +80,6 @@ internal sealed class AniLibertyProvider
         catch (JsonException)
         {
             return [];
-        }
-    }
-
-    private static async Task<string> RunEngineAsync(string request, CancellationToken ct)
-    {
-        string name = OperatingSystem.IsWindows() ? "vesper-engine.exe" : "vesper-engine";
-        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, name))
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = Encoding.UTF8
-        };
-        using var engine = new Process { StartInfo = start };
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(14));
-        var token = limit.Token;
-
-        void Stop()
-        {
-            try { if (!engine.HasExited) engine.Kill(); }
-            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
-        }
-
-        try
-        {
-            if (!engine.Start()) throw new IOException();
-            using var stop = token.Register(Stop);
-            engine.BeginErrorReadLine();
-            await engine.StandardInput.WriteLineAsync(request.AsMemory(), token).ConfigureAwait(false);
-            engine.StandardInput.Close();
-
-            // One reply per process. Bound the read even if the engine never writes a newline.
-            char[] buffer = new char[32 * 1024];
-            int count = await engine.StandardOutput.ReadBlockAsync(buffer.AsMemory(), token).ConfigureAwait(false);
-            if (count == 0 || count == buffer.Length) throw new IOException();
-            await engine.WaitForExitAsync(token).ConfigureAwait(false);
-            if (engine.ExitCode != 0) throw new IOException();
-            return new string(buffer, 0, count);
-        }
-        catch (Exception ex) when (ex is IOException or Win32Exception or InvalidOperationException or OperationCanceledException)
-        {
-            ct.ThrowIfCancellationRequested();
-            throw new IOException("AniLiberty не отвечает", ex);
-        }
-        finally
-        {
-            Stop();
         }
     }
 

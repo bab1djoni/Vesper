@@ -10,11 +10,9 @@ internal static class TestProgram
         bool live = args.Any(arg => string.Equals(arg, "--live", StringComparison.OrdinalIgnoreCase));
         List<(string Name, Func<Task> Run)> tests = new();
         AniLibertyTests.Register(tests);
-        AnimeVostTests.Register(tests);
-        StudioMirTests.Register(tests);
+        RustAnimeTests.Register(tests);
         ServiceTests.Register(tests);
-        AnimeSiteTests.Register(tests);
-        if (live || args.Contains("--live-sites")) AnimeSiteTests.RegisterLive(tests);
+        if (live || args.Contains("--live-sites")) LiveTests.RegisterSites(tests);
         if (live) LiveTests.Register(tests);
         else if (args.Contains("--live-aniliberty")) LiveTests.RegisterAniLiberty(tests);
         else if (!args.Contains("--live-sites")) Console.WriteLine("Live network checks are opt-in: run with --live");

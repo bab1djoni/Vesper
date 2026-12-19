@@ -217,6 +217,9 @@ internal static class CatalogText
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)) return false;
         if (uri.Scheme != Uri.UriSchemeHttps || uri.Port != 443 || !string.IsNullOrEmpty(uri.UserInfo)) return false;
         string host = uri.Host;
+        if (host == "pic.rtbcdn.ru")
+            return url.StartsWith("https://pic.rtbcdn.ru/", StringComparison.OrdinalIgnoreCase)
+                && uri.Fragment.Length == 0 && uri.AbsolutePath.Length > 1;
         if (host == "aniliberty.top")
             return IsLibertyPosterPathFromUrl(uri) || IsLibertyPreviewPathFromUrl(uri) || IsLibertyBackgroundPathFromUrl(uri);
         if (host == "shikimori.io")
