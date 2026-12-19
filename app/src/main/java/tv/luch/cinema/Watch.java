@@ -58,7 +58,7 @@ public final class Watch extends Stage {
         message("Проверяем "+item.label()+"…");
         discovery=app.io.submit(()->{
             DirectVideo.Option updated=null;
-            try{updated=item.refresh(session.target);}catch(Exception ignored){}
+            try{updated=item.refresh(session.target,app.videos);}catch(Exception ignored){}
             DirectVideo.Option result=updated;
             app.ui.post(()->{
                 if(!valid(run)||token!=switchId||player==null||finished)return;
@@ -66,6 +66,33 @@ public final class Watch extends Stage {
                 else switchVideo(result);
             });
         });
+    }
+    void chooseAnime(Source option){
+        int token=++switchId,run=gen;
+        if(discovery!=null)discovery.cancel(true);
+        if(currentAnimeOption(option))return;
+        if(option.master.isEmpty()){switchAnime(option);return;}
+        message("Проверяем "+option.label+"…");
+        discovery=app.io.submit(()->{
+            Source fresh=null;
+            try{fresh=app.videos.prepare(option);}catch(Exception ignored){}
+            Source selected=fresh;
+            app.ui.post(()->{
+                if(!valid(run)||token!=switchId||player==null||finished)return;
+                if(selected==null){message("Качество недоступно. Выберите другой вариант.");return;}
+                switchAnime(selected);
+            });
+        });
+    }
+    boolean currentAnimeOption(Source option){
+        return source.uri.equals(option.uri)||!option.master.isEmpty()&&option.master.equals(source.master)&&option.height==source.height;
+    }
+    private void switchAnime(Source selected){
+        source=selected;
+        getIntent().putExtra("animeHeight",selected.height);
+        app.prefs.edit().putInt("animeQuality",selected.height).putInt("animeHeight:"+id,selected.height).apply();
+        setVideo(videoItem(),player.getCurrentPosition());
+        player.prepare();
     }
     private void switchVideo(DirectVideo.Option item){
         long position=player.getCurrentPosition();
@@ -238,15 +265,16 @@ public final class Watch extends Stage {
             StreamTarget target=StreamTarget.of(app.byId.get(film),id);
             if(target==null){error("Откройте карточку ещё раз.");return;}
             status.setText("Открываем "+studio+"…");
+            int wanted=getIntent().getIntExtra("animeHeight",app.quality());
             discovery=app.io.submit(()->{
                 try{
                     List<Source> options=route.resolve(app.anime,target);
+                    Source chosen=options.isEmpty()?null:app.videos.prepare(Source.best(options,wanted));
                     app.ui.post(()->{
                         if(!valid(run))return;
-                        if(options==null||options.isEmpty()){error("Этот выпуск сейчас недоступен в "+studio+".");return;}
+                        if(chosen==null){route.clear(app.anime);error("Этот выпуск сейчас недоступен в "+studio+".");return;}
                         animeSources=options;
-                        int wanted=getIntent().getIntExtra("animeHeight",app.quality());
-                        source=Source.best(options,wanted);
+                        source=chosen;
                         setup();
                     });
                 }catch(Exception e){app.ui.post(()->{if(valid(run))error(studio+" не отвечает.");});}
@@ -269,7 +297,7 @@ public final class Watch extends Stage {
             variant=0;formatErrors="";
             discovery=app.io.submit(()->{
                 try{
-                    List<Source> found=PublishedVideo.resolve(card);
+                    List<Source> found=app.videos.published(card);
                     app.ui.post(()->{
                         if(!valid(run))return;
                         if(found.isEmpty()){publishedFailed("Нет доступных вариантов фильма");return;}

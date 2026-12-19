@@ -19,7 +19,10 @@ public class DirectLiveTest {
         Film f=new Film(new JSONObject().put("name",name).put("original",original).put("id","sample")
             .put("year",year).put("type",series?"series":"movie"));
         StreamTarget t=StreamTarget.of(f,series?"sample:1:1":"sample");
-        List<Option> rows=p.resolve(t,new VideoHttp(p.timeout));
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        Assume.assumeTrue(binary!=null&&!binary.isEmpty());
+        VideoProviders video=new VideoProviders(()->new ProcessBuilder(binary).start());
+        List<Option> rows=video.direct(p,t,null);
         System.out.println(p+" rows="+rows.size());
         if(p!=Provider.MOBILE)Assert.assertFalse(p.label,rows.isEmpty());
         for(Option row:rows){
