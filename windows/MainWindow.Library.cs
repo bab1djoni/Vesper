@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace Vesper;
 
@@ -16,6 +17,61 @@ public partial class MainWindow : ISiteSelection
     private int? _torrentHeight;
     private WatchSource _siteChoice = new("site");
     private int _resumeRequest;
+
+    private TouchDevice? _backTouch;
+    private Point _backStart;
+
+    private bool CanGoBack => DetailOverlay.IsVisible && !_detailClosing && !PlaybackHost.IsActive(this);
+
+    private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.XButton1 || !CanGoBack) return;
+        e.Handled = true;
+        if (!TryHandleDetailBackKey()) CloseDetail();
+    }
+
+    private void DetailTouchDown(object sender, TouchEventArgs e)
+    {
+        if (_backTouch != null || !CanGoBack) return;
+        var start = e.GetTouchPoint(DetailOverlay).Position;
+        if (start.X > 26 || !DetailOverlay.CaptureTouch(e.TouchDevice)) return;
+        _backTouch = e.TouchDevice;
+        _backStart = start;
+        e.Handled = true;
+    }
+
+    private double SwipeProgress(TouchEventArgs e)
+    {
+        var delta = e.GetTouchPoint(DetailOverlay).Position - _backStart;
+        return Math.Abs(delta.Y) > Math.Max(24, delta.X) ? -1 : Math.Clamp(delta.X / 110, 0, 1);
+    }
+
+    private void DetailTouchMove(object sender, TouchEventArgs e)
+    {
+        if (e.TouchDevice != _backTouch) return;
+        var progress = SwipeProgress(e);
+        if (progress < 0) { DetailOverlay.ReleaseTouchCapture(e.TouchDevice); return; }
+        BackPreview.Visibility = Visibility.Visible;
+        BackOffset.X = -48 + 78 * progress;
+        BackPreview.Opacity = progress >= 1 ? 1 : .65 * progress;
+        e.Handled = true;
+    }
+
+    private void DetailLostCapture(object sender, TouchEventArgs e)
+    {
+        if (e.TouchDevice != _backTouch) return;
+        BackPreview.Visibility = Visibility.Collapsed;
+        _backTouch = null;
+    }
+
+    private void DetailTouchUp(object sender, TouchEventArgs e)
+    {
+        if (e.TouchDevice != _backTouch) return;
+        var complete = SwipeProgress(e) >= 1;
+        DetailOverlay.ReleaseTouchCapture(e.TouchDevice);
+        e.Handled = true;
+        if (complete && CanGoBack && !TryHandleDetailBackKey()) CloseDetail();
+    }
 
     private void ShowHistory()
     {

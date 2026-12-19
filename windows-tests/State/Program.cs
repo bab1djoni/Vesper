@@ -141,7 +141,12 @@ internal static class Program
                 Directory.CreateDirectory(dataDir);
                 RunPhase(dataDir, "theme-default");
                 File.WriteAllText(Path.Combine(dataDir, "state.json"),
-                    "{\"Version\":1,\"Theme\":\"nope\",\"HideZeroSeeders\":false,\"DownloadDirectory\":\"C:\\\\VesperThemeKeep\",\"Favorites\":[{\"Id\":\"zona/movie/kept\",\"Title\":\"Kept\",\"Original\":\"\",\"Year\":2020,\"Series\":false,\"Anime\":false,\"Poster\":\"\",\"Backdrop\":\"\",\"Overview\":\"\",\"Rating\":0}]}");
+                    JsonSerializer.Serialize(new
+                    {
+                        Version = 1, Theme = "nope", HideZeroSeeders = false,
+                        DownloadDirectory = Path.Combine(dataDir, "VesperThemeKeep"),
+                        Favorites = new[] { new Film("zona/movie/kept", "Kept", "", 2020, false, false, "", "", "", 0) }
+                    }));
                 RunPhase(dataDir, "theme-unknown");
                 RunPhase(dataDir, "theme-warm");
                 RunPhase(dataDir, "theme-verify-warm");
@@ -301,7 +306,7 @@ internal static class Program
                     Check(StateStore.Theme == "graphite", "unknown theme must fall back to graphite");
                     Check(!StateStore.HideZeroSeeders, "unknown theme must keep the torrent filter");
                     Check(StateStore.IsFavorite("zona/movie/kept"), "unknown theme must keep favorites");
-                    Check(StateStore.DownloadDirectory == "C:\\VesperThemeKeep", "unknown theme must keep the download folder");
+                    Check(StateStore.DownloadDirectory == Path.Combine(dataDir, "VesperThemeKeep"), "unknown theme must keep the download folder");
                     break;
                 case "theme-warm":
                     Check(StateStore.SaveTheme("warm"), "could not save warm");
