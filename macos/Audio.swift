@@ -4,34 +4,24 @@ import SwiftUI
 struct AudioChoice: Identifiable {
     let id:Int
     let name:String
-    var target:URL?
     var option:AVMediaSelectionOption?
-}
-private struct Embedded:Decodable {
-    let id:Int,language:String,title:String,active:Bool
+    static func preferred(_ rows:[AudioChoice], _ studio:String?) -> AudioChoice? {
+        if let studio, !studio.isEmpty, let exact = rows.first(where: { $0.name.localizedCaseInsensitiveContains(studio) }) {
+            return exact
+        }
+        return rows.first { $0.name.range(of: #"\b(рус\w*|ru|rus|russian)\b"#, options:[.regularExpression,.caseInsensitive]) != nil }
+    }
 }
 extension Transport {
     func loadAudio(_ url:URL,player:AVPlayer,token:UUID) async {
         guard let item=player.currentItem else {return}
-        if url.host=="127.0.0.1" && url.lastPathComponent=="index.m3u8" {
-            var base=url.deletingLastPathComponent()
-            if base.lastPathComponent.hasPrefix("audio-") {base=base.deletingLastPathComponent()}
-            guard let (data,_)=try? await Catalog.session.data(from:base.appendingPathComponent("tracks.json")),
-                  let list=try? JSONDecoder().decode([Embedded].self,from:data),generation==token else { return }
-            audio=list.enumerated().map { n,row in
-                let lang=language(row.language)
-                let name=[lang,row.title.clean].filter{!$0.isEmpty}.joined(separator:" · ")
-                let target=base.appendingPathComponent("audio-\(row.id)/index.m3u8")
-                return AudioChoice(id:row.id,name:"\(n+1). "+(name.isEmpty ? "Дорожка" : name),target:target)
-            }
-            audioIndex=audio.first(where:{$0.target==url})?.id ?? list.first(where:{$0.active})?.id ?? -1
-            return
-        }
         for kind in [AVMediaCharacteristic.audible,.legible] {
             guard let group=try? await item.asset.loadMediaSelectionGroup(for:kind),generation==token else {continue}
             let options=group.options.enumerated().map { n,opt in
                 AudioChoice(id:n,name:"\(n+1). "+opt.displayName(with:Locale(identifier:"ru_RU")).clean,option:opt)
             }
+            let preferred = AudioChoice.preferred(options, nil)
+            if let preferred { item.select(preferred.option, in:group) }
             let choice=options.first(where:{$0.option==item.currentMediaSelection.selectedMediaOption(in:group)})?.id ?? -1
             if kind == .audible {
                 audio=options;audioIndex=choice;audioGroup=group
@@ -41,10 +31,7 @@ extension Transport {
         }
         selectOption = { [weak player] option,group in player?.currentItem?.select(option,in:group) }
     }
-    private func language(_ code:String)->String {
-        let map=["rus":"Русский","eng":"Английский","jpn":"Японский","ukr":"Украинский","und":""]
-        return map[code] ?? Locale(identifier:"ru_RU").localizedString(forLanguageCode:code)?.capitalized ?? code
-    }
+
 }
 
 struct MediaOptions:View {
@@ -84,12 +71,13 @@ struct MediaOptions:View {
         }
     }
     func select(_ row:AudioChoice?) {
-        if let target=row?.target {
-            if control.audioIndex != row?.id { change(target) }
-        } else if let group=subtitles ? control.captionGroup : control.audioGroup {
+        let id = row?.id ?? -1
+        if let group=subtitles ? control.captionGroup : control.audioGroup {
             control.selectOption?(row?.option,group)
-            if subtitles {control.captionIndex=row?.id ?? -1} else {control.audioIndex=row?.id ?? -1}
+        } else {
+            control.send(subtitles ? "subtitle" : "audio", Double(id))
         }
+        if subtitles { control.captionIndex=id } else { control.audioIndex=id }
         control.menu(false)
     }
 }

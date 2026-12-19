@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 )
@@ -58,10 +57,6 @@ func serveMovie(ctx context.Context, out io.Writer, ext string, video http.Handl
 	path := "/" + hex.EncodeToString(key[:]) + ext
 	host := l.Addr().String()
 	url := "http://" + host + path
-	convert := newConverter(url, ext)
-	if convert != nil {
-		url += "/index.m3u8"
-	}
 	srv := http.Server{ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 20 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -70,10 +65,6 @@ func serveMovie(ctx context.Context, out io.Writer, ext string, video http.Handl
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			if convert != nil && strings.HasPrefix(r.URL.Path, path+"/") {
-				convert.serve(w, r, strings.TrimPrefix(r.URL.Path, path+"/"))
-				return
-			}
 			if r.URL.Path != path {
 				http.NotFound(w, r)
 				return

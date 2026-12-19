@@ -20,6 +20,19 @@ struct Stream: Codable, Identifiable, Hashable {
         return voice.isEmpty ? provider : voice.clean
     }
     var origin: String { Self.names[provider] ?? provider.clean }
+    var tier:Int {
+        switch height {
+        case 1800...:2160
+        case 1260...:1440
+        case 900...:1080
+        case 600...:720
+        case 420...:480
+        case 300...:360
+        case 200...:240
+        case 1...:144
+        default:0
+        }
+    }
     var quality: String { height > 0 ? String(height)+"p" : "Авто" }
     static let names = ["aniliberty":"AniLiberty","animevost":"AnimeVost","tsm":"TSM","animedia":"AniMedia","sameband":"Студийная Банда","anidub":"AniDUB"]
 }
@@ -101,5 +114,51 @@ struct Lookup: Encodable {
             guard let last else {throw URLError(.cannotParseResponse)}
             return last
         } onCancel: {if p.isRunning {p.terminate()} }
+    }
+}
+
+// One low-priority worker. Never open a torrent session or start a player here.
+@MainActor enum SourcePreview {
+    private static var anime = [String:(Date,[Stream])]()
+    private static var worker:Task<Void,Never>?
+
+    static func stop() { worker?.cancel(); worker=nil }
+
+    static func schedule(_ cards:[Film], continuing:[Mark]) {
+        stop()
+        var queue=Array(continuing.prefix(6))
+        for film in cards.prefix(6) where !queue.contains(where:{$0.film.id==film.id}) {
+            queue.append(Mark(film:film,season:film.anime ? max(1,film.info?.season ?? 1):1,episode:1))
+        }
+        worker=Task(priority:.utility) {
+            for mark in queue {
+                try? await Task.sleep(for:.milliseconds(350))
+                guard !Task.isCancelled else {return}
+                await Torrents.prepare(mark)
+                guard !Task.isCancelled else {return}
+                if mark.film.anime && take(mark)==nil {
+                    let collector=Collector()
+                    let request=Lookup(op:"sources",film:mark.film.record,season:mark.season,episode:mark.episode)
+                    _=try? await request.run { response in
+                        if let batch=response.sources {await collector.add(batch)}
+                    }
+                    guard !Task.isCancelled else {return}
+                    if !collector.rows.isEmpty {
+                        if anime.count>=12,let oldest=anime.min(by:{$0.value.0<$1.value.0})?.key {anime[oldest]=nil}
+                        anime[mark.id]=(Date(),collector.rows)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor private final class Collector {
+        var rows=[Stream]()
+        func add(_ batch:[Stream]) {rows+=batch}
+    }
+
+    static func take(_ mark:Mark)->[Stream]? {
+        guard let (time,rows)=anime[mark.id],Date().timeIntervalSince(time)<120 else {return nil}
+        return rows
     }
 }

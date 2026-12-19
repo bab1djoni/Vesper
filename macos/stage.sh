@@ -20,6 +20,7 @@ case "$1" in
       cp "../windows/$dir/"*.cs "$out/$dir/"
     done
     cp ../windows/Downloads/{DownloadHttp,DownloadSources,SegmentedHls,SegmentedMp4,SegmentedNet,SegmentedTs,SegmentedVideo}.cs "$out/Downloads/"
+    cp ../windows/Player/{PlaybackBridge,RewindSession,RewindStore}.cs "$out/"
     cp Providers/Catalog/*.cs "$out/Catalog/"
     cp Providers/Direct/*.cs "$out/Direct/"
     ;;
