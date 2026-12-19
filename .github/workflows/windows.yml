@@ -1,7 +1,7 @@
 name: Windows
 on:
   pull_request:
-    paths: ['windows/**', 'windows-tests/**', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'windows-tests/**', 'engine/torrent/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
@@ -17,5 +17,6 @@ jobs:
           dotnet-version: '8.0.x'
       - run: dotnet build windows/Vesper.csproj -c Release
       - run: dotnet run --project windows-tests/State -c Release
+      - run: dotnet run --project windows-tests/Catalog -c Release
       - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
       - run: node windows-tests/site-handoff.cjs

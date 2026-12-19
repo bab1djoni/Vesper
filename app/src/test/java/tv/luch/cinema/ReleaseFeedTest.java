@@ -1,7 +1,8 @@
 package tv.luch.cinema;
 
-import org.junit.Test;
-import java.io.ByteArrayOutputStream;
+import org.junit.*;
+import tv.luch.cinema.EmbeddedStreamsTest.Stub;
+import java.io.*;
 import java.util.zip.GZIPOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -13,8 +14,15 @@ public class ReleaseFeedTest {
     private byte[] feed(){
         return ("{\"items\":["+movie+","+movie+","+movie.replace("\"movie\"","\"tv\"")+",null,{}]}").getBytes(StandardCharsets.UTF_8);
     }
-    @Test public void separatesMoviesAndSeriesAndDiscardsTorrentUrls()throws Exception{
-        List<Film> movies=ReleaseFeed.parse(feed(),false);
+    private static final String REPLY="""
+        [{"id":42,"series":false,"title":"Интерстеллар","year":2014,"rating":8.4,
+          "freshTicks":0,"genreIds":[878,18],"countries":["RU"]}]
+        """;
+    @Test public void convertsEngineMetadataToLocalCards()throws Exception{
+        Stub child=new Stub(REPLY);
+        List<Film> movies=ReleaseFeed.parse(feed(),()->child);
+        child.assertStopped();
+        assertArrayEquals(feed(),child.sent.toByteArray());
         assertEquals(1,movies.size());
         Film film=movies.get(0);
         assertEquals(CatalogContract.FEED+"-movie-42",film.id);
@@ -24,12 +32,14 @@ public class ReleaseFeedTest {
         assertTrue(film.facts().contains("TMDB"));
         assertFalse(film.json.contains("secret"));
         assertFalse(film.json.contains("ignored"));
-        assertEquals(CatalogContract.FEED+"-tv-42",ReleaseFeed.parse(feed(),true).get(0).id);
+        assertEquals(CatalogContract.FEED+"-tv-42",ReleaseFeed.parse(feed(),()->new Stub(REPLY.replace("false","true"))).get(0).id);
     }
     @Test public void readsGzipAndRussianYearSearch()throws Exception{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(GZIPOutputStream zip=new GZIPOutputStream(bytes)){zip.write(feed());}
-        List<Film> rows=ReleaseFeed.parse(bytes.toByteArray(),false);
+        Stub child=new Stub(REPLY);
+        List<Film> rows=ReleaseFeed.parse(bytes.toByteArray(),()->child);
+        assertArrayEquals(feed(),child.sent.toByteArray());
         assertEquals(1,ReleaseFeed.matches(rows,"ИнТерстеллар (2014)").size());
         assertTrue(ReleaseFeed.matches(rows,"Интерстеллар 2015").isEmpty());
         assertEquals(0,ReleaseFeed.queryYear("1917"));
@@ -37,6 +47,51 @@ public class ReleaseFeedTest {
         assertTrue(ReleaseFeed.url(false,2014).endsWith("movies_id_2014.json"));
         assertTrue(ReleaseFeed.url(true,2014).endsWith("tv_id.json"));
         assertTrue(ReleaseFeed.url(false,0).endsWith("movies_id.json"));
+    }
+    @Test public void rejectsFailedAndOversizedReplies()throws Exception{
+        Stub failed=new Stub(REPLY){@Override public int waitFor(){return 1;}};
+        assertThrows(IOException.class,()->ReleaseFeed.parse(feed(),()->failed));
+        failed.assertStopped();
+        Stub huge=new Stub(" ".repeat(4*1024*1024)+"[]");
+        assertThrows(IOException.class,()->ReleaseFeed.parse(feed(),()->huge));
+        huge.assertStopped();
+        assertThrows(IOException.class,()->ReleaseFeed.parse(feed(),()->new Stub(REPLY.replace("Интерстеллар","MAGNET:secret"))));
+        assertTrue(ReleaseFeed.parse(feed(),()->new Stub("[]")).isEmpty());
+    }
+    @Test public void inflatedFeedCannotExceedFourMiB()throws Exception{
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try(GZIPOutputStream zip=new GZIPOutputStream(bytes)){
+            byte[] chunk=new byte[64*1024];
+            for(int i=0;i<65;i++)zip.write(chunk);
+        }
+        assertThrows(IOException.class,()->ReleaseFeed.parse(bytes.toByteArray(),()->new Stub("[]")));
+    }
+    private List<Film> parseWithEngine(byte[] raw,Boolean series)throws Exception{
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        Assume.assumeTrue(binary!=null&&!binary.isEmpty());
+        return ReleaseFeed.parse(raw,()->new ProcessBuilder(binary,"release-feed",ReleaseFeed.mode(series)).start());
+    }
+    @Test public void engineSeparatesMoviesAndSeriesWithoutDiscardingEqualIds()throws Exception{
+        List<Film> movies=parseWithEngine(feed(),false),series=parseWithEngine(feed(),true);
+        assertEquals(1,movies.size());
+        assertFalse(movies.get(0).series);
+        assertEquals(1,series.size());
+        assertTrue(series.get(0).series);
+        List<Film> both=parseWithEngine(feed(),null);
+        assertEquals(2,both.size());
+        assertNotEquals(both.get(0).id,both.get(1).id);
+        for(Film row:both){
+            assertEquals("Интерстеллар",row.name);
+            assertFalse(row.json.contains("secret"));
+            assertFalse(row.json.contains("ignored"));
+        }
+    }
+    @Test public void engineReadsToEofAndReturnsMoreThanOneProtocolLineLimit()throws Exception{
+        StringJoiner rows=new StringJoiner(",","{\"items\":[","]}");
+        for(int i=1;i<=2400;i++)rows.add(movie.replace("\"id\":42","\"id\":"+i));
+        List<Film> cards=parseWithEngine(rows.toString().getBytes(StandardCharsets.UTF_8),false);
+        assertEquals(2400,cards.size());
+        assertEquals(CatalogContract.FEED+"-movie-2400",cards.get(2399).id);
     }
     @Test public void oldBookmarksKeepTitleButNoRetiredArt()throws Exception{
         Film f=new Film("{'id':'tt1234567','name':'Старое','poster':'https://example.com/p','background':'https://example.com/b'}");
