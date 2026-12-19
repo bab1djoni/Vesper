@@ -32,16 +32,16 @@ internal static class PlaybackHost
         StreamOption source,
         long startMs,
         Action<long, long> progress,
-        CancellationToken ct)
+        CancellationToken ct, Action<StreamOption>? remember = null)
     {
         if (owner is null) throw new ArgumentNullException(nameof(owner));
         if (source is null) throw new ArgumentNullException(nameof(source));
         if (progress is null) throw new ArgumentNullException(nameof(progress));
 
         if (!owner.Dispatcher.CheckAccess())
-            return owner.Dispatcher.InvokeAsync(() => PlayOnUiAsync(owner, title, source, startMs, progress, ct)).Task.Unwrap();
+            return owner.Dispatcher.InvokeAsync(() => PlayOnUiAsync(owner, title, source, startMs, progress, ct, remember)).Task.Unwrap();
 
-        return PlayOnUiAsync(owner, title, source, startMs, progress, ct);
+        return PlayOnUiAsync(owner, title, source, startMs, progress, ct, remember);
     }
 
     private static async Task PlayOnUiAsync(
@@ -50,10 +50,15 @@ internal static class PlaybackHost
         StreamOption source,
         long startMs,
         Action<long, long> progress,
-        CancellationToken ct)
+        CancellationToken ct, Action<StreamOption>? remember = null)
     {
         ct.ThrowIfCancellationRequested();
-        var view = new PlayerWindow(title, source, startMs, progress);
+        PlayerWindow? view = null;
+        view = new PlayerWindow(title, source, startMs, (position, duration) =>
+        {
+            if (view?.LastPlayedSource is { } current) remember?.Invoke(current);
+            progress(position, duration);
+        });
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnCloseRequested() => finished.TrySetResult();
         view.CloseRequested += OnCloseRequested;

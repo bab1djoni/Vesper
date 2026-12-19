@@ -141,7 +141,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             if (SettingsDownloadError is not null)
                 SettingsDownloadError.Visibility = Visibility.Collapsed;
         };
-        _navButtons = new[] { NavHome, NavMovies, NavSeries, NavFavorites, NavSettings };
+        _navButtons = new[] { NavHome, NavMovies, NavSeries, NavFavorites, NavHistory, NavSettings };
 
         HomeGrid.ItemsSource = _homeItems;
         CatalogGrid.ItemsSource = _catalogItems;
@@ -358,7 +358,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             LogoMark.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
             SidebarVersion.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
-            var labels = new[] { NavHomeText, NavMoviesText, NavSeriesText, NavFavoritesText, NavSettingsText };
+            var labels = new[] { NavHomeText, NavMoviesText, NavSeriesText, NavFavoritesText, NavHistoryText, NavSettingsText };
             foreach (var label in labels)
                 label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
 
@@ -543,6 +543,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             case "settings":
                 ShowSettingsSection();
                 break;
+            case "history":
+                ShowHistory();
+                break;
             case "favorites":
                 ShowFavoritesSection();
                 break;
@@ -561,6 +564,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private void SetNavChecked(string section)
     {
+        HistoryList.Visibility = section == "history" ? Visibility.Visible : Visibility.Collapsed;
+        CatalogGrid.Visibility = section == "history" ? Visibility.Collapsed : Visibility.Visible;
         _suppressNav = true;
         try
         {
@@ -569,6 +574,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 "home" => NavHome,
                 "movies" or "anime-movies" => NavMovies,
                 "series" or "anime-series" => NavSeries,
+                "history" => NavHistory,
                 "favorites" => NavFavorites,
                 "settings" => NavSettings,
                 _ => null,
@@ -791,6 +797,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             "anime-series" => "Аниме-сериалы",
             "search" => "Результаты поиска",
             "favorites" => "Избранное",
+            "history" => "История",
             _ => "Каталог",
         };
         SectionCount.Text = section switch
@@ -839,6 +846,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
         switch (_currentSection)
         {
+            case "history":
+                ShowHistory();
+                break;
             case "favorites":
                 ShowFavoritesSection();
                 break;
@@ -965,56 +975,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         }
     }
 
-    private void SelectHeroFromCard(object sender)
-    {
-        if (!_uiReady || _isClosing || _suppressBrowseBringIntoView)
-            return;
-        if (HomeView.Visibility != Visibility.Visible || DetailOverlay.Visibility == Visibility.Visible)
-            return;
-        if (sender is FrameworkElement element && element.DataContext is FilmCardVm card)
-        {
-            SetHeroFilm(card.Film);
-            if (_currentBrowse is { } state && IsCurrentBrowse(state) && state.Section == "home")
-                state.HeroFilmId = card.Film.Id;
-        }
-    }
-
-    private void PosterCard_MouseEnter(object sender, MouseEventArgs e) => SelectHeroFromCard(sender);
-
-    private void PosterCard_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
-    {
-        SelectHeroFromCard(sender);
+    private void PosterCard_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
         RememberBrowseCardFocus(sender);
-    }
 
-    private async void HeroWatch_Click(object sender, RoutedEventArgs e)
+    private void HeroWatch_Click(object sender, RoutedEventArgs e)
     {
-        if (_heroFilm is not { } film || _isClosing)
-            return;
-        if (!film.Anime)
-        {
-            var plan = HeroPlaybackPlan(film);
-            await PlayCinemaOnlineAsync(film, plan.Season, plan.Episode, plan.StartMs);
-            return;
-        }
-        OpenDetailForFilm(film, HeroWatchButton);
+        if (_heroFilm is { } film) OpenCard(film, HeroWatchButton, StateStore.GetProgress(film.Id), true);
     }
 
     private void HeroDetails_Click(object sender, RoutedEventArgs e)
     {
         if (_heroFilm is not null)
             OpenDetailForFilm(_heroFilm, HeroDetailsButton);
-    }
-
-    private (int Season, int Episode, long StartMs) HeroPlaybackPlan(Film film)
-    {
-        if (!film.Series)
-            return (0, 0, StartMsFor(film, 0, 0));
-
-        var progress = StateStore.GetProgress(film.Id);
-        var season = progress is { Season: >= 1 } ? progress.Season : Math.Max(1, film.Season);
-        var episode = progress is { Episode: >= 1 } ? progress.Episode : 1;
-        return (season, episode, StartMsFor(film, season, episode));
     }
 
     private async Task PlayCinemaOnlineAsync(Film film, int season, int episode, long startMs)
@@ -1043,8 +1015,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                     await _sitePreparation.WaitAsync(cts.Token);
                     cts.Token.ThrowIfCancellationRequested();
                 }
+                _siteChoice = SavedProgressFor(film, season, episode)?.Source is { Tab: "site" } previous
+                    ? previous : new WatchSource("site");
                 await CinemaPlayback.PlayAsync(this, film, season, episode, startMs,
-                    (position, duration) => OnPlaybackProgress(film, season, episode, position, duration), cts.Token);
+                    (position, duration) => OnPlaybackProgress(film, season, episode, position, duration, _siteChoice), cts.Token);
                 return;
             }
             int revision = _selectionRevision, tab = _sourceTabVersion, detail = _detailOpenVersion;
@@ -1065,8 +1039,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             var ready = await ReadyForPlaybackAsync(film, season, episode, option, cts.Token);
             if (ready is null) return;
             if (PlaybackHost.IsActive(this)) PlaybackHost.Stop(this);
+            var current = WatchSource.From(ready);
             await PlaybackHost.PlayAsync(this, PlaybackTitle(film, season, episode), ready, startMs,
-                (positionMs, durationMs) => OnPlaybackProgress(film, season, episode, positionMs, durationMs), cts.Token);
+                (positionMs, durationMs) => OnPlaybackProgress(film, season, episode, positionMs, durationMs, current), cts.Token, row => current = WatchSource.From(row));
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested || _isClosing)
         {
@@ -1129,7 +1104,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
     private void ContinueCard_Click(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement element && element.DataContext is ContinueItemVm item)
-            OpenDetailForFilm(item.Film, element);
+            OpenCard(item.Film, element, item.Entry, item.Entry.DurationMs > 0);
     }
 
     // =====================================================================
@@ -1217,7 +1192,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
     // Карточка фильма: открытие, закрытие, статическое содержимое
     // =====================================================================
 
-    private void OpenDetailForFilm(Film film, IInputElement? invoker)
+    private void OpenDetailForFilm(Film film, IInputElement? invoker) =>
+        OpenCard(film, invoker, StateStore.GetProgress(film.Id), false);
+
+    private void OpenCard(Film film, IInputElement? invoker, ProgressEntry? progress, bool instant)
     {
         if (!_uiReady || _isClosing || (DetailOverlay.Visibility == Visibility.Visible && !_detailClosing))
             return;
@@ -1238,7 +1216,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         _voiceFilter = null;
         _qualityFilter = null;
 
-        var progress = StateStore.GetProgress(film.Id);
         InitializeDetailSelection(film, progress);
         ResetEpisodePicker(film);
         PopulateDetailStatic(film);
@@ -1260,7 +1237,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         _detailOpenContinues = continuingOpen;
         AnimateDetailOpen();
 
-        SetSourceTab("online");
+        SetSourceTab(SavedTab());
 
         RefreshDetailFavoriteButton();
         StartEpisodePicker(film);
@@ -1274,8 +1251,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         }), DispatcherPriority.Input);
 
         _ = EnsureOnlineLoadedAsync();
+        if (instant) ResumeSelection();
+        else if (_currentSourceTab == "torrents") _ = SearchTorrentsAsync();
     }
-
 
     private void CloseDetail()
     {
@@ -2698,6 +2676,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         UpdateDetailWatchLabel();
         PrioritizePrefetchForCurrentDetail();
 
+        if (SavedProgressFor(film, _selectedSeason, _selectedEpisode)?.Source != null)
+        {
+            SetSourceTab(SavedTab());
+            _torrentsEngaged = _currentSourceTab == "torrents";
+            _chosenAnimeProvider = null;
+        }
         SiteError.Visibility = Visibility.Collapsed;
         var refreshTorrents = _torrentsEngaged && _currentSourceTab == "torrents";
         CancelTorrentSearch();
@@ -2787,6 +2771,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         {
             _cinemaPlaybackCts?.Cancel();
             _sourceTabVersion++;
+            if (PlaybackHost.IsActive(this)) PlaybackHost.Stop(this);
         }
         _currentSourceTab = tab;
         SitePanel.Visibility = tab == "site" ? Visibility.Visible : Visibility.Collapsed;
@@ -3306,6 +3291,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private async Task PlayOnlineAsync(Film film, StreamOption option)
     {
+        _resumeRequest++;
         if (_detailFilm is null || _detailFilm.Id != film.Id || _isClosing || _detailClosing)
             return;
 
@@ -3381,7 +3367,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         var visible = new List<TorrentRowVm>(_torrentResults.Count);
         foreach (var row in _torrentResults)
         {
-            if (_hideZeroSeeders && row.Choice.Seeds == 0)
+            if ((_hideZeroSeeders && row.Choice.Seeds == 0)
+                || (_torrentVoice != null && row.Choice.Studio != _torrentVoice)
+                || (_torrentHeight != null && row.Choice.Height != _torrentHeight))
                 continue;
             visible.Add(row);
         }
@@ -3409,9 +3397,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private void ShowAllTorrents_Click(object sender, RoutedEventArgs e)
     {
-        if (HideZeroSeedersCheckBox.IsChecked != true)
-            return;
+        ResetTorrentChoices();
         HideZeroSeedersCheckBox.IsChecked = false;
+        ApplyTorrentFilter();
     }
 
     private void StopTorrentsView()
@@ -3493,6 +3481,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
             if (_torrentResults.Count > 0)
             {
+                ResetTorrentChoices();
                 ApplyTorrentFilter();
                 SetTorrentState(TorrentUiState.Results);
                 _ = Dispatcher.BeginInvoke(new Action(FocusFirstTorrentButton), DispatcherPriority.Loaded);
@@ -3614,8 +3603,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         _downloadManager.StartTorrent(film, season, episode, row.Choice);
     }
 
-    private async Task OpenTorrentChoiceAsync(TorrentChoice choice)
+    private async Task OpenTorrentChoiceAsync(TorrentChoice choice, WatchSource? resume = null)
     {
+        _resumeRequest++;
         if (_detailFilm is not { } film || _isClosing)
             return;
 
@@ -3638,9 +3628,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         TorrentSession? session = null;
         try
         {
+            int? index = null;
             session = await TorrentService.OpenAsync(film, season, episode, choice,
-                (files, token) => ChooseTorrentVideoAsync(film, season, episode, generation, cts, files, token),
-                cts.Token);
+                async (files, token) =>
+                {
+                    index = resume?.FileIndex is int saved && files.Any(f => f.Index == saved) ? saved :
+                        await ChooseTorrentVideoAsync(film, season, episode, generation, cts, files, token);
+                    return index;
+                }, cts.Token);
             if (_isClosing || cts.IsCancellationRequested || generation != _torrentOpenGeneration)
                 return;
             if (!IsCurrentSelection(film, season, episode))
@@ -3652,7 +3647,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             var source = new StreamOption(label, session.Url, choice.Height, choice.Studio ?? string.Empty);
             if (PlaybackHost.IsActive(this))
                 PlaybackHost.Stop(this);
-            await PlayMediaAsync(film, season, episode, PlaybackTitle(film, season, episode), source, StartMsFor(film, season, episode));
+            await PlayMediaAsync(film, season, episode, PlaybackTitle(film, season, episode), source,
+                StartMsFor(film, season, episode), new WatchSource("torrents", Voice: choice.Studio,
+                    Height: choice.Height, Release: choice.Id, FileIndex: index));
         }
         catch (OperationCanceledException)
         {
@@ -3868,7 +3865,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         return season > 1 ? $"{title} — сезон {season}, серия {episode}" : $"{title} — серия {episode}";
     }
 
-    private async Task PlayMediaAsync(Film? film, int season, int episode, string title, StreamOption source, long startMs)
+    private async Task PlayMediaAsync(Film? film, int season, int episode, string title, StreamOption source, long startMs, WatchSource? torrent = null)
     {
         if (_isClosing)
             return;
@@ -3877,11 +3874,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         var trackProgress = film is not null;
         try
         {
+            var current = torrent ?? WatchSource.From(source);
             Action<long, long> callback = film is null
                 ? (_, _) => { }
-                : (positionMs, durationMs) => OnPlaybackProgress(film, season, episode, positionMs, durationMs);
+                : (positionMs, durationMs) => OnPlaybackProgress(film, season, episode, positionMs, durationMs, current);
 
-            await PlaybackHost.PlayAsync(this, title, source, startMs, callback, _lifetimeCts.Token);
+            await PlaybackHost.PlayAsync(this, title, source, startMs, callback, _lifetimeCts.Token,
+                row => { if (torrent == null) current = WatchSource.From(row); });
         }
         catch (Exception ex)
         {
@@ -3902,7 +3901,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         }
     }
 
-    private void OnPlaybackProgress(Film film, int season, int episode, long positionMs, long durationMs)
+    private void OnPlaybackProgress(Film film, int season, int episode, long positionMs, long durationMs, WatchSource source)
     {
         if (film is null)
             return;
@@ -3910,7 +3909,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         if (!Dispatcher.CheckAccess())
         {
             _ = Dispatcher.BeginInvoke(
-                new Action(() => OnPlaybackProgress(film, season, episode, positionMs, durationMs)),
+                new Action(() => OnPlaybackProgress(film, season, episode, positionMs, durationMs, source)),
                 DispatcherPriority.Background);
             return;
         }
@@ -3918,7 +3917,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         if (durationMs <= 0)
             return;
 
-        StateStore.UpdateProgress(film, season, episode, positionMs, durationMs);
+        StateStore.UpdateProgress(film, season, episode, positionMs, durationMs, source);
         if (_isClosing)
             return;
         ScheduleSave();
@@ -3941,6 +3940,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         }
         UpdateContinueShelf();
         RefreshCardStates();
+        RefreshHistory();
         RefreshBrowseAfterPlayback();
     }
 
