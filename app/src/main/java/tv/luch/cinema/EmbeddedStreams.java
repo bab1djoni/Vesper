@@ -9,6 +9,7 @@ import androidx.media3.datasource.BaseDataSource;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSourceException;
 import androidx.media3.datasource.DataSpec;
+import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.*;
 import java.net.SocketTimeoutException;
@@ -91,7 +92,7 @@ final class EmbeddedStreams {
     private synchronized Channel begin()throws IOException{
         if(cancelled)throw cancelled();
         if(active!=null)throw new IOException("Движок занят");
-        return active=new Channel();
+        return active=new Channel(launcher);
     }
     private synchronized void finish(Channel channel){
         if(active==channel)active=null;
@@ -104,10 +105,18 @@ final class EmbeddedStreams {
     synchronized void closeSession(String id){
         if(active!=null&&id!=null&&id.equals(active.session))finish(active);
     }
+    private JSONObject request(String op,RemoteStreams.Query query,String id)throws IOException{
+        try{
+            JSONObject request=new JSONObject().put("op",op).put("origin",origin)
+                    .put("query",query==null?new JSONObject():query.localJson()).put("id",id);
+            if("play".equals(op))request.put("selection",selection(origin,query,id));
+            return request;
+        }catch(JSONException bad){throw new IOException("Не удалось составить запрос");}
+    }
     void health()throws IOException{
         Channel channel=begin();
         try{
-            if(!Boolean.TRUE.equals(channel.start("health",null,"",10000).opt("ok")))throw new IOException(INVALID);
+            if(!Boolean.TRUE.equals(channel.start(request("health",null,""),10000).opt("ok")))throw new IOException(INVALID);
         }finally{finish(channel);}
     }
     private String summary="";
@@ -125,7 +134,7 @@ final class EmbeddedStreams {
         summary="";
         try{
             Map<String,JSONObject> rows=new HashMap<>();
-            JSONObject response=channel.start("search",query,"",20000);
+            JSONObject response=channel.start(request("search",query,""),20000);
             List<RemoteStreams.Result> found=RemoteStreams.results(response,rows);
             summary=sourceSummary(response.optJSONObject("sources"));
             synchronized(this){
@@ -152,7 +161,7 @@ final class EmbeddedStreams {
     String play(RemoteStreams.Query query,String id,FilePicker picker)throws IOException{
         Channel channel=begin();
         try{
-            Object value=channel.start("play",query,id,75000,picker).opt("length");
+            Object value=channel.start(request("play",query,id),75000,picker).opt("length");
             if(!(value instanceof Number n)||n.longValue()<=0)throw new IOException(INVALID);
             synchronized(this){
                 if(active!=channel)throw cancelled();
@@ -189,7 +198,8 @@ final class EmbeddedStreams {
         });
     }
 
-    final class Channel {
+    static final class Channel {
+        private final Launcher launcher;
         private final ExecutorService pipe=Executors.newSingleThreadExecutor();
         private Future<?> pending;
         private Process child;
@@ -201,19 +211,17 @@ final class EmbeddedStreams {
         private byte[] block;
         private int buffered;
 
-        JSONObject start(String op,RemoteStreams.Query query,String id,int timeoutMs)throws IOException{
-            return start(op,query,id,timeoutMs,null);
+        Channel(Launcher launcher){this.launcher=launcher;}
+        JSONObject start(JSONObject request,int timeoutMs)throws IOException{
+            return start(request,timeoutMs,null);
         }
-        JSONObject start(String op,RemoteStreams.Query query,String id,int timeoutMs,FilePicker picker)throws IOException{
+        JSONObject start(JSONObject request,int timeoutMs,FilePicker picker)throws IOException{
             JSONObject reply=call(()->{
                 Process process=launcher.start();
                 synchronized(this){if(!stopped)child=process;}
                 if(child==null){terminate(process);throw cancelled();}
                 input=new DataInputStream(new BufferedInputStream(child.getInputStream()));
                 output=child.getOutputStream();
-                JSONObject request=new JSONObject().put("op",op).put("origin",origin)
-                        .put("query",query==null?new JSONObject():query.localJson()).put("id",id);
-                if("play".equals(op))request.put("selection",selection(origin,query,id));
                 if(picker!=null)request.put("allowFileChoice",true);
                 writeLine(request.toString());
                 return readReply();

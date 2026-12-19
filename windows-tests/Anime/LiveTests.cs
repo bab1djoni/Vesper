@@ -3,7 +3,8 @@ using System.Text.RegularExpressions;
 namespace Vesper.Tests;
 
 /// <summary>
-/// Opt-in live checks (dotnet run -- --live). Only public API and metadata pages are queried;
+/// Opt-in live checks (--live or --live-aniliberty). Place vesper-engine beside AnimeTests.
+/// Only public API and metadata pages are queried;
 /// no video or HLS playlists are ever downloaded.
 /// </summary>
 internal static class LiveTests
@@ -12,11 +13,16 @@ internal static class LiveTests
     private static readonly Regex VostUrl = new(@"\Ahttps://video\.animetop\.info/(?:720/)?[1-9][0-9]{0,11}\.mp4\z", RegexOptions.Compiled);
     private static readonly Regex MirUrl = new(@"\Ahttps://nero\.studiomir\.club/animes/vids/encoded/[1-9][0-9]{0,7}/[1-9][0-9]{0,7}/hls/(720|1080|4k)/[0-9a-f]{32}_(720|1080|4k)\.m3u8\z", RegexOptions.Compiled);
 
-    internal static void Register(List<(string, Func<Task>)> tests)
+    internal static void RegisterAniLiberty(List<(string, Func<Task>)> tests)
     {
         tests.Add(("Live AniLiberty: series episodes 1 and 2", AniLibertySeriesAsync));
         tests.Add(("Live AniLiberty: movie and Liberty-id route", AniLibertyMovieAsync));
         tests.Add(("Live AniLiberty: wrong year and unknown title are empty", AniLibertyNegativeAsync));
+    }
+
+    internal static void Register(List<(string, Func<Task>)> tests)
+    {
+        RegisterAniLiberty(tests);
         tests.Add(("Live AnimeVost: series, season 2 and movie", AnimeVostLiveAsync));
         tests.Add(("Live AnimeVost: wrong year and unknown title are empty", AnimeVostNegativeAsync));
         tests.Add(("Live StudioMir: episodes 1 and 2, trailer excluded", StudioMirLiveAsync));
@@ -40,8 +46,8 @@ internal static class LiveTests
             previous = option.Height;
             Check.True(option.Url.StartsWith("https://", StringComparison.Ordinal));
             Uri uri = new(option.Url);
-            Check.True(AniHost.IsMatch(uri.Host), option.Url);
-            Check.True(uri.AbsolutePath.EndsWith(".m3u8", StringComparison.Ordinal), option.Url);
+            Check.True(AniHost.IsMatch(uri.Host));
+            Check.True(uri.AbsolutePath.EndsWith(".m3u8", StringComparison.Ordinal));
         }
     }
 

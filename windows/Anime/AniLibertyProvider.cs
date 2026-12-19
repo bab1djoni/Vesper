@@ -1,5 +1,8 @@
-using System.Globalization;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Vesper;
@@ -7,88 +10,131 @@ namespace Vesper;
 /// <summary>Resolves a public, available AniLiberty film or episode on demand.</summary>
 internal sealed class AniLibertyProvider
 {
-    internal const string Site = "https://aniliberty.top";
-    internal const string Api = Site + "/api/v1/";
-    internal const string StudioName = "AniLiberty";
-
     private static readonly Regex HostPattern = new(
         @"\A(?:[a-zA-Z0-9-]+\.)*(?:libria\.fun|aniliberty\.top|anilibria\.top)\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex SeriesKind = new(
-        @"\A(?:TV|ONA|OVA)\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private readonly Func<string, CancellationToken, Task<string>> get;
+    private readonly Func<string, CancellationToken, Task<string>> exchange;
     private readonly AnimeCache cache = new();
 
-    internal AniLibertyProvider()
-        : this(DefaultGetAsync)
+    internal AniLibertyProvider() : this(RunEngineAsync) { }
+
+    internal AniLibertyProvider(Func<string, CancellationToken, Task<string>> exchange)
     {
+        this.exchange = exchange ?? throw new ArgumentNullException(nameof(exchange));
     }
 
-    internal AniLibertyProvider(Func<string, CancellationToken, Task<string>> get)
+    internal void Clear() => cache.Clear();
+
+    internal async Task<IReadOnlyList<StreamOption>> ResolveAsync(Film film, int episode, CancellationToken ct)
     {
-        this.get = get ?? throw new ArgumentNullException(nameof(get));
+        ct.ThrowIfCancellationRequested();
+        if (film == null || !film.Anime) return [];
+        if (film.Series ? episode is < 1 or > 99999 : episode != 0) return [];
+        string title = AnimeText.Clean(film.Title);
+        if (film.Liberty <= 0 && (film.Shiki <= 0 || title.Length is 0 or > 180)) return [];
+
+        string request = new JsonObject
+        {
+            ["op"] = "aniliberty",
+            ["query"] = new JsonObject
+            {
+                ["title"] = title,
+                ["anime"] = true,
+                ["year"] = film.Year,
+                ["season"] = film.Series ? Math.Max(1, film.Season) : 0,
+                ["episode"] = episode,
+                ["shiki"] = film.Shiki,
+                ["liberty"] = film.Liberty
+            }
+        }.ToJsonString();
+        if (cache.TryGet(request, out var cached)) return cached;
+
+        string reply = await exchange(request, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var options = ParseStreams(reply);
+        cache.Set(request, options);
+        return options;
     }
 
-    internal void Clear()
-    {
-        cache.Clear();
-    }
-
-    private static async Task<string> DefaultGetAsync(string path, CancellationToken ct)
+    private static IReadOnlyList<StreamOption> ParseStreams(string reply)
     {
         try
         {
-            AnimeHttpAnswer answer = await AnimeHttp.SendAsync(
-                HttpMethod.Get, Api + path, null, "application/json", 4 * 1024 * 1024, ct)
-                .ConfigureAwait(false);
-            if (answer.Status != 200) throw new IOException("HTTP " + answer.Status);
-            return answer.Body;
+            using var document = JsonDocument.Parse(reply);
+            var root = document.RootElement;
+            if (AnimeText.Has(root, "error")) throw new IOException("AniLiberty не отвечает");
+            if (!AnimeText.TryGetProperty(root, "streams", out var rows) ||
+                rows.ValueKind != JsonValueKind.Array) return [];
+
+            List<StreamOption> options = new(3);
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (!AnimeText.TryGetProperty(row, "height", out var value) ||
+                    value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int height) ||
+                    height is not (1080 or 720 or 480)) continue;
+                string url = AnimeText.Str(row, "url");
+                if (!VideoAllowed(url) || options.Any(option => option.Height == height)) continue;
+                options.Add(new StreamOption(height + "p", url, height, "AniLiberty"));
+            }
+            options.Sort((a, b) => b.Height.CompareTo(a.Height));
+            return options.AsReadOnly();
         }
-        catch (OperationCanceledException)
+        catch (JsonException)
         {
-            throw;
-        }
-        catch (IOException bad)
-        {
-            throw new IOException("AniLiberty не отвечает", bad);
+            return [];
         }
     }
 
-    internal static bool Allowed(JsonElement row)
+    private static async Task<string> RunEngineAsync(string request, CancellationToken ct)
     {
-        if (row.ValueKind != JsonValueKind.Object) return false;
-        JsonElement? age = AnimeText.Object(row, "age_rating");
-        return AnimeText.Has(row, "is_blocked_by_geo") &&
-               AnimeText.Has(row, "is_blocked_by_copyrights") &&
-               !AnimeText.Bool(row, "is_blocked_by_geo", true) &&
-               !AnimeText.Bool(row, "is_blocked_by_copyrights", true) &&
-               (age == null || !AnimeText.Bool(age, "is_adult", false));
-    }
+        string name = OperatingSystem.IsWindows() ? "vesper-engine.exe" : "vesper-engine";
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, name))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false),
+            StandardOutputEncoding = Encoding.UTF8
+        };
+        using var engine = new Process { StartInfo = start };
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(14));
+        var token = limit.Token;
 
-    internal static bool Same(Film film, JsonElement row)
-    {
-        if (film == null || row.ValueKind != JsonValueKind.Object) return false;
-        int id = AnimeText.Int(row, "id", 0);
-        string kind = AnimeText.Str(AnimeText.Object(row, "type"), "value");
-        if (id <= 0 || !Allowed(row) || AnimeText.Int(row, "year", 0) != film.Year) return false;
-        bool kindMatches = film.Series ? SeriesKind.IsMatch(kind) : string.Equals(kind, "MOVIE", StringComparison.Ordinal);
-        if (!kindMatches) return false;
+        void Stop()
+        {
+            try { if (!engine.HasExited) engine.Kill(); }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
+        }
 
-        int own = film.Liberty;
-        if (own > 0) return id == own;
-        int expected = film.Shiki;
-        if (expected <= 0) return false;
-        JsonElement? shiki = AnimeText.Object(row, "shikimori");
-        if (shiki.HasValue && AnimeText.Int(shiki, "id", 0) > 0)
-            return AnimeText.Int(shiki, "id", 0) == expected;
-        JsonElement? mal = AnimeText.Object(row, "mal");
-        return mal.HasValue &&
-               AnimeText.Int(mal, "id", 0) == expected &&
-               string.Equals(
-                   AnimeText.Normalized(film.Title),
-                   AnimeText.Normalized(AnimeText.Str(AnimeText.Object(row, "name"), "main")),
-                   StringComparison.Ordinal);
+        try
+        {
+            if (!engine.Start()) throw new IOException();
+            using var stop = token.Register(Stop);
+            engine.BeginErrorReadLine();
+            await engine.StandardInput.WriteLineAsync(request.AsMemory(), token).ConfigureAwait(false);
+            engine.StandardInput.Close();
+
+            // One reply per process. Bound the read even if the engine never writes a newline.
+            char[] buffer = new char[32 * 1024];
+            int count = await engine.StandardOutput.ReadBlockAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+            if (count == 0 || count == buffer.Length) throw new IOException();
+            await engine.WaitForExitAsync(token).ConfigureAwait(false);
+            if (engine.ExitCode != 0) throw new IOException();
+            return new string(buffer, 0, count);
+        }
+        catch (Exception ex) when (ex is IOException or Win32Exception or InvalidOperationException or OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new IOException("AniLiberty не отвечает", ex);
+        }
+        finally
+        {
+            Stop();
+        }
     }
 
     /// <summary>HTTPS HLS on an AniLiberty-owned host; query strings are part of the live CDN URLs.</summary>
@@ -127,118 +173,6 @@ internal sealed class AniLibertyProvider
         catch (Exception)
         {
             return false;
-        }
-    }
-
-    internal static IReadOnlyList<StreamOption> Quality(JsonElement episode)
-    {
-        List<StreamOption> result = new(3);
-        foreach (int height in new[] { 1080, 720, 480 })
-        {
-            string url = AnimeText.Str(episode, "hls_" + height.ToString(CultureInfo.InvariantCulture));
-            if (VideoAllowed(url))
-                result.Add(new StreamOption(height + "p", url, height, StudioName));
-        }
-        return result.ToArray();
-    }
-
-    internal static IReadOnlyList<StreamOption> EpisodeOptions(Film film, int episode, JsonElement data)
-    {
-        if (film == null || data.ValueKind != JsonValueKind.Object || !Same(film, data))
-            return Array.Empty<StreamOption>();
-        if (!AnimeText.TryGetProperty(data, "episodes", out JsonElement episodes) ||
-            episodes.ValueKind != JsonValueKind.Array)
-            return Array.Empty<StreamOption>();
-        int dataId = AnimeText.Int(data, "id", 0);
-        double wanted = Math.Max(1, episode);
-        IReadOnlyList<StreamOption>? found = null;
-        foreach (JsonElement row in episodes.EnumerateArray())
-        {
-            if (row.ValueKind != JsonValueKind.Object) continue;
-            if (AnimeText.Int(row, "release_id", 0) != dataId) continue;
-            if (AnimeText.Double(row, "ordinal", -1) != wanted) continue;
-            if (found != null) return Array.Empty<StreamOption>();
-            found = Quality(row);
-        }
-        return found ?? Array.Empty<StreamOption>();
-    }
-
-    internal static IReadOnlyList<StreamOption> Quality(Film film, int episode, JsonElement data)
-    {
-        return EpisodeOptions(film, episode, data);
-    }
-
-    internal async Task<IReadOnlyList<StreamOption>> ResolveAsync(Film film, int episode, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (film == null || !film.Anime) return Array.Empty<StreamOption>();
-        if (film.Series)
-        {
-            if (episode < 1 || episode > 99999) return Array.Empty<StreamOption>();
-        }
-        else if (episode != 0)
-        {
-            return Array.Empty<StreamOption>();
-        }
-        if (film.Liberty <= 0)
-        {
-            string title = AnimeText.Clean(film.Title);
-            if (title.Length == 0 || title.Length > 180) return Array.Empty<StreamOption>();
-        }
-
-        string cacheKey = string.Join("\u001f",
-            "aniliberty",
-            film.Title ?? string.Empty,
-            film.Year.ToString(CultureInfo.InvariantCulture),
-            film.Series ? "series" : "movie",
-            film.Liberty.ToString(CultureInfo.InvariantCulture),
-            film.Shiki.ToString(CultureInfo.InvariantCulture),
-            episode.ToString(CultureInfo.InvariantCulture));
-        if (cache.TryGet(cacheKey, out IReadOnlyList<StreamOption> cached)) return cached;
-
-        int release = film.Liberty;
-        if (release <= 0)
-        {
-            string query = AnimeText.EscapeQuery(film.Title ?? string.Empty);
-            string body = await get("app/search/releases?query=" + query, ct).ConfigureAwait(false);
-            try
-            {
-                using JsonDocument document = JsonDocument.Parse(body);
-                if (document.RootElement.ValueKind != JsonValueKind.Array)
-                    return Array.Empty<StreamOption>();
-                foreach (JsonElement row in document.RootElement.EnumerateArray())
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (row.ValueKind != JsonValueKind.Object || !Same(film, row)) continue;
-                    int id = AnimeText.Int(row, "id", 0);
-                    if (release != 0 && release != id) return Array.Empty<StreamOption>();
-                    release = id;
-                }
-            }
-            catch (JsonException)
-            {
-                return Array.Empty<StreamOption>();
-            }
-        }
-        if (release <= 0) return Array.Empty<StreamOption>();
-
-        string dataBody = await get(
-            "anime/releases/" + release.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(dataBody);
-            JsonElement data = document.RootElement;
-            if (data.ValueKind != JsonValueKind.Object) return Array.Empty<StreamOption>();
-            if (AnimeText.Int(data, "id", 0) != release) return Array.Empty<StreamOption>();
-            IReadOnlyList<StreamOption> options = EpisodeOptions(film, episode, data);
-            if (options.Count == 0) return Array.Empty<StreamOption>();
-            if (options is StreamOption[] array) options = Array.AsReadOnly(array);
-            cache.Set(cacheKey, options);
-            return options;
-        }
-        catch (JsonException)
-        {
-            return Array.Empty<StreamOption>();
         }
     }
 }

@@ -4,107 +4,153 @@ namespace Vesper.Tests;
 
 internal static class AniLibertyTests
 {
-    private const string SeriesRelease = """
-    {"id":8789,"type":{"value":"TV"},"year":2020,"name":{"main":"Магическая битва","english":"Jujutsu Kaisen"},
-     "shikimori":{"id":40748},"mal":{"id":40748},"age_rating":{"is_adult":false},
-     "is_blocked_by_geo":false,"is_blocked_by_copyrights":false,
-     "episodes":[
-       {"ordinal":1,"release_id":8789,
-        "hls_480":"https://cache.libria.fun/videos/media/ts/8789/1/480/c.m3u8?countryIso=DE&isAuthorized=0",
-        "hls_720":"https://cache.libria.fun/videos/media/ts/8789/1/720/b.m3u8?countryIso=DE&isAuthorized=0",
-        "hls_1080":"https://cache.libria.fun/videos/media/ts/8789/1/1080/a.m3u8?countryIso=DE&isAuthorized=0"},
-       {"ordinal":2,"release_id":8789,
-        "hls_720":"https://cache.libria.fun/videos/media/ts/8789/2/720/d.m3u8"},
-       {"ordinal":3,"release_id":8789,"hls_1080":"http://cache.libria.fun/videos/media/ts/8789/3/1080/e.m3u8"}
-     ]}
-    """;
-
-    private const string MovieRelease = """
-    {"id":5158,"type":{"value":"MOVIE"},"year":2017,"name":{"main":"Тетрадь смерти","english":"Death Note"},
-     "shikimori":{"id":1535},"age_rating":{"is_adult":false},
-     "is_blocked_by_geo":false,"is_blocked_by_copyrights":false,
-     "episodes":[{"ordinal":1,"release_id":5158,
-       "hls_1080":"https://cache.libria.fun/videos/media/ts/5158/1/1080/a.m3u8?countryIso=DE",
-       "hls_720":"https://cache.libria.fun/videos/media/ts/5158/1/720/b.m3u8"}]}
+    private const string Streams = """
+    {"streams":[
+      {"height":1080,"url":"https://cache.libria.fun/a.m3u8?countryIso=DE&isAuthorized=0"},
+      {"height":720,"url":"https://aniliberty.top/b.m3u8"},
+      {"height":480,"url":"https://anilibria.top/c.m3u8"}
+    ]}
     """;
 
     internal static void Register(List<(string, Func<Task>)> tests)
     {
-        tests.Add(("AniLiberty: checks blocked, age, year and type filters", ChecksAttributesAsync));
-        tests.Add(("AniLiberty: resolves only the exact episode with quality priority", ResolvesEpisodeAsync));
+        tests.Add(("AniLiberty: sends anime identifiers and maps engine qualities", ContractAsync));
+        tests.Add(("AniLiberty: invalid input never starts the engine", GuardsAsync));
+        tests.Add(("AniLiberty: caches by request and clears", CacheAsync));
+        tests.Add(("AniLiberty: filters malformed and unsafe replies", InvalidRepliesAsync));
+        tests.Add(("AniLiberty: propagates failures and cancellation without caching", FailuresAsync));
         tests.Add(("AniLiberty: allowlist accepts HTTPS HLS with query and rejects unsafe URLs", AllowlistAsync));
-        tests.Add(("AniLiberty: searches, matches catalog ids, caches and clears", FlowAsync));
-        tests.Add(("AniLiberty: handles ambiguity, malformed bodies and failures", NegativeFlowAsync));
     }
 
-    private static Task ChecksAttributesAsync()
+    private static async Task ContractAsync()
     {
-        Film film = Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748);
-        JsonElement row = Check.Json(SeriesRelease);
-        Check.True(AniLibertyProvider.Allowed(row));
-        Check.True(AniLibertyProvider.Same(film, row));
-        Check.False(AniLibertyProvider.Same(Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2019, shiki: 40748), row));
-        Check.False(AniLibertyProvider.Same(Check.AnimeMovie("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748), row));
-        Check.False(AniLibertyProvider.Same(Check.AnimeSeries("Другое", "Jujutsu Kaisen", 2020, shiki: 0), row));
-        Check.False(AniLibertyProvider.Same(Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, liberty: 8789), Check.Json(SeriesRelease.Replace("\"id\":8789", "\"id\":9999"))));
-        Check.True(AniLibertyProvider.Same(Check.AnimeSeries("Что угодно", "Что угодно", 2020, liberty: 8789), row));
-        Check.True(AniLibertyProvider.Same(Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748), row));
-        JsonElement malFallback = Check.Json("""
-        {"id":10,"type":{"value":"TV"},"year":2020,"name":{"main":"Магическая битва!"},
-         "shikimori":{"id":0},"mal":{"id":40748},"is_blocked_by_geo":false,"is_blocked_by_copyrights":false}
-        """);
-        Check.True(AniLibertyProvider.Same(film, malFallback));
-        Check.False(AniLibertyProvider.Same(Check.AnimeSeries("Магическая битва 2", "Jujutsu Kaisen", 2020, shiki: 40748), malFallback));
-
-        foreach (string mutation in new[]
+        List<JsonElement> queries = new();
+        AniLibertyProvider provider = new((request, ct) =>
         {
-            SeriesRelease.Replace("\"is_blocked_by_geo\":false", "\"is_blocked_by_geo\":true"),
-            SeriesRelease.Replace("\"is_blocked_by_copyrights\":false", "\"is_blocked_by_copyrights\":true"),
-            SeriesRelease.Replace("\"age_rating\":{\"is_adult\":false}", "\"age_rating\":{\"is_adult\":true}"),
-            SeriesRelease.Replace("\"is_blocked_by_geo\":false,", ""),
-            SeriesRelease.Replace("\"is_blocked_by_copyrights\":false,", "")
+            Check.False(request.Contains('\n'));
+            JsonElement command = Check.Json(request);
+            Check.Same("aniliberty", command.GetProperty("op").GetString()!);
+            queries.Add(command.GetProperty("query"));
+            return Task.FromResult(Streams);
+        });
+
+        Film series = Check.AnimeSeries("Сериал \"Битва\"", "", 2023, season: 2, shiki: 52991);
+        var found = await provider.ResolveAsync(series, 2, default);
+        Check.Count(3, found);
+        Check.Same("1080p", found[0].Label);
+        Check.True(found[0].Url == "https://cache.libria.fun/a.m3u8?countryIso=DE&isAuthorized=0");
+        Check.Same("AniLiberty", found[0].Studio);
+        Check.True(found.Select(s => s.Height).SequenceEqual(new[] { 1080, 720, 480 }));
+        Check.Same(series.Title, queries[0].GetProperty("title").GetString()!);
+        Check.True(queries[0].GetProperty("anime").GetBoolean());
+        Check.Equal(2023, queries[0].GetProperty("year").GetInt32());
+        Check.Equal(2, queries[0].GetProperty("season").GetInt32());
+        Check.Equal(2, queries[0].GetProperty("episode").GetInt32());
+        Check.Equal(52991, queries[0].GetProperty("shiki").GetInt32());
+        Check.Equal(0, queries[0].GetProperty("liberty").GetInt32());
+
+        Film film = Check.AnimeMovie("Фильм", "", 2017, liberty: 5158) with { Season = 1 };
+        Check.Count(3, await provider.ResolveAsync(film, 0, default));
+        Check.Equal(0, queries[1].GetProperty("season").GetInt32());
+        Check.Equal(0, queries[1].GetProperty("episode").GetInt32());
+        Check.Equal(0, queries[1].GetProperty("shiki").GetInt32());
+        Check.Equal(5158, queries[1].GetProperty("liberty").GetInt32());
+
+        await provider.ResolveAsync(series with { Season = 0 }, 99999, default);
+        Check.Equal(1, queries[2].GetProperty("season").GetInt32());
+        Check.Equal(99999, queries[2].GetProperty("episode").GetInt32());
+    }
+
+    private static async Task GuardsAsync()
+    {
+        AniLibertyProvider provider = new((_, _) => throw new Exception("Unexpected engine request"));
+        Film series = Check.AnimeSeries("Сериал", "", 2020, shiki: 40748);
+        Check.Empty(await provider.ResolveAsync(null!, 1, default));
+        Check.Empty(await provider.ResolveAsync(series with { Anime = false }, 1, default));
+        Check.Empty(await provider.ResolveAsync(series, 0, default));
+        Check.Empty(await provider.ResolveAsync(series, 100000, default));
+        Check.Empty(await provider.ResolveAsync(series with { Series = false }, 1, default));
+        Check.Empty(await provider.ResolveAsync(series with { Shiki = 0 }, 1, default));
+        Check.Empty(await provider.ResolveAsync(series with { Title = " \n " }, 1, default));
+        Check.Empty(await provider.ResolveAsync(series with { Title = new string('a', 181) }, 1, default));
+    }
+
+    private static async Task CacheAsync()
+    {
+        int calls = 0;
+        AniLibertyProvider provider = new((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(Streams);
+        });
+        Film film = Check.AnimeSeries("Магическая битва", "", 2020, shiki: 40748);
+        Check.Count(3, await provider.ResolveAsync(film, 1, default));
+        Check.Count(3, await provider.ResolveAsync(film, 1, default));
+        Check.Equal(1, calls);
+        await provider.ResolveAsync(film, 2, default);
+        await provider.ResolveAsync(film with { Season = 2 }, 2, default);
+        await provider.ResolveAsync(film with { Liberty = 8789 }, 2, default);
+        Check.Equal(4, calls);
+        provider.Clear();
+        Check.Count(3, await provider.ResolveAsync(film, 1, default));
+        Check.Equal(5, calls);
+    }
+
+    private static async Task InvalidRepliesAsync()
+    {
+        Film film = Check.AnimeSeries("Магическая битва", "", 2020, shiki: 40748);
+        string reply = "";
+        AniLibertyProvider provider = new((_, _) => Task.FromResult(reply));
+        foreach (string invalid in new[]
+        {
+            "not json", "[]", "{}", """{"streams":null}""", """{"streams":[]}""",
+            """{"streams":[null,{},{"height":720,"url":true}]}""",
+            """{"streams":[{"height":"720","url":"https://libria.fun/b.m3u8"}]}""",
+            """{"streams":[{"height":720.1,"url":"https://libria.fun/b.m3u8"}]}""",
+            """{"streams":[{"height":2160,"url":"https://libria.fun/b.m3u8"}]}""",
+            """{"streams":[{"height":1080,"url":"https://outside.invalid/a.m3u8"}]}"""
         })
         {
-            JsonElement bad = Check.Json(mutation);
-            Check.False(AniLibertyProvider.Allowed(bad), mutation);
-            Check.False(AniLibertyProvider.Same(film, bad), mutation);
+            reply = invalid;
+            Check.Empty(await provider.ResolveAsync(film, 1, default));
         }
-        Check.True(AniLibertyProvider.Allowed(Check.Json("""
-        {"id":1,"type":{"value":"TV"},"year":2020,"shikimori":{"id":1},
-         "is_blocked_by_geo":false,"is_blocked_by_copyrights":false}
-        """)));
-        return Task.CompletedTask;
+
+        reply = """
+        {"streams":[
+          {"height":480,"url":"https://libria.fun/a.m3u8"},
+          {"height":1080,"url":"http://libria.fun/c.m3u8"},
+          {"height":720,"url":"https://libria.fun/b.m3u8"},
+          {"height":720,"url":"https://libria.fun/b.m3u8"}
+        ]}
+        """;
+        var safe = await provider.ResolveAsync(film, 1, default);
+        Check.True(safe.Select(s => s.Height).SequenceEqual(new[] { 720, 480 }));
     }
 
-    private static Task ResolvesEpisodeAsync()
+    private static async Task FailuresAsync()
     {
-        Film film = Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748);
-        JsonElement data = Check.Json(SeriesRelease);
-        IReadOnlyList<StreamOption> ep1 = AniLibertyProvider.EpisodeOptions(film, 1, data);
-        Check.Count(3, ep1);
-        Check.Same("1080p", ep1[0].Label);
-        Check.Equal(1080, ep1[0].Height);
-        Check.Same("https://cache.libria.fun/videos/media/ts/8789/1/1080/a.m3u8?countryIso=DE&isAuthorized=0", ep1[0].Url);
-        Check.Same("AniLiberty", ep1[0].Studio);
-        Check.Equal(720, ep1[1].Height);
-        Check.Equal(480, ep1[2].Height);
-        Check.Count(1, AniLibertyProvider.EpisodeOptions(film, 2, data));
-        Check.Empty(AniLibertyProvider.EpisodeOptions(film, 3, data), "unsafe http quality must be skipped");
-        Check.Empty(AniLibertyProvider.EpisodeOptions(film, 4, data));
-        Check.Count(3, AniLibertyProvider.EpisodeOptions(film, 0, data), "provider validates episode before this helper");
+        Film film = Check.AnimeSeries("Магическая битва", "", 2020, shiki: 40748);
+        using var canceled = new CancellationTokenSource();
+        int calls = 0;
+        AniLibertyProvider provider = new((_, ct) =>
+        {
+            calls++;
+            if (calls == 1) return Task.FromResult("""{"error":"network"}""");
+            if (calls == 2) throw new IOException("offline");
+            if (calls == 3)
+            {
+                canceled.Cancel();
+                Check.True(ct.IsCancellationRequested);
+            }
+            return Task.FromResult(Streams);
+        });
 
-        Film movie = Check.AnimeMovie("Тетрадь смерти", "Death Note", 2017, shiki: 1535);
-        JsonElement movieData = Check.Json(MovieRelease);
-        IReadOnlyList<StreamOption> movieOptions = AniLibertyProvider.EpisodeOptions(movie, 0, movieData);
-        Check.Count(2, movieOptions);
-        Check.Same("1080p", movieOptions[0].Label);
-        Check.Empty(AniLibertyProvider.EpisodeOptions(Check.AnimeSeries("Тетрадь смерти", "Death Note", 2017, shiki: 1535), 1, movieData));
-
-        string duplicate = SeriesRelease.Replace("\"ordinal\":2", "\"ordinal\":1");
-        Check.Empty(AniLibertyProvider.EpisodeOptions(film, 1, Check.Json(duplicate)), "duplicate ordinal must be rejected");
-        string wrongRelease = SeriesRelease.Replace("\"ordinal\":2,\"release_id\":8789", "\"ordinal\":2,\"release_id\":1");
-        Check.Empty(AniLibertyProvider.EpisodeOptions(film, 2, Check.Json(wrongRelease)));
-        return Task.CompletedTask;
+        await Check.ThrowsAsync<IOException>(() => provider.ResolveAsync(film, 1, default));
+        await Check.ThrowsAsync<IOException>(() => provider.ResolveAsync(film, 1, default));
+        await Check.ThrowsAsync<OperationCanceledException>(() => provider.ResolveAsync(film, 1, canceled.Token));
+        Check.Count(3, await provider.ResolveAsync(film, 1, default));
+        await Check.ThrowsAsync<OperationCanceledException>(() => provider.ResolveAsync(film, 1, canceled.Token));
+        Check.Equal(4, calls);
     }
 
     private static Task AllowlistAsync()
@@ -130,114 +176,5 @@ internal static class AniLibertyTests
             Check.False(AniLibertyProvider.VideoAllowed(bad), bad ?? "null");
         }
         return Task.CompletedTask;
-    }
-
-    private static async Task FlowAsync()
-    {
-        Film film = Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748);
-        string search = "[{\"id\":8789,\"type\":{\"value\":\"TV\"},\"year\":2020,\"name\":{\"main\":\"Магическая битва\"},\"shikimori\":{\"id\":40748},\"is_blocked_by_geo\":false,\"is_blocked_by_copyrights\":false,\"age_rating\":{\"is_adult\":false}}," +
-                        "{\"id\":9470,\"type\":{\"value\":\"TV\"},\"year\":2023,\"name\":{\"main\":\"Магическая битва 2\"},\"shikimori\":{\"id\":51009},\"is_blocked_by_geo\":false,\"is_blocked_by_copyrights\":false}]";
-        List<string> calls = new();
-        AniLibertyProvider provider = new((path, ct) =>
-        {
-            calls.Add(path);
-            if (path.StartsWith("app/search/releases?query=", StringComparison.Ordinal)) return Task.FromResult(search);
-            if (path == "anime/releases/8789") return Task.FromResult(SeriesRelease);
-            throw new IOException("unexpected " + path);
-        });
-        IReadOnlyList<StreamOption> found = await provider.ResolveAsync(film, 1, CancellationToken.None);
-        Check.Count(3, found);
-        Check.Equal(2, calls.Count);
-        Check.True(calls[0].StartsWith("app/search/releases?query=", StringComparison.Ordinal), calls[0]);
-        Check.False(calls[0].Contains('+'), calls[0]);
-        Check.True(calls[0].Contains("%20", StringComparison.Ordinal), calls[0]);
-        Check.Same("anime/releases/8789", calls[1]);
-
-        Check.Count(3, await provider.ResolveAsync(film, 1, CancellationToken.None));
-        Check.Equal(2, calls.Count, "cache must avoid repeated network calls");
-        provider.Clear();
-        Check.Count(3, await provider.ResolveAsync(film, 1, CancellationToken.None));
-        Check.Equal(4, calls.Count);
-
-        calls.Clear();
-        AniLibertyProvider own = new((path, ct) =>
-        {
-            calls.Add(path);
-            if (path == "anime/releases/8789") return Task.FromResult(SeriesRelease);
-            throw new IOException("unexpected " + path);
-        });
-        Film byId = Check.AnimeSeries("Что угодно", "Anything", 2020, liberty: 8789);
-        Check.Count(3, await own.ResolveAsync(byId, 1, CancellationToken.None));
-        Check.Equal(1, calls.Count);
-        Check.Same("anime/releases/8789", calls[0]);
-
-        Film movie = Check.AnimeMovie("Тетрадь смерти", "Death Note", 2017, shiki: 1535);
-        AniLibertyProvider movieProvider = new((path, ct) =>
-        {
-            if (path.StartsWith("app/search/releases?query=", StringComparison.Ordinal))
-                return Task.FromResult("[{\"id\":5158,\"type\":{\"value\":\"MOVIE\"},\"year\":2017,\"name\":{\"main\":\"Тетрадь смерти\"},\"shikimori\":{\"id\":1535},\"is_blocked_by_geo\":false,\"is_blocked_by_copyrights\":false}]");
-            if (path == "anime/releases/5158") return Task.FromResult(MovieRelease);
-            throw new IOException("unexpected " + path);
-        });
-        IReadOnlyList<StreamOption> movieFound = await movieProvider.ResolveAsync(movie, 0, CancellationToken.None);
-        Check.Count(2, movieFound);
-
-        Film withLiberty = Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748, liberty: 8789);
-        List<string> libertyCalls = new();
-        AniLibertyProvider conflict = new((path, ct) =>
-        {
-            libertyCalls.Add(path);
-            return Task.FromResult(SeriesRelease);
-        });
-        Check.Count(3, await conflict.ResolveAsync(withLiberty, 1, CancellationToken.None));
-        Check.Equal(1, libertyCalls.Count);
-        Check.False(libertyCalls[0].StartsWith("app/search", StringComparison.Ordinal));
-    }
-
-    private static async Task NegativeFlowAsync()
-    {
-        Film film = Check.AnimeSeries("Магическая битва", "Jujutsu Kaisen", 2020, shiki: 40748);
-        string row = "{\"id\":8789,\"type\":{\"value\":\"TV\"},\"year\":2020,\"name\":{\"main\":\"Магическая битва\"},\"shikimori\":{\"id\":40748},\"is_blocked_by_geo\":false,\"is_blocked_by_copyrights\":false}";
-        AniLibertyProvider ambiguous = new((path, ct) =>
-            Task.FromResult(path.StartsWith("app/search", StringComparison.Ordinal) ? "[" + row + "," + row + "]" : SeriesRelease));
-        Check.Count(3, await ambiguous.ResolveAsync(film, 1, CancellationToken.None), "repeated same id is not ambiguous");
-
-        string other = row.Replace("\"id\":8789", "\"id\":8790");
-        AniLibertyProvider two = new((path, ct) =>
-            Task.FromResult(path.StartsWith("app/search", StringComparison.Ordinal) ? "[" + row + "," + other + "]" : SeriesRelease));
-        Check.Empty(await two.ResolveAsync(film, 1, CancellationToken.None));
-
-        AniLibertyProvider emptySearch = new((path, ct) => Task.FromResult("[]"));
-        Check.Empty(await emptySearch.ResolveAsync(film, 1, CancellationToken.None));
-        AniLibertyProvider malformed = new((path, ct) => Task.FromResult("not json"));
-        Check.Empty(await malformed.ResolveAsync(film, 1, CancellationToken.None));
-        AniLibertyProvider badObject = new((path, ct) => Task.FromResult("{}"));
-        Check.Empty(await badObject.ResolveAsync(film, 1, CancellationToken.None));
-        AniLibertyProvider wrongReleaseId = new((path, ct) =>
-            Task.FromResult(path.StartsWith("app/search", StringComparison.Ordinal) ? "[" + row + "]" : SeriesRelease.Replace("\"id\":8789", "\"id\":9999")));
-        Check.Empty(await wrongReleaseId.ResolveAsync(film, 1, CancellationToken.None));
-        AniLibertyProvider malformedRelease = new((path, ct) =>
-            Task.FromResult(path.StartsWith("app/search", StringComparison.Ordinal) ? "[" + row + "]" : "{"));
-        Check.Empty(await malformedRelease.ResolveAsync(film, 1, CancellationToken.None));
-
-        int calls = 0;
-        AniLibertyProvider local = new((path, ct) =>
-        {
-            calls++;
-            return Task.FromResult("[]");
-        });
-        Check.Empty(await local.ResolveAsync(new Film("film-1", "Магическая битва", "", 2020, true, false, "", "", "", 0), 1, CancellationToken.None));
-        Check.Empty(await local.ResolveAsync(film, 0, CancellationToken.None));
-        Check.Empty(await local.ResolveAsync(film, 100000, CancellationToken.None));
-        Check.Empty(await local.ResolveAsync(Check.AnimeMovie("Магическая битва", "", 2020, shiki: 40748), 1, CancellationToken.None));
-        Check.Empty(await local.ResolveAsync(Check.AnimeSeries("", "", 2020, shiki: 40748), 1, CancellationToken.None));
-        Check.Empty(await local.ResolveAsync(Check.AnimeSeries(new string('a', 181), "", 2020, shiki: 40748), 1, CancellationToken.None));
-        Check.Equal(0, calls, "invalid inputs must not reach the network");
-
-        AniLibertyProvider offline = new((path, ct) => throw new IOException("offline"));
-        await Check.ThrowsAsync<IOException>(() => offline.ResolveAsync(film, 1, CancellationToken.None));
-        using CancellationTokenSource canceled = new();
-        canceled.Cancel();
-        await Check.ThrowsAsync<OperationCanceledException>(() => offline.ResolveAsync(film, 1, canceled.Token));
     }
 }

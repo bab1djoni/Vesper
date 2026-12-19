@@ -23,6 +23,12 @@ import Foundation
         precondition(series.record.card.id == series.id)
         let anime = Film(id:"/anime/77",title:"Сериал",year:2026,poster:nil)
         precondition(anime.record.card.liberty == 77 && anime.record.card.multiple)
+        let episodes: [Catalog.Row] = [
+            ["release_id": 77, "ordinal": 2], ["release_id": 77, "ordinal": 1],
+            ["release_id": 77, "ordinal": 1], ["release_id": 77, "ordinal": 2.5],
+            ["release_id": 67, "ordinal": 3], ["ordinal": 4], ["release_id": 77, "ordinal": 0]
+        ]
+        precondition(Catalog.episodeNumbers(episodes, release: 77) == [1, 2])
         print("Offline checks passed")
         guard CommandLine.arguments.contains("--live") else { return }
         await withTaskGroup(of: String.self) { group in
@@ -32,7 +38,7 @@ import Foundation
                         let films = try await Catalog.list(shelf, query: shelf == .search ? "Москва" : "")
                         guard let first = films.first else { return shelf.rawValue + " empty" }
                         let detail = try await Catalog.detail(first)
-                        return "\(shelf.rawValue) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count), qualities \(detail.streams.values.first?.count ?? 0)"
+                        return "\(shelf.rawValue) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)"
                     } catch { return "\(shelf.rawValue) \(error.localizedDescription)" }
                 }
             }
