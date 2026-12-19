@@ -75,8 +75,8 @@ MSI не подписан сертификатом Vesper, поэтому Window
 
 - Windows 10 1903+ или Windows 11 (x64);
 - .NET 8 SDK. В репозитории используется подготовленный SDK `../tools/dotnet-win8/dotnet.exe` относительно корня репозитория, то есть `tools/dotnet-win8/dotnet.exe` рядом с папкой репозитория;
-- Go 1.24+ в `PATH` или в `../tools/go/bin/go.exe` для сборки `vesper-engine.exe`; путь можно указать параметром `-Go C:\path\to\go.exe`;
-- Rust stable с целью `x86_64-pc-windows-gnu` и MinGW-w64 x64. Команды `cargo`, `gcc` и `dlltool` должны быть в `PATH`.
+- Rust stable и Cargo. Для стандартной сборки установите цель `x86_64-pc-windows-gnu` и MinGW-w64 x64. Добавьте `cargo`, `gcc` и `dlltool` в `PATH`.
+- Доступ к crates.io при первой сборке движка. Версии зависимостей указаны в `engine/torrent/Cargo.lock`.
 - доступ к NuGet для восстановления зафиксированных пакетов `LibVLCSharp.WPF 3.10.2` и `VideoLAN.LibVLC.Windows 3.0.24`.
 - для упаковки нужен переносимый WiX Toolset 6.0.2 в `../tools/wix/wix.exe` и расширение `WixToolset.UI.wixext.dll` в `../tools/wix-ext`.
 
@@ -86,9 +86,11 @@ MSI не подписан сертификатом Vesper, поэтому Window
 .\build.ps1
 ```
 
-Скрипт публикует автономную сборку `win-x64` в `windows\out`. Затем Cargo собирает статическую библиотеку из `engine\torrent`, а Go связывает её с каталогом и протоколом плеера в `out\vesper-engine.exe`. Инструкции по проверке движка есть в [engine/README.md](../engine/README.md).
+Скрипт публикует автономную сборку `win-x64` в `windows\out`. Cargo собирает `vesper-engine.exe` из `engine\torrent` в режиме `release`. Скрипт копирует движок рядом с `Vesper.exe`. [Как проверить движок](../engine/README.md).
 
-Параметры `build.ps1`: `-Configuration Release|Debug`, `-OutputDirectory <путь>`, `-DotNet <путь к dotnet.exe>`, `-Go <путь к go.exe>`, `-SkipEngine` только для локальной отладки интерфейса без движка.
+Если используете LLVM-MinGW, установите цель `x86_64-pc-windows-gnullvm` и запустите `.\build.ps1 -EngineTarget x86_64-pc-windows-gnullvm`.
+
+Параметры `-Configuration Release|Debug`, `-OutputDirectory <путь>` и `-DotNet <путь к dotnet.exe>` задают конфигурацию приложения, папку выпуска и путь к SDK. Для локальной отладки интерфейса без движка укажите `-SkipEngine`.
 
 Упаковка уже готового каталога publish в MSI и ZIP:
 
@@ -153,8 +155,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Verify
 ## Ограничения и безопасность
 
 - Прямой поток для аниме, фильмов и сериалов зависит от сторонних сервисов. Ошибки прямого потока аниме показывают кнопку «Повторить», ошибки прямого потока фильмов и сериалов показывают уведомление и оставляют страницу фильма открытой. Приложение не содержит рекламы и рекламных SDK.
-- Серверная часть и Android-приложение в этом решении не изменяются. Windows-версия использует существующий Go-движок из `engine/`.
+- Для работы с торрентами нужен файл `vesper-engine.exe` рядом с `Vesper.exe`. Все три платформы используют одно ядро на Rust.
 
 ## Лицензии
 
-См. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), `LICENSE-LIBVLC.txt` (LGPL-2.1-or-later для LibVLCSharp и LibVLC), `LICENSE-ONEST.txt`, `LICENSE-UNBOUNDED.txt` (SIL OFL 1.1) и `LICENSE-ENGINE.txt` (Go, anacrolix/torrent и зависимости). Установщик собирается WiX Toolset 6.0.2.
+См. [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), `LICENSE-LIBVLC.txt` (LGPL-2.1-or-later для LibVLCSharp и LibVLC), `LICENSE-ONEST.txt`, `LICENSE-UNBOUNDED.txt` (SIL OFL 1.1), `LICENSE-ENGINE.txt` и `LICENSE-RUST.txt` для движка и его зависимостей. Установщик собирается WiX Toolset 6.0.2.

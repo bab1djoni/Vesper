@@ -9,7 +9,6 @@ export LC_ALL=en_US.UTF-8
 work=$(mktemp -d "$PWD/.build.XXXXXXXX")
 export VESPER_BUILD="$work" TMPDIR="$work"
 cleanup() {
-    if [[ -d "$work/go/pkg/mod" ]]; then chmod -R u+w "$work/go/pkg/mod"; fi
     rm -rf "$work"
 }
 trap cleanup EXIT

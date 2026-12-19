@@ -7,7 +7,7 @@ namespace Vesper.FakeEngine;
 
 /// <summary>
 /// Фиктивный vesper-engine.exe для автономных тестов TorrentService.
-/// Повторяет stdin/stdout-протокол настоящего Go-движка, не обращаясь к сети.
+/// Повторяет протокол движка через stdin и stdout без доступа к сети.
 /// </summary>
 internal static class Program
 {
@@ -464,7 +464,6 @@ internal static class Program
                         !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int length) ||
                         offset < 0 || length <= 0 || length > Block)
                     {
-                        // Как в Go: неверная команда завершает цикл и процесс.
                         return 0;
                     }
                     if (offset > size) { WriteCount(uint.MaxValue); continue; }

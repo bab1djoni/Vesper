@@ -7,7 +7,8 @@ param(
 
     [string] $DotNet = '',
 
-    [string] $Go = '',
+    [ValidateSet('x86_64-pc-windows-gnu', 'x86_64-pc-windows-gnullvm')]
+    [string] $EngineTarget = 'x86_64-pc-windows-gnu',
 
     [switch] $SkipEngine
 )
@@ -17,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 $windowsDir = $PSScriptRoot
 $repoRoot = Split-Path $windowsDir -Parent
 $projectFile = Join-Path $windowsDir 'Vesper.csproj'
-$engineDir = Join-Path $repoRoot 'engine'
+$engineDir = Join-Path $repoRoot 'engine\torrent'
 $defaultOutput = Join-Path $windowsDir 'out'
 
 if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
@@ -63,27 +64,19 @@ $dotnetCandidates = @(
 )
 $dotnetExe = Resolve-Tool -Requested $DotNet -Fallbacks $dotnetCandidates -DisplayName '.NET SDK'
 
-$goCandidates = @()
-if (-not [string]::IsNullOrWhiteSpace($env:GOROOT)) {
-    $goCandidates += (Join-Path $env:GOROOT 'bin\go.exe')
-}
-$goCandidates += @(
-    (Join-Path (Split-Path $repoRoot -Parent) 'tools\go\bin\go.exe'),
-    (Join-Path $repoRoot 'tools\go\bin\go.exe'),
-    'C:\Program Files\Go\bin\go.exe',
-    (Join-Path $env:LOCALAPPDATA 'Programs\Go\bin\go.exe'),
-    'go'
-)
-if (-not $SkipEngine) {
-    $goExe = Resolve-Tool -Requested $Go -Fallbacks $goCandidates -DisplayName 'Go'
-}
-
 if (-not (Test-Path -LiteralPath $projectFile -PathType Leaf)) {
     throw "Не найден проект: $projectFile"
 }
 if (-not $SkipEngine) {
-    if (-not (Test-Path -LiteralPath (Join-Path $engineDir 'go.mod') -PathType Leaf)) {
-        throw "Не найден Go-движок: $engineDir"
+    $manifest = Join-Path $engineDir 'Cargo.toml'
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
+        throw "Не найден манифест движка $manifest"
+    }
+    $cargoExe = (Get-Command cargo -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $targetDir = if ($env:CARGO_TARGET_DIR) {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CARGO_TARGET_DIR)
+    } else {
+        Join-Path $engineDir 'target'
     }
 }
 
@@ -96,7 +89,7 @@ if (-not (Test-Path -LiteralPath $outputDir)) {
 }
 
 $savedEnvironment = @{}
-foreach ($name in @('CGO_ENABLED', 'CGO_LDFLAGS', 'GOOS', 'GOARCH', 'GOTOOLCHAIN', 'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE')) {
+foreach ($name in @('DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE')) {
     $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -131,28 +124,34 @@ try {
     }
 
     if (-not $SkipEngine) {
-        Write-Host '[2/3] Сборка torrent-движка (Rust и Go, windows/amd64)…'
-        $env:CGO_ENABLED = '1'
-        $env:CGO_LDFLAGS = & (Join-Path $engineDir 'build-rust.ps1')
-        $env:GOOS = 'windows'
-        $env:GOARCH = 'amd64'
-        $env:GOTOOLCHAIN = 'local'
-
-        $engineExe = Join-Path $outputDir 'vesper-engine.exe'
-        Push-Location -LiteralPath $engineDir
-        try {
-            & $goExe build -trimpath -buildvcs=false -tags 'disable_libutp,nosqlite,noboltdb' -ldflags '-s -w -buildid=' -o $engineExe .
-            if ($LASTEXITCODE -ne 0) {
-                throw "go build завершился с кодом $LASTEXITCODE"
+        Write-Host "[2/3] Сборка торрент-движка на Rust ($EngineTarget)…"
+        # Panic locations must not include the local profile or build directory.
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+        $savedEnvironment['CARGO_ENCODED_RUSTFLAGS'] = $env:CARGO_ENCODED_RUSTFLAGS
+        $env:CARGO_ENCODED_RUSTFLAGS = @(
+            "--remap-path-prefix=$repoRoot=/vesper",
+            "--remap-path-prefix=$targetDir=/target",
+            "--remap-path-prefix=$cargoHome=/cargo"
+        ) -join [char]31
+        $engineArgs = @('--locked', '--release', '--bin', 'vesper-engine', '--manifest-path', $manifest,
+                        '--target', $EngineTarget, '--target-dir', $targetDir)
+        if ($EngineTarget -eq 'x86_64-pc-windows-gnullvm') {
+            # Prefer the static runtime over libunwind.dll.a in LLVM-MinGW's library path.
+            $unwind = & x86_64-w64-mingw32-clang -print-file-name=libunwind.a
+            if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $unwind -PathType Leaf)) {
+                throw 'LLVM-MinGW: libunwind.a не найдена'
             }
+            $runtime = Join-Path $targetDir "$EngineTarget\static-runtime"
+            New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+            Copy-Item -LiteralPath $unwind -Destination $runtime -Force
+            $engineArgs += @('--', '-L', "native=$runtime")
         }
-        finally {
-            Pop-Location
+        & $cargoExe rustc @engineArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo rustc завершился с кодом $LASTEXITCODE"
         }
-
-        if (-not (Test-Path -LiteralPath $engineExe -PathType Leaf)) {
-            throw "После сборки не найден vesper-engine.exe в $outputDir"
-        }
+        $engineExe = Join-Path $targetDir "$EngineTarget\release\vesper-engine.exe"
+        Copy-Item -LiteralPath $engineExe -Destination $outputDir -Force
     }
     else {
         Write-Host '[2/3] Сборка движка пропущена (-SkipEngine).'

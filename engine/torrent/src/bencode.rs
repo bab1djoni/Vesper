@@ -1,7 +1,7 @@
 use std::io::{self, ErrorKind::InvalidData};
 
-// Only small KRPC and extension headers pass through this decoder. The binary
-// payload of ut_metadata follows the dictionary and is never decoded here.
+// Messages and torrent metadata use the same decoder. The caller limits
+// the number of values and decides whether trailing payload is allowed.
 #[derive(Debug)]
 pub enum Value<'a> {
     Bytes(&'a [u8]),
