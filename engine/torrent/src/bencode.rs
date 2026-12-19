@@ -40,7 +40,7 @@ fn digits(input: &mut &[u8], end: u8) -> Option<i64> {
     Some(value)
 }
 
-fn parse<'a>(input: &mut &'a [u8], depth: usize, left: &mut usize) -> Option<Value<'a>> {
+pub(crate) fn parse<'a>(input: &mut &'a [u8], depth: usize, left: &mut usize) -> Option<Value<'a>> {
     *left = left.checked_sub(1)?;
     if depth > 12 {
         return None;
