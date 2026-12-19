@@ -16,9 +16,17 @@ fn length(value: &Value) -> Option<i64> {
     }
 }
 
-fn name(bytes: &[u8]) -> Option<&str> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    (!text.chars().any(|c| c.is_control())).then_some(text)
+// Keep legacy Cyrillic names readable. Candidate selection rejects control
+// characters per path without invalidating other files in the torrent.
+fn name(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    match std::str::from_utf8(bytes) {
+        Ok(value) => value.into(),
+        Err(_) => {
+            encoding_rs::WINDOWS_1251
+                .decode_without_bom_handling(bytes)
+                .0
+        }
+    }
 }
 
 // Sizes and offsets stay 64-bit even on 32-bit TVs. Non-video files, including
@@ -45,7 +53,7 @@ pub(crate) fn parse(mut input: &[u8]) -> Option<Metadata<'_>> {
     if root.len() > 4096 {
         return None;
     }
-    let root = name(root)?;
+    let root = name(root).into_owned();
     let mut paths = Vec::new();
     let mut sizes = Vec::new();
     match info.field(b"files") {
@@ -67,14 +75,14 @@ pub(crate) fn parse(mut input: &[u8]) -> Option<Metadata<'_>> {
                 }
                 let mut path = root.to_owned();
                 for segment in segments {
-                    let part = name(segment.bytes()?)?;
+                    let part = name(segment.bytes()?);
                     if part.is_empty() {
                         return None;
                     }
                     if !path.is_empty() {
                         path.push('/')
                     }
-                    path.push_str(part);
+                    path.push_str(&part);
                 }
                 budget = budget.checked_sub(path.len())?;
                 paths.push(path);
@@ -116,6 +124,30 @@ mod tests {
         data.push(0);
         assert!(parse(&data).is_none());
     }
+    #[test]
+    fn unrelated_legacy_file_keeps_its_offset() {
+        for extra in [
+            b"\xce\xe1\xeb\xee\xe6\xea\xe0.jpg".as_slice(),
+            b"legacy\tcover.jpg",
+        ] {
+            let mut raw = format!("d5:filesld6:lengthi7e4:pathl{}:", extra.len()).into_bytes();
+            raw.extend_from_slice(extra);
+            raw.extend_from_slice(b"eed6:lengthi8e4:pathl9:movie.mp4eee4:name4:Film12:piece lengthi16384e6:pieces20:12345678901234567890e");
+            let meta = parse(&raw).unwrap();
+            assert_eq!(meta.sizes, [7, 8]);
+            assert_eq!(meta.paths[1], "Film/movie.mp4");
+        }
+    }
+
+    #[test]
+    fn accepts_large_tv_files() {
+        let mut raw =
+            b"d6:lengthi4294967297e4:name5:a.mkv12:piece lengthi33554432e6:pieces2580:".to_vec();
+        raw.extend([1; 2580]);
+        raw.push(b'e');
+        assert_eq!(parse(&raw).unwrap().size, 4294967297);
+    }
+
     #[test]
     fn invalid_lengths_are_rejected() {
         for n in ["-1", "0", "16385", "9223372036854775807"] {
