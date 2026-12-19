@@ -9,6 +9,102 @@ import static org.junit.Assert.*;
 
 public class AniLibertyStreamsTest {
     private static final String ID="local_"+"a".repeat(43);
+    private static final String VIDEO="https://cache.libria.fun/a.m3u8?temporary=yes";
+    private static final String STREAMS="{\"streams\":[{\"height\":1080,\"url\":\""+VIDEO+
+            "\"},{\"height\":480,\"url\":\"https://cache.libria.fun/b.m3u8\"}]}";
+
+    @Test public void liveEngineResolvesEpisodeAndReusesCache()throws Exception{
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        Assume.assumeTrue(binary!=null&&!binary.isEmpty());
+        Film film=new Film("{'id':'anime-40748','type':'series','name':'Магическая битва','year':2020,'shiki':40748,'liberty':8789}");
+        StreamTarget target=StreamTarget.of(film,"anime-40748:1:2");
+        List<Process> children=new ArrayList<>();
+        AniLiberty online=new AniLiberty(()->{
+            Process child=new ProcessBuilder(binary).start();
+            children.add(child);
+            return child;
+        });
+        List<Source> streams=online.resolve(target);
+        assertFalse(streams.isEmpty());
+        assertSame(streams,online.resolve(target));
+        assertEquals(1,children.size());
+        assertTrue(children.get(0).waitFor(3,java.util.concurrent.TimeUnit.SECONDS));
+    }
+
+    @Test public void onlineRequestUsesOneLineAndCachesOnlyTheSelectedEpisode()throws Exception{
+        Film film=new Film("{'id':'anime-40','name':'Тест','type':'series','year':2023,'shiki':40,'liberty':73}");
+        StreamTarget episode=StreamTarget.of(film,"anime-40:2:7");
+        List<Reply> starts=new ArrayList<>();
+        AniLiberty online=new AniLiberty(()->{
+            Reply reply=new Reply(STREAMS);
+            starts.add(reply);
+            return reply;
+        });
+        List<Source> rows=online.resolve(episode);
+        assertEquals(2,rows.size());
+        assertEquals(1080,rows.get(0).height);
+        assertEquals(VIDEO,rows.get(0).uri);
+        assertEquals("480p",rows.get(1).label);
+        assertEquals(VIDEO,online.resolve(episode).get(0).uri);
+        assertEquals(1,starts.size());
+        String sent=starts.get(0).sent.toString("UTF-8");
+        assertEquals(sent.length()-1,sent.indexOf('\n'));
+        JSONObject command=new JSONObject(sent);
+        assertEquals(2,command.length());
+        assertEquals("aniliberty",command.getString("op"));
+        JSONObject query=command.getJSONObject("query");
+        assertEquals(7,query.length());
+        assertEquals("Тест",query.get("title"));
+        assertEquals(true,query.get("anime"));
+        assertEquals(2023,query.get("year"));
+        assertEquals(2,query.get("season"));
+        assertEquals(7,query.get("episode"));
+        assertEquals(40,query.get("shiki"));
+        assertEquals(73,query.get("liberty"));
+        online.resolve(StreamTarget.of(film,"anime-40:2:8"));
+        assertEquals(2,starts.size());
+        online.clear();
+        online.resolve(StreamTarget.of(film,"anime-40:2:8"));
+        assertEquals(3,starts.size());
+    }
+
+    @Test public void correctedReleaseDoesNotReuseStreamsFromTheOldId()throws Exception{
+        Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(new Reply(STREAMS),new Reply("{\"streams\":[]}")));
+        AniLiberty online=new AniLiberty(replies::remove);
+        Film before=new Film("{'id':'anime-40','name':'Тест','year':2024,'shiki':40,'liberty':73}");
+        Film after=new Film("{'id':'anime-40','name':'Тест','year':2024,'shiki':40,'liberty':74}");
+        assertFalse(online.resolve(StreamTarget.of(before,before.id)).isEmpty());
+        assertTrue(online.resolve(StreamTarget.of(after,after.id)).isEmpty());
+    }
+
+    @Test public void movieSendsZeroesAndRetriesAfterMissingOrOffline()throws Exception{
+        Film film=new Film("{'id':'anime-lib-73','name':'Фильм','year':2024,'liberty':73}");
+        StreamTarget movie=StreamTarget.of(film,film.id);
+        Reply empty=new Reply("{\"streams\":[]}");
+        Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(empty,new Reply("{\"error\":\"network\"}"),new Reply(STREAMS)));
+        AniLiberty online=new AniLiberty(replies::remove);
+        assertTrue(online.resolve(movie).isEmpty());
+        JSONObject query=new JSONObject(empty.sent.toString("UTF-8")).getJSONObject("query");
+        for(String key:new String[]{"season","episode","shiki"})assertEquals(0,query.getInt(key));
+        assertEquals(73,query.getInt("liberty"));
+        assertThrows(IOException.class,()->online.resolve(movie));
+        assertEquals(VIDEO,online.resolve(movie).get(0).uri);
+    }
+
+    @Test public void rejectsMalformedStreamsWithoutExposingPlaybackUrls()throws Exception{
+        Film film=new Film("{'id':'anime-40','name':'Тест','year':2023,'shiki':40}");
+        StreamTarget target=StreamTarget.of(film,film.id);
+        for(String bad:new String[]{"{}","{\"streams\":[null]}",STREAMS.replace("1080","\"1080\""),
+                STREAMS.replace("1080","360"),STREAMS.replace("480","1080"),STREAMS.replace("1080","720.5"),
+                STREAMS.replace("480","720").replace("1080","480"),STREAMS.replace(VIDEO,"https://cache.libria.fun.example.com/x.m3u8"),
+                STREAMS.replace(VIDEO,"http://cache.libria.fun/x.m3u8"),STREAMS.replace(VIDEO,"https://other.net/x.m3u8"),
+                STREAMS.replace(VIDEO,"https://cache.libria.fun@other.net/x.m3u8"),STREAMS.replace(VIDEO,"https://cache.libria.fun/x.mp4")}){
+            AniLiberty online=new AniLiberty(()->new Reply(bad));
+            IOException error=assertThrows(IOException.class,()->online.resolve(target));
+            assertFalse(error.getMessage().contains("://"));
+            assertNull(error.getCause());
+        }
+    }
 
     @Test public void onlyLocalAnimeQueriesIncludeTheTwoCatalogIds()throws Exception{
         Film series=new Film("{'id':'anime-40','name':'Тест','type':'series','shiki':40,'liberty':73}");

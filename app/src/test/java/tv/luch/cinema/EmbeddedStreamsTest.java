@@ -213,11 +213,29 @@ public class EmbeddedStreamsTest {
         }finally{gate.open.countDown();caller.shutdownNow();client.cancel();}
         Gate start=new Gate(bytes(""));
         Stub stuck=new Stub(start);
-        EmbeddedStreams.Channel channel=client(stuck).new Channel();
+        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(()->stuck);
         try{
-            assertThrows(SocketTimeoutException.class,()->channel.start("health",null,"",200));
+            assertThrows(SocketTimeoutException.class,()->channel.start(new JSONObject().put("op","health"),200));
             stuck.assertStopped();
         }finally{start.open.countDown();channel.stop();}
+    }
+
+    @Test public void closingTheAnimeMenuStopsTheProcessAndAllowsRetry()throws Exception{
+        Film film=new Film("{'id':'anime-40','name':'Тест','year':2023,'shiki':40}");
+        StreamTarget movie=StreamTarget.of(film,film.id);
+        Gate gate=new Gate(bytes(""));
+        Stub pending=new Stub(gate),retry=new Stub("{\"streams\":[]}\n");
+        Queue<Stub> replies=new ArrayDeque<>(Arrays.asList(pending,retry));
+        AniLiberty online=new AniLiberty(replies::remove);
+        FutureTask<List<Source>> check=new FutureTask<>(()->online.resolve(movie));
+        new Thread(check).start();
+        try{
+            assertTrue(gate.waiting.await(2,TimeUnit.SECONDS));
+            check.cancel(true);
+            pending.assertStopped();
+        }finally{gate.open.countDown();}
+        assertTrue(online.resolve(movie).isEmpty());
+        retry.assertStopped();
     }
 
     @Test public void readErrorsAndInvalidFrameSizesCannotCorruptTheNextBlock()throws Exception{

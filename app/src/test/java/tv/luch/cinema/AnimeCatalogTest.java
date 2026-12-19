@@ -57,25 +57,6 @@ public class AnimeCatalogTest {
         assertEquals(2,AnimeCatalog.season("Example 2nd Season"));
         assertEquals(3,AnimeCatalog.season("Аниме 3 сезон"));
     }
-    @Test public void sameIdIsNotEnoughForLiveActionFilm()throws Exception{
-        Film f=AnimeCatalog.parseTitle(death());
-        assertTrue(AniLiberty.same(f,release()));
-        assertFalse(AniLiberty.same(f,release().put("type",new JSONObject().put("value","MOVIE")).put("year",2017)));
-        assertFalse(AniLiberty.same(f,release().put("year",2017)));
-        assertFalse(AniLiberty.same(f,release().put("is_blocked_by_copyrights",true)));
-        assertFalse(AniLiberty.same(f,release().put("is_blocked_by_geo",true)));
-        assertFalse(AniLiberty.same(f,release().put("shikimori",new JSONObject().put("id",1))));
-    }
-    @Test public void onlyExactEpisodeAndTrustedVideo()throws Exception{
-        Film f=AnimeCatalog.parseTitle(death());
-        StreamTarget target=StreamTarget.of(f,f.id+":1:2");
-        assertTrue(AniLiberty.episode(target,release().put("episodes",new JSONArray().put(ep(1)))).isEmpty());
-        List<Source> rows=AniLiberty.episode(target,release().put("episodes",new JSONArray().put(ep(1)).put(ep(2))));
-        assertEquals(2,rows.size());assertEquals(1080,rows.get(0).height);assertEquals(480,rows.get(1).height);
-        assertTrue(AniLiberty.episode(target,release().put("episodes",new JSONArray().put(ep(2)).put(ep(2)))).isEmpty());
-        for(String url:new String[]{"http://cache.libria.fun/x.m3u8","https://example.net/x.m3u8","https://cache.libria.fun@other.net/x.m3u8","https://cache.libria.fun/x.mp4"})
-            assertFalse(AniLiberty.video(url));
-    }
     @Test public void latestHasNoStreamLinksInHistory()throws Exception{
         JSONObject row=release().put("latest_episode",ep(9));
         Film f=AniLiberty.latest(row);
