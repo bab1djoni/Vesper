@@ -16,6 +16,7 @@ internal static class TestProgram
         AnimeSiteTests.Register(tests);
         if (live || args.Contains("--live-sites")) AnimeSiteTests.RegisterLive(tests);
         if (live) LiveTests.Register(tests);
+        else if (args.Contains("--live-aniliberty")) LiveTests.RegisterAniLiberty(tests);
         else if (!args.Contains("--live-sites")) Console.WriteLine("Live network checks are opt-in: run with --live");
         int failed = 0;
         foreach ((string name, Func<Task> run) in tests)

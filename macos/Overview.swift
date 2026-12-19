@@ -411,13 +411,6 @@ struct Overview:View {
             } catch { if Task.isCancelled{return} }
         }
         guard !Task.isCancelled else{return}
-        if film.anime && film.liberty>0 && !streams.contains(where:{$0.provider=="aniliberty"}) {
-            let d=detail.streams[episode] != nil ? detail : (try? await Catalog.detail(film))
-            if !Task.isCancelled,let options=d?.streams[episode] {
-                append(options.map{Stream(provider:"aniliberty",voice:"AniLiberty",key:film.id,height:$0.key,url:$0.value)},current)
-            }
-        }
-        guard !Task.isCancelled else{return}
         search=false
         if !film.anime && sources.isEmpty {origin=""}
         if let request=pending {

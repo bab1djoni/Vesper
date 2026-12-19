@@ -55,7 +55,6 @@ struct Detail {
     var image: URL?
     var seasons: [Int] = []
     var episodes: [Int] = []
-    var streams: [Int: [Int: URL]] = [:]
 }
 
 extension String {
@@ -190,16 +189,19 @@ enum Catalog {
         let data = try await get(liberty + "/api/v1/anime/releases/" + id)
         guard let row = try JSONSerialization.jsonObject(with: data) as? Row, allowed(row),
               row["id"] as? Int == Int(id), let episodes = row["episodes"] as? [Row] else { throw URLError(.cannotParseResponse) }
-        var d = Detail(summary: film.summary)
-        for item in episodes {
-            guard let n = item["ordinal"] as? Int, n > 0 else { continue }
-            for quality in [1080,720,480] {
-                if let url = trusted(item["hls_\(quality)"] as? String, ["libria.fun","aniliberty.top","anilibria.top"]),
-                   url.path.hasSuffix(".m3u8") { d.streams[n, default: [:]][quality] = url }
-            }
+        return Detail(summary: film.summary, episodes: episodeNumbers(episodes, release: film.liberty))
+    }
+
+    // Only the engine resolves HLS. Other studios may offer an episode even
+    // when this catalog entry has no stream for it.
+    static func episodeNumbers(_ episodes: [Row], release: Int) -> [Int] {
+        let numbers = episodes.compactMap { row -> Int? in
+            guard row["release_id"] as? Int == release,
+                  let ordinal = row["ordinal"] as? Int,
+                  (1...99999).contains(ordinal) else { return nil }
+            return ordinal
         }
-        d.episodes = d.streams.keys.sorted()
-        return d
+        return Set(numbers).sorted()
     }
 }
 
