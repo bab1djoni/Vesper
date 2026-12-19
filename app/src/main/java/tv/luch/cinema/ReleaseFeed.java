@@ -10,6 +10,7 @@ import org.json.*;
 /** Public release lists. Never store or follow the feed's torrent links. */
 final class ReleaseFeed {
     private static final String BASE="https://releases.yourok.ru/releases/";
+    private static final int LIMIT=4*1024*1024;
     private static final Locale RU=Locale.forLanguageTag("ru");
     private static final Pattern YEAR=Pattern.compile("(?:^|\\s|\\()((?:19|20)\\d{2})\\)?$");
     private static final Pattern PUNCT=Pattern.compile("[^\\p{L}\\p{Nd}]+");
@@ -42,45 +43,40 @@ final class ReleaseFeed {
             default->code.matches("[A-Z]{2}")?new Locale("",code).getDisplayCountry(RU):"";
         };
     }
-    static List<Film> parse(byte[] raw,Boolean series)throws IOException,JSONException{
+    static String mode(Boolean series){return series==null?"all":series?"tv":"movie";}
+    static List<Film> parse(byte[] raw,EmbeddedStreams.Launcher engine)throws IOException,JSONException{
+        if(raw.length>LIMIT)throw new IOException("Слишком большая лента релизов");
         if(raw.length>2&&raw[0]==(byte)0x1f&&raw[1]==(byte)0x8b)
-            raw=Luch.read(new GZIPInputStream(new ByteArrayInputStream(raw)),4*1024*1024);
-        JSONArray rows=new JSONObject(new String(raw,StandardCharsets.UTF_8)).getJSONArray("items");
-        Set<String> seen=new HashSet<>();
-        List<Film> out=new ArrayList<>();
-        for(int i=0;i<rows.length()&&i<3000;i++){
-            JSONObject row=rows.optJSONObject(i);
-            if(row==null)continue;
-            String type=row.optString("media_type");
-            boolean tv="tv".equals(type);
-            if(!tv&&!"movie".equals(type)||series!=null&&tv!=series)continue;
-            int number=row.optInt("id",0);
-            String id=(tv?CatalogContract.FEED+"-tv-":CatalogContract.FEED+"-movie-")+number;
-            JSONArray releases=row.optJSONArray("torrent");
-            if(number<=0||releases==null||seen.contains(id))continue;
-            String name="";
-            for(int j=0;j<releases.length()&&name.isEmpty();j++){
-                JSONObject release=releases.optJSONObject(j);
-                if(release!=null)name=release.optString("name","").trim();
-            }
-            if(name.isEmpty()||name.length()>180||name.contains("://")||name.contains("magnet:"))continue;
-            Matcher year=YEAR.matcher(row.optString("release_date","").replace('.',' ').replace('-',' '));
-            String date=year.find()?year.group(1):"";
-            JSONArray genres=new JSONArray(),ids=row.optJSONArray("genre_ids");
-            if(ids!=null)for(int j=0;j<Math.min(10,ids.length());j++){
-                String genre=genre(ids.optInt(j,0));if(!genre.isEmpty())genres.put(genre);
+            raw=Luch.read(new GZIPInputStream(new ByteArrayInputStream(raw)),LIMIT);
+        byte[] reply=new EmbeddedStreams.Channel(engine).exchange(raw,LIMIT,10000);
+        JSONArray rows=new JSONArray(new String(reply,StandardCharsets.UTF_8));
+        if(rows.length()>3000)throw new IOException("Слишком много релизов");
+        List<Film> out=new ArrayList<>(rows.length());
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            String name=row.getString("title");
+            int number=row.getInt("id"),year=row.getInt("year");
+            double rating=row.getDouble("rating");
+            boolean tv=row.getBoolean("series");
+            JSONArray ids=row.getJSONArray("genreIds"),countries=row.getJSONArray("countries");
+            if(number<=0||number>999_999_999||year<1900||year>2099||rating<0||rating>10||
+                    ids.length()>10||countries.length()>12||name.isEmpty()||name.length()>180||
+                    name.contains("://")||name.toLowerCase(Locale.ROOT).contains("magnet:"))
+                throw new IOException("Неверная карточка релиза");
+            String id=CatalogContract.FEED+(tv?"-tv-":"-movie-")+number;
+            JSONArray genres=new JSONArray();
+            for(int j=0;j<ids.length();j++){
+                String genre=genre(ids.getInt(j));if(!genre.isEmpty())genres.put(genre);
             }
             List<String> nations=new ArrayList<>();
-            JSONArray countries=row.optJSONArray("countries");
-            if(countries!=null)for(int j=0;j<Math.min(12,countries.length());j++){
-                String country=country(countries.optString(j,""));if(!country.isEmpty())nations.add(country);
+            for(int j=0;j<countries.length();j++){
+                String country=country(countries.getString(j));if(!country.isEmpty())nations.add(country);
             }
             JSONObject data=new JSONObject().put("id",id).put("name",name).put("type",tv?"series":"movie")
-                .put("year",date).put("genres",genres).put("country",Film.join(nations,", "))
-                .put("imdbRating",Math.min(10,Math.max(0,row.optDouble("vote_average",0))));
-            out.add(new Film(data));seen.add(id);
+                .put("year",Integer.toString(year)).put("genres",genres).put("country",Film.join(nations,", "))
+                .put("imdbRating",rating);
+            out.add(new Film(data));
         }
-        if(out.isEmpty()&&rows.length()>0)throw new IOException("Недоступный формат каталога");
         return out;
     }
     static String normalized(String name){return PUNCT.matcher(Film.fold(name)).replaceAll(" ").trim();}
@@ -186,7 +182,7 @@ final class ReleaseFeed {
         if(!requests.first(address,filter))return;
         (series==null?extras:app.io).execute(()->{
             try{
-                List<Film> rows=parse(Luch.get(address,4*1024*1024),series);
+                List<Film> rows=parse(Luch.get(address,LIMIT),EmbeddedStreams.launcher(app,"release-feed",mode(series)));
                 app.ui.post(()->{
                     if(!rows.isEmpty())remember(address,rows);
                     requests.finish(address,rows);
