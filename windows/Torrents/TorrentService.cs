@@ -18,19 +18,6 @@ internal sealed record TorrentRow(
 
 internal sealed record TorrentVideoChoice(int Index, string Name, long Size);
 
-internal sealed class TorrentStudioGroup
-{
-    public string Name { get; }
-    public string Key { get; }
-    public List<TorrentRow> Releases { get; } = new();
-
-    public TorrentStudioGroup(string name, string key)
-    {
-        Name = name;
-        Key = key;
-    }
-}
-
 /// <summary>Проверенный запрос к каталогу движка.</summary>
 internal sealed class TorrentQuery
 {
@@ -779,30 +766,6 @@ public static class TorrentService
         }
     }
 
-    private static List<TorrentStudioGroup> BuildGroups(IReadOnlyList<TorrentRow> rows)
-    {
-        var found = new Dictionary<string, TorrentStudioGroup>(StringComparer.Ordinal);
-        var order = new List<TorrentStudioGroup>();
-        foreach (TorrentRow row in rows)
-        {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (string raw in row.Studios)
-            {
-                string id = TorrentStudio.Key(raw);
-                if (id.Length == 0 || !seen.Add(id)) continue;
-                if (!found.TryGetValue(id, out TorrentStudioGroup? group))
-                {
-                    group = new TorrentStudioGroup(TorrentStudio.Display(raw), id);
-                    found.Add(id, group);
-                    order.Add(group);
-                }
-                group.Releases.Add(row);
-            }
-        }
-        // Группы с большим числом раздач идут первыми; при равенстве сохраняется порядок движка.
-        return order.OrderByDescending(group => group.Releases.Count).ToList();
-    }
-
     private static TorrentChoice BuildChoice(TorrentRow row, string studio)
     {
         string quality = row.Height > 0
@@ -824,11 +787,15 @@ public static class TorrentService
     private static IReadOnlyList<TorrentChoice> BuildChoices(List<TorrentRow> rows)
     {
         var choices = new List<TorrentChoice>();
-        List<TorrentStudioGroup> groups = BuildGroups(rows);
-        foreach (TorrentStudioGroup group in groups)
+        var groups = PlaybackCore.Call(new
         {
-            foreach (TorrentRow row in group.Releases)
-                choices.Add(BuildChoice(row, group.Name));
+            op = "selection.groups", rows = rows.Select(r => r.Studios)
+        }).GetProperty("groups");
+        foreach (var group in groups.EnumerateArray())
+        {
+            var name = group.GetProperty("name").GetString()!;
+            foreach (var i in group.GetProperty("rows").EnumerateArray())
+                choices.Add(BuildChoice(rows[i.GetInt32()], name));
         }
         // Раздачи без названной студии остаются доступными в общем списке русских дорожек.
         foreach (TorrentRow row in rows)

@@ -142,12 +142,9 @@ public partial class MainWindow : ISiteSelection
     private string SavedTab()
     {
         if (_detailFilm is not { } film) return "online";
-        return SavedProgressFor(film, _selectedSeason, _selectedEpisode)?.Source?.Tab switch
-        {
-            "site" when !film.Anime => "site",
-            "torrents" => "torrents",
-            _ => "online"
-        };
+        var route = SavedProgressFor(film, _selectedSeason, _selectedEpisode)?.Source?.Tab;
+        return PlaybackCore.Call(new { op = "selection.route", route, film.Anime })
+            .GetProperty("tab").GetString()!;
     }
 
     private async void ResumeSelection()
@@ -166,8 +163,12 @@ public partial class MainWindow : ISiteSelection
             if (saved?.Tab != "torrents") return;
             if (_torrentResults.Count == 0) await SearchTorrentsAsync();
             if (!Current()) return;
-            var row = _torrentResults.FirstOrDefault(r => r.Choice.Id == saved.Release &&
-                r.Choice.Studio == saved.Voice) ?? _torrentResults.FirstOrDefault(r => r.Choice.Id == saved.Release);
+            int i = PlaybackCore.Call(new
+            {
+                op = "selection.release", id = saved.Release, saved.Voice,
+                rows = _torrentResults.Select(r => new { r.Choice.Id, voice = r.Choice.Studio })
+            }).GetProperty("index").GetInt32();
+            var row = i < 0 ? null : _torrentResults[i];
             if (row == null) ShowToast("Прежняя раздача недоступна. Выберите другую.", ToastKind.Info, 4500);
             else await OpenTorrentChoiceAsync(row.Choice, saved);
             return;

@@ -1,15 +1,27 @@
 package tv.luch.cinema;
 
 import java.util.*;
+import org.json.*;
 
 /** One list per section. The web catalog is paged, the release feed is a single snapshot. */
 final class CombinedCatalog {
-    private final Map<String,Integer> slots=new HashMap<>();
-    private final Set<String> ids=new HashSet<>(),primary=new HashSet<>();
-    private final List<Film> rows=new ArrayList<>();
-    private List<Film> extras=Collections.emptyList();
+    private final Set<String> seen=new HashSet<>();
+    private JSONArray preferred=new JSONArray();
+    private List<Film> rows=Collections.emptyList(),extras=Collections.emptyList();
     private int cursor;
 
+    CombinedCatalog(){}
+
+    // Work on a snapshot. A failed operation must not advance the page being retried.
+    CombinedCatalog(CombinedCatalog previous){
+        seen.addAll(previous.seen);
+        preferred=previous.preferred;
+        rows=previous.rows;
+        extras=previous.extras;
+        cursor=previous.cursor;
+    }
+
+    // Bookmarks stay local so keyboard focus never requires a round trip.
     static String key(Film film){
         String name=ReleaseFeed.normalized(film.name);
         if(film.year<=0||name.isEmpty())return "id:"+film.id;
@@ -21,28 +33,8 @@ final class CombinedCatalog {
         return -1;
     }
 
-    private boolean include(Film film,boolean preferred){
-        if(!ids.add(film.id))return false;
-        String key=key(film);
-        Integer slot=slots.get(key);
-        if(slot==null){
-            slots.put(key,rows.size());
-            rows.add(film);
-            if(preferred)primary.add(key);
-            return true;
-        }
-        // Keep the focused slot stable when a later page supplies a better match.
-        if(preferred&&primary.add(key)){
-            rows.set(slot,film);
-            return true;
-        }
-        return false;
-    }
-
-    boolean primaryPage(List<Film> page){
-        boolean changed=false;
-        for(Film f:page)changed|=include(f,true);
-        return changed;
+    boolean primaryPage(List<Film> page)throws JSONException{
+        return merge(page,Collections.emptyList(),false);
     }
 
     void supplement(List<Film> feed){
@@ -50,23 +42,41 @@ final class CombinedCatalog {
         cursor=0;
     }
 
-    void appendExtras(boolean lastPage){
-        // One TV row per page leaves room for the next page of preferred results.
-        int left=lastPage?Integer.MAX_VALUE:7;
-        while(cursor<extras.size()&&left>0){
-            if(include(extras.get(cursor++),false))left--;
-        }
+    void appendExtras(boolean lastPage)throws JSONException{
+        if(cursor<extras.size())merge(Collections.emptyList(),extras.subList(cursor,extras.size()),lastPage);
+    }
+
+    private boolean merge(List<Film> page,List<Film> pending,boolean last)throws JSONException{
+        List<Film> input=new ArrayList<>(rows);
+        input.addAll(page);
+        input.addAll(pending);
+        JSONObject request=new JSONObject().put("items",CatalogCore.titles(input)).put("existing",rows.size())
+            .put("primary",page.size()).put("last",last).put("preferred",preferred).put("seen",new JSONArray(seen));
+        JSONObject reply=CatalogCore.call("tvPage",request);
+        List<Film> updated=CatalogCore.select(input,reply);
+        int consumed=reply.getInt("consumed");
+        if(consumed<0||consumed>pending.size())throw new JSONException("Неверное смещение в ленте");
+        boolean changed=reply.getBoolean("changed");
+        preferred=reply.getJSONArray("preferred");
+        rows=updated;
+        for(Film film:page)seen.add(film.id);
+        for(int i=0;i<consumed;i++)seen.add(pending.get(i).id);
+        cursor+=consumed;
+        return changed;
     }
 
     List<Film> items(){return Collections.unmodifiableList(rows);}
 
-    static List<Film> search(List<Film> catalog,List<Film> releases,String term){
-        CombinedCatalog merged=new CombinedCatalog();
-        merged.primaryPage(catalog);
-        List<Film> ranked=new ArrayList<>(releases);
-        Main.rankSearch(ranked,term);
-        merged.supplement(ranked);
-        merged.appendExtras(true);
-        return merged.items();
+    static List<Film> unique(List<Film> films)throws JSONException{
+        JSONArray rows=new JSONArray();
+        for(Film film:films)rows.put(new JSONObject().put("id",film.id));
+        return CatalogCore.select(films,CatalogCore.call("tvUnique",new JSONObject().put("items",rows)));
+    }
+
+    static List<Film> search(List<Film> catalog,List<Film> releases,String term)throws JSONException{
+        List<Film> input=new ArrayList<>(catalog);
+        input.addAll(releases);
+        return CatalogCore.select(input,CatalogCore.call("tvSearch",new JSONObject()
+            .put("items",CatalogCore.titles(input)).put("primary",catalog.size()).put("query",term)));
     }
 }

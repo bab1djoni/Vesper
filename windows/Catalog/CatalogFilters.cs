@@ -126,37 +126,6 @@ internal sealed record CatalogFilter
 
     internal IReadOnlyList<Film> Apply(IEnumerable<Film> films, Func<string, bool> watched)
     {
-        string[] include = CatalogFilterNames.Usable(Include);
-        string[] exclude = CatalogFilterNames.Usable(Exclude);
-        string[] yes = CatalogFilterNames.Usable(Yes);
-        string[] no = CatalogFilterNames.Usable(No);
-
-        List<Film> result = new();
-        foreach (Film film in films)
-        {
-            if (Fresh && watched(film.Id)) continue;
-            if (film.Rating < Rating) continue;
-            if (Start > 0 && film.Year < Start) continue;
-            if (End > 0 && (film.Year == 0 || film.Year > End)) continue;
-
-            string[] genres = film.Genres ?? Array.Empty<string>();
-            string[] countries = film.Countries ?? Array.Empty<string>();
-
-            if (include.Length > 0 && !genres.Any(genre => include.Any(item => CatalogFilterNames.SameGenre(item, genre)))) continue;
-            if (exclude.Length > 0 && genres.Any(genre => exclude.Any(item => CatalogFilterNames.SameGenre(item, genre)))) continue;
-            if (yes.Length > 0 && !countries.Any(country => yes.Any(item => CatalogFilterNames.SameCountry(item, country)))) continue;
-            if (no.Length > 0 && countries.Any(country => no.Any(item => CatalogFilterNames.SameCountry(item, country)))) continue;
-
-            result.Add(film);
-        }
-
-        IEnumerable<Film> sorted = Sort switch
-        {
-            1 => result.OrderByDescending(film => film.Year),
-            2 => result.OrderByDescending(film => film.Rating),
-            3 => result.OrderBy(film => film.Title, StringComparer.OrdinalIgnoreCase),
-            _ => result,
-        };
-        return sorted.ToList();
+        return CatalogCore.FilterAsync(films.ToList(), this, watched, CancellationToken.None).GetAwaiter().GetResult();
     }
 }

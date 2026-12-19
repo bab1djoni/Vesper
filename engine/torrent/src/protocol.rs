@@ -24,6 +24,7 @@ type Reply<T = ()> = Result<T, &'static str>;
 struct Command {
     op: String,
     origin: String,
+    budget: u64,
     query: Query,
     id: String,
     selection: Option<Release>,
@@ -73,7 +74,7 @@ async fn dispatch() -> Reply {
                 .map_err(|_| "network")?;
             return send(json!({"results":results,"sources":sources}));
         }
-        "play" | "movie" => {}
+        "play" | "movie" | "rewind" | "save" => {}
         _ => return Err("generic"),
     }
     // A native reader can block on stdin without keeping the Tokio runtime
@@ -91,6 +92,9 @@ async fn dispatch() -> Reply {
     });
     tokio::select! {
         result=async {
+            if matches!(cmd.op.as_str(), "rewind" | "save") {
+                return crate::transfer::run(&cmd.op, &cmd.origin, cmd.budget).await;
+            }
             if cmd.op=="movie" {
                 return stream::serve(stream::Source::movie(&cmd.origin)?).await;
             }

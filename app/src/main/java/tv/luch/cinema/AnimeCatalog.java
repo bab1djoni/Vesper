@@ -5,7 +5,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.regex.*;
 import org.json.*;
 
 /** One Shikimori entry is one film or season. Video links never enter a Film. */
@@ -14,8 +13,6 @@ final class AnimeCatalog {
     static final String LIB="https://aniliberty.top";
     static final String[] SERIES={"Популярное","Сейчас выходят","Новинки","Новые серии"};
     static final String[] MOVIES={"Популярное","Новинки"};
-    private static final Pattern YEAR=Pattern.compile("^(\\d{4})-\\d{2}-\\d{2}$");
-    private static final Pattern SEASON=Pattern.compile("(?iu)(?:^|\\s)(?:сезон\\s+(\\d{1,2})|(\\d{1,2})(?:-й|nd|rd|th|st)?\\s+(?:сезон|season))(?:\\s|$|[.:])");
     private final Luch app;
     private final Executor worker=Executors.newSingleThreadExecutor();
     private final Luch.Requests<List<Film>> pending=new Luch.Requests<>();
@@ -44,10 +41,8 @@ final class AnimeCatalog {
     static int value(Film film,String field){
         try{return new JSONObject(film.json).optInt(field,0);}catch(JSONException bad){return 0;}
     }
-    static int season(String title){
-        Matcher m=SEASON.matcher(title);
-        if(m.find())return Math.max(1,Integer.parseInt(m.group(1)!=null?m.group(1):m.group(2)));
-        return 1;
+    static int season(String title)throws JSONException{
+        return CatalogCore.call("anime.season",new JSONObject().put("title",title)).getInt("season");
     }
     static String page(boolean tv,int mode,int index){
         if(tv&&mode==3)return LIB+"/api/v1/anime/releases/latest?limit=28&page="+(index+1);
@@ -68,52 +63,33 @@ final class AnimeCatalog {
         return SHIKI+"/api/animes?search="+URLEncoder.encode(q,"UTF-8").replace("+","%20")+
             "&limit=40&censored=true"+(year>0?"&season="+year:"");
     }
-    private static String description(String raw){
-        String plain=raw.replaceAll("\\[/?[A-Za-z_]+(?:=[^\\]]+)?\\]","").replace("[[","").replace("]]","").trim();
-        return plain.substring(0,Math.min(plain.length(),3000));
+    // Retain the Android history schema. Only catalog fields may reach a saved Film.
+    static List<Film> cards(JSONObject result)throws JSONException{
+        JSONArray items=result.getJSONArray("items");
+        List<Film> films=new ArrayList<>(items.length());
+        for(int i=0;i<items.length();i++){
+            JSONObject row=items.getJSONObject(i);
+            JSONObject data=new JSONObject().put("id",row.getString("id")).put("name",row.getString("title"))
+                .put("original",row.getString("original")).put("type",row.getBoolean("series")?"series":"movie")
+                .put("year",row.getInt("year")).put("shiki",row.getInt("shiki"))
+                .put("season",row.getInt("season")).put("episodes",row.getInt("episodes"))
+                .put("genres",row.getJSONArray("genres")).put("poster",row.getString("poster"))
+                .put("desc",row.getString("overview"));
+            if(row.getInt("liberty")>0)data.put("liberty",row.getInt("liberty"));
+            else data.put("animeKind",row.getString("kind")).put("imdbRating",row.getDouble("rating"));
+            if(row.getInt("minutes")>0)data.put("minutes",row.getInt("minutes"));
+            if(row.getInt("anime365")>0)data.put("anime365",row.getInt("anime365"));
+            films.add(new Film(data));
+        }
+        return films;
     }
     static Film parseTitle(JSONObject row)throws JSONException{
-        int id=row.optInt("id",0);
-        String kind=text(row,"kind"),original=text(row,"name"),title=text(row,"russian");
-        if(title.isEmpty())title=original;
-        String status=text(row,"status");
-        if(id<=0||title.isEmpty()||title.length()>180||title.contains("://")||!("released".equals(status)||"ongoing".equals(status))||
-            "rx".equals(text(row,"rating"))||!kind.matches("tv|movie|ona|ova|tv_special|special"))return null;
-        Matcher date=YEAR.matcher(text(row,"aired_on"));
-        if(!date.matches())return null;
-        int year=Integer.parseInt(date.group(1));
-        boolean series=!kind.equals("movie");
-        int count=row.optInt("episodes",0),aired=row.optInt("episodes_aired",0);
-        if("ongoing".equals(status)||count==0)count=aired;
-        if(!series){if(!"released".equals(status))return null;count=1;}
-        if(!RussianReleases.enough(series,count))return null;
-        String poster=text(row.optJSONObject("image"),"original");
-        if(!poster.matches("(?:/system/animes/original/"+id+"|/uploads/poster/animes/"+id+"/main(?:_alt)?-[a-f0-9]{32})\\.(?:jpg|jpeg|png|webp)(?:\\?\\d+)?"))poster="";
-        else poster=SHIKI+poster.split("\\?",2)[0];
-        JSONArray genres=new JSONArray().put("Аниме"),data=row.optJSONArray("genres");
-        if(data!=null)for(int i=0;i<Math.min(8,data.length());i++){
-            String genre=text(data.optJSONObject(i),"russian");
-            if(!genre.isEmpty())genres.put(genre);
-        }
-        JSONObject o=new JSONObject().put("id","anime-"+id).put("shiki",id).put("animeKind",kind).put("name",title)
-            .put("original",original).put("type",series?"series":"movie").put("year",year)
-            .put("season",series?season(title+" "+original):0).put("episodes",Math.max(0,Math.min(9999,count)))
-            .put("genres",genres).put("imdbRating",Math.max(0,Math.min(10,row.optDouble("score",0))))
-            .put("poster",poster).put("desc",description(text(row,"description")));
-        int minutes=row.optInt("duration",0);
-        if(minutes>0&&minutes<1000)o.put("minutes",minutes);
-        return new Film(o);
+        List<Film> items=parse(new JSONArray().put(row).toString(),false,0);
+        return items.isEmpty()?null:items.get(0);
     }
     static List<Film> parse(String json,boolean updates,int year)throws JSONException{
-        JSONArray list=updates&&!json.trim().startsWith("[")?new JSONObject(json).getJSONArray("data"):new JSONArray(json);
-        Map<String,Film> result=new LinkedHashMap<>();
-        for(int i=0;i<Math.min(60,list.length());i++){
-            JSONObject row=list.optJSONObject(i);
-            if(row==null)continue;
-            Film f=updates?AniLiberty.latest(row):parseTitle(row);
-            if(f!=null&&(year==0||year==f.year)&&!result.containsKey(f.id))result.put(f.id,f);
-        }
-        return new ArrayList<>(result.values());
+        return cards(CatalogCore.call(updates?"anime.liberty":"anime.shiki",new JSONObject()
+            .put("tv",true).put("body",json).put("latest",updates).put("year",year)));
     }
     private String read(String url)throws Exception{
         long wait=nextRequest-android.os.SystemClock.elapsedRealtime();

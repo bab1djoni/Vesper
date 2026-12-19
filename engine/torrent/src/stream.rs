@@ -144,7 +144,7 @@ impl Source {
     }
 }
 
-fn range(raw: &str, size: u64) -> Option<Range<u64>> {
+pub(crate) fn range(raw: &str, size: u64) -> Option<Range<u64>> {
     let (a, b) = raw.strip_prefix("bytes=")?.split_once('-')?;
     let (start, end) = if a.is_empty() {
         (size.saturating_sub(b.parse().ok()?), size)

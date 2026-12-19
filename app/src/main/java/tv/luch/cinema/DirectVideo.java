@@ -35,7 +35,7 @@ final class DirectVideo {
             this.provider=provider;this.key=key;this.voice=voice;this.height=height;this.url=url;
         }
         int tier(){
-            return height>=1800?2160:height>=1260?1440:height>=900?1080:height>=600?720:height>=420?480:height>=300?360:height>=200?240:144;
+            return PlaybackCore.call("selection.tier","height",height).optInt("height");
         }
         String preference(){return provider.name()+"|"+height+"|"+voice;}
         String display(StreamTarget t){

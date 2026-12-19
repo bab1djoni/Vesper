@@ -124,14 +124,12 @@ final class Film {
             return start==end?Integer.toString(start):start+"–"+end;
         }
         final Set<String> include=new LinkedHashSet<>(), exclude=new LinkedHashSet<>(), yes=new LinkedHashSet<>(), no=new LinkedHashSet<>();
-        boolean test(Film f,boolean watched,boolean available) {return test(f,watched,available,false);}
-        boolean test(Film f,boolean watched,boolean available,boolean serverFiltered) {
-            if(fresh&&watched||ready&&!available||f.rating<rating)return false;
-            if(start>0&&f.year<start||end>0&&(f.year==0||f.year>end))return false;
-            if(serverFiltered)return true;
-            List<String> countries=Arrays.asList(f.country.split(", "));
-            return (include.isEmpty()||!Collections.disjoint(f.genres,include))&&Collections.disjoint(f.genres,exclude)
-                &&(yes.isEmpty()||!Collections.disjoint(countries,yes))&&Collections.disjoint(countries,no);
+        Filter snapshot(){
+            Filter copy=new Filter();
+            copy.start=start;copy.end=end;copy.rating=rating;copy.fresh=fresh;copy.ready=ready;
+            copy.include.addAll(include);copy.exclude.addAll(exclude);
+            copy.yes.addAll(yes);copy.no.addAll(no);
+            return copy;
         }
         int count(){return include.size()+exclude.size()+yes.size()+no.size()+(start>0||end>0?1:0)+(rating>0?1:0)+(fresh?1:0)+(ready?1:0);}
     }
@@ -155,12 +153,10 @@ final class Source {
         }catch(java.net.URISyntaxException bad){return false;}
     }
     static Source best(List<Source> list,int quality) {
-        Source win=null; int score=Integer.MAX_VALUE;
-        for(Source s:list){
-            int d=(s.torrent()?100000:0)+(s.height==0?10000:s.height>quality?5000+s.height-quality:quality-s.height);
-            if(d<score){win=s;score=d;}
-        }
-        return win;
+        JSONArray rows=new JSONArray();
+        for(Source s:list)rows.put(PlaybackCore.fields("height",s.height,"torrent",s.torrent()));
+        int i=PlaybackCore.call("selection.best","limit",quality,"rows",rows).optInt("index",-1);
+        return i<0?null:list.get(i);
     }
     static List<Source> unpack(JSONObject response){
         List<Source> out=new ArrayList<>(); JSONArray arr=response.optJSONArray("streams");

@@ -1,0 +1,33 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace Vesper;
+
+internal static class PlaybackCore
+{
+    private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    [DllImport("vesper_playback", CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    private static extern IntPtr vesper_decide(byte[] input, nuint length);
+
+    [DllImport("vesper_playback", CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    private static extern void vesper_release(IntPtr reply);
+
+    internal static JsonElement Call(object request)
+    {
+        var input = JsonSerializer.SerializeToUtf8Bytes(request, Options);
+        var result = vesper_decide(input, (nuint)input.Length);
+        if (result == IntPtr.Zero)
+            throw new InvalidDataException("Некорректный запрос к модулю воспроизведения");
+        try
+        {
+            return JsonSerializer.Deserialize<JsonElement>(Marshal.PtrToStringUTF8(result)!);
+        }
+        finally
+        {
+            vesper_release(result);
+        }
+    }
+}

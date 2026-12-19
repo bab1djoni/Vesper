@@ -142,12 +142,20 @@ internal sealed class DownloadItem : INotifyPropertyChanged
 
     internal void SetWaiting(string status) => SetActiveState(DownloadState.Waiting, status, indeterminate: true);
 
+    private System.Text.Json.JsonElement Transition(DownloadState next, long received = 0, long total = 0)
+        => PlaybackCore.Call(new
+        {
+            op = "downloads.transition", state = state.ToString(), next = next.ToString(), received, total
+        });
+
+    private bool CanTransition(DownloadState next) => Transition(next).GetProperty("accepted").GetBoolean();
+
     internal void SetFinalizing(bool indeterminate)
     {
         bool changed;
         lock (sync)
         {
-            if (IsTerminal(state)) return;
+            if (!CanTransition(DownloadState.Finalizing)) return;
             changed = state != DownloadState.Finalizing || statusText != "Сохранение файла…" || isIndeterminate != indeterminate;
             state = DownloadState.Finalizing;
             statusText = "Сохранение файла…";
@@ -163,7 +171,7 @@ internal sealed class DownloadItem : INotifyPropertyChanged
         string safeStatus = string.IsNullOrWhiteSpace(status) ? "Подготовка загрузки…" : status;
         lock (sync)
         {
-            if (IsTerminal(state)) return;
+            if (!CanTransition(newState)) return;
             if (state == newState && statusText == safeStatus && isIndeterminate == indeterminate && filePath.Length == 0)
                 return;
             state = newState;
@@ -182,12 +190,12 @@ internal sealed class DownloadItem : INotifyPropertyChanged
         if (Volatile.Read(ref acceptProgress) == 0) return;
         lock (sync)
         {
-            if (state is DownloadState.Finalizing or DownloadState.Completed or DownloadState.Canceled or DownloadState.Failed)
-                return;
-            long safeReceived = Math.Max(0, received);
-            long safeTotal = Math.Max(0, total);
+            var update = Transition(DownloadState.Downloading, received, total);
+            if (!update.GetProperty("accepted").GetBoolean()) return;
+            long safeReceived = update.GetProperty("received").GetInt64();
+            long safeTotal = update.GetProperty("total").GetInt64();
             bool unknown = safeTotal <= 0;
-            double percent = unknown ? 0d : Math.Clamp(safeReceived * 100d / safeTotal, 0d, 100d);
+            double percent = update.GetProperty("percent").GetDouble();
             string text;
             if (unknown)
             {
@@ -219,6 +227,7 @@ internal sealed class DownloadItem : INotifyPropertyChanged
         long safeSize = Math.Max(0, size);
         lock (sync)
         {
+            if (!CanTransition(DownloadState.Completed)) return;
             state = DownloadState.Completed;
             filePath = path ?? string.Empty;
             bytesReceived = safeSize;
@@ -235,7 +244,7 @@ internal sealed class DownloadItem : INotifyPropertyChanged
         Interlocked.Exchange(ref acceptProgress, 0);
         lock (sync)
         {
-            if (state == DownloadState.Completed) return;
+            if (!CanTransition(DownloadState.Canceled)) return;
             state = DownloadState.Canceled;
             statusText = "Отменено";
             isIndeterminate = false;
@@ -250,7 +259,7 @@ internal sealed class DownloadItem : INotifyPropertyChanged
         string safe = CleanMessage(message, "Не удалось загрузить видео");
         lock (sync)
         {
-            if (state == DownloadState.Completed) return;
+            if (!CanTransition(DownloadState.Failed)) return;
             state = DownloadState.Failed;
             statusText = "Ошибка: " + safe;
             isIndeterminate = false;
@@ -258,9 +267,6 @@ internal sealed class DownloadItem : INotifyPropertyChanged
         }
         Raise(FullPropertySet);
     }
-
-    private static bool IsTerminal(DownloadState value) =>
-        value is DownloadState.Completed or DownloadState.Canceled or DownloadState.Failed;
 
     private static string CleanMessage(string? message, string fallback)
     {

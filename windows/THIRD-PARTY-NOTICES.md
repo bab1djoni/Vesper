@@ -18,9 +18,9 @@ Vesper использует следующие сторонние компоне
 
 LibVLCSharp и LibVLC распространяются по лицензии GNU Lesser General Public License версии 2.1 или любой более поздней версии. Исходный код LibVLCSharp доступен по адресу https://code.videolan.org/videolan/LibVLCSharp, исходный код LibVLC и видеоплеера VLC — на https://www.videolan.org/. Пользователь вправе заменить библиотеки LibVLCSharp/LibVLC совместимыми версиями; для этого достаточно заменить соответствующие DLL и папку `libvlc` рядом с `Vesper.exe`.
 
-## Торрент-движок `vesper-engine.exe`
+## Движок `vesper-engine.exe` и библиотека `vesper_playback.dll`
 
-Cargo собирает движок из `engine/torrent`. Список версий зависимостей хранится в `engine/torrent/Cargo.lock`.
+Cargo собирает движок и библиотеку воспроизведения из `engine/torrent`. Список версий зависимостей хранится в `engine/torrent/Cargo.lock`.
 Движок использует Tokio для обмена с пирами, reqwest и rustls для HTTPS, scraper для разбора страниц и serde_json для обмена с приложением.
 Тексты лицензий поставляются в `LICENSE-ENGINE.txt` и `LICENSE-RUST.txt`.
 

@@ -1,0 +1,27 @@
+// Do not commit generated native libraries. JVM tests link the same decisions
+// against the host JDK. They do not need an emulator or the Android NDK.
+def androidLibs = layout.buildDirectory.dir('playback/android')
+def hostLibs = layout.buildDirectory.dir('playback/host')
+def nativeTask = { String taskName, def output, boolean host ->
+    tasks.register(taskName, Exec) {
+        inputs.files(rootProject.fileTree('engine/torrent/src/playback'), rootProject.file('engine/torrent/Cargo.lock'),
+                rootProject.file('engine/torrent/Cargo.toml'), rootProject.file('engine/playback-jni.py'))
+        outputs.dir(output)
+        doFirst {
+            def tool = host ? System.getProperty('java.home') : System.getenv('ANDROID_NDK_HOME') ?: android.ndkDirectory
+            commandLine(System.getenv('PYTHON') ?: (File.separator == '\\' ? 'python' : 'python3'),
+                    rootProject.file('engine/playback-jni.py'), host ? '--java' : '--ndk', tool,
+                    '--out', output.get().asFile)
+        }
+    }
+}
+def buildAndroid = nativeTask('buildPlaybackAndroid', androidLibs, false)
+def buildHost = nativeTask('buildPlaybackHost', hostLibs, true)
+android.sourceSets.main.jniLibs.srcDir(androidLibs)
+tasks.configureEach {
+    if (name.startsWith('merge') && name.endsWith('JniLibFolders')) dependsOn(buildAndroid)
+}
+tasks.withType(Test).configureEach {
+    dependsOn(buildHost)
+    systemProperty 'java.library.path', hostLibs.get().asFile.absolutePath
+}

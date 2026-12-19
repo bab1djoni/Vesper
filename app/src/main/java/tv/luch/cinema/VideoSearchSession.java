@@ -1,6 +1,7 @@
 package tv.luch.cinema;
 
 import java.util.*;
+import org.json.JSONArray;
 import java.util.concurrent.*;
 import static tv.luch.cinema.DirectVideo.*;
 
@@ -62,35 +63,21 @@ final class VideoSearchSession {
     Option preferred(int limit,Provider filter){
         return preferred(limit,filter,options);
     }
+    private JSONArray candidates(List<Option> rows){
+        JSONArray candidates=new JSONArray();
+        for(Option item:rows)candidates.put(PlaybackCore.fields(
+            "provider",item.provider.name(),"voice",item.voice,"height",item.height,
+            "identity",item.identity(),"preference",item.preference(),"rank",runtimeRank(target,item.seconds)));
+        return candidates;
+    }
     Option preferred(int limit,Provider filter,List<Option> rows){
-        Option best=null;
-        for(Option item:rows){
-            if(filter!=null&&item.provider!=filter)continue;
-            if(best==null||compare(item,best,limit)<0)best=item;
-        }
-        return best;
+        JSONArray order=PlaybackCore.call("selection.order","limit",limit,"saved",saved,
+            "filter",filter==null?null:filter.name(),"rows",candidates(rows)).optJSONArray("order");
+        return order.length()==0?null:rows.get(order.optInt(0));
     }
-    // A changed publication can have a different cut. Prefer the actual saved video.
     Option resume(String identity,String preference){
-        String[] parts=preference.split("\\|",3);
-        if(parts.length!=3)return null;
-        int height;
-        try{height=Integer.parseInt(parts[1]);}catch(NumberFormatException e){return null;}
-        Option closest=null;
-        for(Option item:options){
-            if(!item.provider.name().equals(parts[0])||!item.voice.equalsIgnoreCase(parts[2]))continue;
-            if(item.identity().equals(identity))return item;
-            if(runtimeRank(target,item.seconds)==2)continue;
-            if(closest==null||Math.abs(item.height-height)<Math.abs(closest.height-height))closest=item;
-        }
-        return pending==0?closest:null;
-    }
-    private int compare(Option a,Option b,int limit){
-        int rank=Integer.compare(runtimeRank(target,a.seconds),runtimeRank(target,b.seconds));
-        if(rank!=0)return rank;
-        if((a.height>limit)!=(b.height>limit))return a.height>limit?1:-1;
-        int previous=Boolean.compare(b.preference().equals(saved),a.preference().equals(saved));
-        if(previous!=0)return previous;
-        return a.height>limit?Integer.compare(a.height,b.height):Integer.compare(b.height,a.height);
+        int i=PlaybackCore.call("selection.resume","identity",identity==null?"":identity,
+            "saved",preference,"complete",pending==0,"rows",candidates(options)).optInt("index",-1);
+        return i<0?null:options.get(i);
     }
 }

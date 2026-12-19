@@ -5,22 +5,24 @@ struct AudioChoice: Identifiable {
     let id:Int
     let name:String
     var option:AVMediaSelectionOption?
-    static func preferred(_ rows:[AudioChoice], _ studio:String?) -> AudioChoice? {
-        if let studio, !studio.isEmpty, let exact = rows.first(where: { $0.name.localizedCaseInsensitiveContains(studio) }) {
-            return exact
-        }
-        return rows.first { $0.name.range(of: #"\b(рус\w*|ru|rus|russian)\b"#, options:[.regularExpression,.caseInsensitive]) != nil }
+    static func preferred(_ rows:[AudioChoice], _ studio:String?, saved:SavedAudio? = nil) -> AudioChoice? {
+        let candidates:[[String:Any]] = rows.map { ["id":$0.id, "label":$0.name, "name":$0.name] }
+        var request:[String:Any] = ["rows":candidates, "studio":studio ?? ""]
+        if let saved { request["saved"] = ["id":saved.id, "label":saved.label] as [String:Any] }
+        let i = PlaybackCore.call("selection.audio", request)["index"] as? Int ?? -1
+        return rows.indices.contains(i) ? rows[i] : nil
     }
 }
 extension Transport {
     func loadAudio(_ url:URL,player:AVPlayer,token:UUID) async {
-        guard let item=player.currentItem else {return}
+        guard generation == token, let item=player.currentItem else {return}
+        selectOption = { [weak player] option,group in player?.currentItem?.select(option,in:group) }
         for kind in [AVMediaCharacteristic.audible,.legible] {
             guard let group=try? await item.asset.loadMediaSelectionGroup(for:kind),generation==token else {continue}
             let options=group.options.enumerated().map { n,opt in
-                AudioChoice(id:n,name:"\(n+1). "+opt.displayName(with:Locale(identifier:"ru_RU")).clean,option:opt)
+                AudioChoice(id:n,name:opt.displayName(with:Locale(identifier:"ru_RU")).clean,option:opt)
             }
-            let preferred = AudioChoice.preferred(options, nil)
+            let preferred = AudioChoice.preferred(options, nil, saved:kind == .audible ? chosenAudio : nil)
             if let preferred { item.select(preferred.option, in:group) }
             let choice=options.first(where:{$0.option==item.currentMediaSelection.selectedMediaOption(in:group)})?.id ?? -1
             if kind == .audible {
@@ -29,7 +31,6 @@ extension Transport {
                 captions=options;captionIndex=choice;captionGroup=group
             }
         }
-        selectOption = { [weak player] option,group in player?.currentItem?.select(option,in:group) }
     }
 
 }
@@ -63,7 +64,8 @@ struct MediaOptions:View {
                     VStack(spacing:5) {
                         if subtitles { Chip("Выключены",selected:control.captionIndex == -1,wide:true){select(nil)} }
                         ForEach(choices) { row in
-                            Chip(row.name,selected:row.id==(subtitles ? control.captionIndex : control.audioIndex),wide:true){select(row)}
+                            let label = row.option == nil ? row.name : "\(row.id + 1). "+row.name
+                            Chip(label,selected:row.id==(subtitles ? control.captionIndex : control.audioIndex),wide:true){select(row)}
                         }
                     }
                 }.frame(height:min(160,CGFloat(choices.count+(subtitles ? 1:0))*42))
@@ -77,7 +79,14 @@ struct MediaOptions:View {
         } else {
             control.send(subtitles ? "subtitle" : "audio", Double(id))
         }
-        if subtitles { control.captionIndex=id } else { control.audioIndex=id }
+        if subtitles { control.captionIndex=id }
+        else {
+            control.audioIndex=id
+            if let row {
+                control.chosenAudio = SavedAudio(id:id, label:row.name)
+                if control.seconds > 0 { control.progress?(control.seconds, control.duration) }
+            }
+        }
         control.menu(false)
     }
 }

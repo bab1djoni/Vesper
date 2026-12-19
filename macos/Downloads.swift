@@ -65,21 +65,45 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
     let title:String
     let key:String
     var state="Подключение…"
+    private var phase = "Preparing"
+    var percent = 0.0
     var bytes:Int64=0
     var total:Int64=0
     var file:URL?
     var task:Task<Void,Never>?
     var engine:EngineProcess?
+    var remuxer:Process?
     var scratch:URL?
     init(_ title:String,key:String){self.title=title;self.key=key}
     func cancel(){
         task?.cancel();engine?.stop()
+        if let remuxer,remuxer.isRunning {remuxer.terminate()}
+        // App termination need not wait for the task's defer to run.
         if let scratch {try? FileManager.default.removeItem(at:scratch)}
     }
+    private func transition(_ next:String,_ received:Int64=0,_ expected:Int64=0) -> [String:Any]? {
+        let reply = PlaybackCore.call("downloads.transition",[
+            "state":phase,"next":next,"received":received,"total":expected
+        ])
+        guard reply["accepted"] as? Bool == true else {return nil}
+        phase = next
+        return reply
+    }
+    func finish(at target:URL?=nil) {
+        let next = target != nil ? "Completed" : (Task.isCancelled ? "Canceled":"Failed")
+        guard transition(next) != nil else { return }
+        file = target
+        state = target != nil ? "Загружено" : (Task.isCancelled ? "Отменено":"Не удалось скачать видео")
+    }
     func update(_ n:Int64,_ length:Int64) {
-        bytes=n;total=length
-        state=ByteCountFormatter.string(fromByteCount:n,countStyle:.file)
-        if length>0 {state+=" из "+ByteCountFormatter.string(fromByteCount:length,countStyle:.file)}
+        guard let reply=transition("Downloading",n,length) else {return}
+        guard let received=reply["received"] as? NSNumber,let expected=reply["total"] as? NSNumber,
+              let ratio=reply["percent"] as? NSNumber else {return}
+        bytes=received.int64Value
+        total=expected.int64Value
+        percent=ratio.doubleValue
+        state=ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file)
+        if total>0 {state+=" из "+ByteCountFormatter.string(fromByteCount:total,countStyle:.file)}
     }
 }
 
@@ -88,8 +112,14 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
     var running:Int { jobs.filter{$0.task != nil}.count }
     func stopAll(){for job in jobs where job.task != nil {job.cancel()}}
     func save(_ mark:Mark,url:URL,key:String,folder:URL,engine:EngineProcess?=nil) {
-        let identifier=mark.id+key
-        if jobs.contains(where:{$0.key==identifier && $0.task != nil}){engine?.stop();return}
+        let admission=PlaybackCore.call("downloads.begin",[
+            "torrent":engine != nil,"film":mark.film.id,"season":mark.season,"episode":mark.episode,
+            "source":key,"active":jobs.compactMap { $0.task != nil ? $0.key : nil }
+        ])
+        guard admission["accepted"] as? Bool == true,let identifier=admission["key"] as? String else {
+            engine?.stop()
+            return
+        }
         let title=[mark.film.title.clean,mark.part].filter{!$0.isEmpty}.joined(separator:" · ")
         let job=Job(title,key:identifier)
         job.engine=engine
@@ -97,25 +127,21 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
         job.task=Task {
             let fm=FileManager.default
             let scratch=folder.appendingPathComponent(".vesper-"+job.id.uuidString)
-            defer {job.engine?.stop();job.engine=nil;job.task=nil
-                if job.scratch != nil {try? fm.removeItem(at:scratch);job.scratch=nil}
-            }
+            defer {job.engine?.stop();job.engine=nil;job.task=nil}
             do {
                 try Task.checkCancellation()
                 guard AppPaths.current.allowsDownload(to:folder) else {throw URLError(.noPermissionsToReadFile)}
                 try fm.createDirectory(at:folder,withIntermediateDirectories:true)
                 try fm.createDirectory(at:scratch,withIntermediateDirectories:false)
                 job.scratch=scratch
+                defer {try? fm.removeItem(at:scratch); job.scratch=nil}
                 let temp=scratch.appendingPathComponent("video.part")
                 let raw=url
                 let ext=raw.pathExtension.lowercased()
                 let format=["mkv","mp4","m4v","webm","avi","ts","m2ts","mov","mpg","mpeg"].contains(ext) ? ext : "mp4"
                 guard raw.scheme=="https" || engine != nil && raw.host=="127.0.0.1" else {throw URLError(.badURL)}
                 if ext=="m3u8" {
-                    let result=try await Lookup(op:"save",url:raw,file:temp.path).run(directory:scratch) { r in
-                        if let bytes=r.bytes {await job.update(bytes,0)}
-                    }
-                    guard result.done==true else {throw URLError(.cannotCreateFile)}
+                    try await savePlaylist(raw, in:scratch, job:job)
                 }else{
                     let download=try FileTransfer(raw,to:temp){n,length in Task{@MainActor in if job.task != nil {job.update(n,length)}}}
                     try await download.start()
@@ -126,9 +152,54 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
                 var n=1
                 while fm.fileExists(atPath:target.path){n+=1;target=folder.appendingPathComponent(safe+" (\(n))."+format)}
                 try fm.moveItem(at:temp,to:target)
-                job.file=target;job.state="Загружено"
-            }catch{job.state=Task.isCancelled ? "Отменено":"Не удалось скачать видео"}
+                job.finish(at:target)
+            }catch{job.finish()}
         }
+    }
+
+    private struct DownloadReply: Decodable {
+        let bytes: Int64?
+        let done, remux: Bool?
+    }
+
+    private func savePlaylist(_ source:URL, in folder:URL, job:Job) async throws {
+        let worker=try EngineProcess(directory:folder)
+        job.engine=worker
+        defer {worker.stop();job.engine=nil}
+        try worker.send(["op":"save","origin":source.absoluteString])
+        for try await line in worker.output.fileHandleForReading.bytes.lines {
+            try Task.checkCancellation()
+            let reply=try JSONDecoder().decode(DownloadReply.self,from:Data(line.utf8))
+            if let bytes=reply.bytes {job.update(bytes,0)}
+            if reply.done == true {
+                if reply.remux == true {try await remux(in:folder,job:job)}
+                return
+            }
+        }
+        throw URLError(.cannotCreateFile)
+    }
+
+    // Only the native libVLC helper reads input.ts. Both filenames are fixed
+    // and isolated inside the newly created per-job directory.
+    private func remux(in folder:URL,job:Job) async throws {
+        guard let helper=Bundle.main.url(forAuxiliaryExecutable:"vesper-remux") else {throw URLError(.fileDoesNotExist)}
+        let process=Process()
+        process.executableURL=helper
+        process.currentDirectoryURL=folder
+        process.environment=["HOME":folder.path,"TMPDIR":folder.path]
+        process.standardError=FileHandle.nullDevice
+        try process.run()
+        job.remuxer=process
+        defer {if process.isRunning {process.terminate()};job.remuxer=nil}
+        while process.isRunning {try await Task.sleep(for:.milliseconds(100))}
+        try Task.checkCancellation()
+        guard process.terminationStatus==0 else {throw URLError(.cannotCreateFile)}
+        let output=folder.appendingPathComponent("output.mp4")
+        let file=try FileHandle(forReadingFrom:output)
+        defer {try? file.close()}
+        guard let header=try file.read(upToCount:16),header.count==16,
+              header[4..<8].elementsEqual("ftyp".utf8) else {throw URLError(.cannotDecodeContentData)}
+        try FileManager.default.moveItem(at:output,to:folder.appendingPathComponent("video.part"))
     }
 }
 
@@ -177,7 +248,7 @@ struct TransferList:View {
                         VStack(alignment:.leading,spacing:7){
                             Text(job.title).font(.headline)
                             Text(job.state).foregroundStyle(Color.muted)
-                            if job.task != nil && job.total>0 {ProgressView(value:Double(job.bytes)/Double(job.total))}
+                            if job.task != nil && job.total>0 {ProgressView(value:job.percent,total:100)}
                         }
                         Spacer()
                         if job.task != nil {Button("Отменить"){job.cancel()}}

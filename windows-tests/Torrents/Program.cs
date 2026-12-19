@@ -732,8 +732,8 @@ internal static class Program
         ClearLog();
         using var allCts = new CancellationTokenSource();
         Task<IReadOnlyList<TorrentChoice>> hang = TorrentService.SearchAsync(FilmOf("__hang__"), 0, 0, allCts.Token);
-        await Task.Delay(80);
-        allCts.Cancel();
+        try { await WaitUntil(() => Requests().Count > 0, 5000, "движок получил запрос поиска"); }
+        finally { allCts.Cancel(); }
         await ThrowsAsync<OperationCanceledException>(() => hang, "отмена единственного ожидающего");
         Equal(Starts().Count, 1, "зависший поиск запускался один раз");
         AssertEnginesCleaned("после отмены единственного ожидающего");

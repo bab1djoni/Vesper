@@ -19,4 +19,5 @@
     <Content Include="../Segmented/fixtures/fmp4/*" Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../windows/Vesper.csproj" />
   </ItemGroup>
+  <Import Project="../CatalogEngine.targets" />
 </Project>

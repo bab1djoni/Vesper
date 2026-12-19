@@ -64,7 +64,7 @@ fn matches(q: &Query, card: &Value) -> bool {
         && words(card["name"]["main"].as_str().unwrap_or_default()) == words(&q.title)
 }
 
-fn valid_hls(url: &str) -> bool {
+pub fn valid_hls(url: &str) -> bool {
     if url.len() > 4096
         || url
             .chars()

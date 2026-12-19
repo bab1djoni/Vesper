@@ -104,6 +104,7 @@ final class StreamMenu {
         a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
             .putExtra("key",target.key).putExtra("name",target.title()).putExtra("source",item.url)
             .putExtra("route","direct").putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label())
+            .putExtra("videoPreference",item.preference())
             .putExtra("hls",item.provider==Provider.RUTUBE||item.provider==Provider.MOSFILM),13);
     }
     void continueDirect(StreamTarget target){

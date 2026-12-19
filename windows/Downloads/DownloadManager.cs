@@ -158,10 +158,7 @@ internal sealed class DownloadManager
         var identity = capturedOption.Source is { } source
             ? $"{source.Provider}\n{source.Key}\n{capturedOption.Height}\n{capturedOption.Studio}"
             : capturedOption.Url;
-        string key = "online\n" + capturedFilm.Id + "\n" +
-                     season.ToString(CultureInfo.InvariantCulture) + "\n" +
-                     episode.ToString(CultureInfo.InvariantCulture) + "\n" +
-                     DownloadSources.HashForDedupe(identity);
+        string sourceKey = DownloadSources.HashForDedupe(identity);
 
         string title = DisplayTitle(capturedFilm);
         string quality = QualityOf(capturedOption.Height, capturedOption.Label);
@@ -172,7 +169,8 @@ internal sealed class DownloadManager
         string baseName = DownloadFiles.BuildBaseName(capturedFilm, season, episode, quality, studio);
 
         var item = new DownloadItem(dispatcher, title, subtitle);
-        Job? job = StartJob(key, item, j => RunOnlineAsync(j, capturedFilm, season, episode, capturedOption, baseName));
+        Job? job = StartJob(capturedFilm.Id, season, episode, false, sourceKey, item,
+            j => RunOnlineAsync(j, capturedFilm, season, episode, capturedOption, baseName));
         if (job is null)
         {
             if (Volatile.Read(ref stopped) == 0) Show();
@@ -198,11 +196,6 @@ internal sealed class DownloadManager
             choice.Studio ?? string.Empty,
             choice.Height,
             choice.Seeds);
-        string key = "torrent\n" + capturedFilm.Id + "\n" +
-                     season.ToString(CultureInfo.InvariantCulture) + "\n" +
-                     episode.ToString(CultureInfo.InvariantCulture) + "\n" +
-                     capturedChoice.Id;
-
         string title = DisplayTitle(capturedFilm);
         string quality = QualityOf(capturedChoice.Height, capturedChoice.Label);
         string studio = CleanDisplay(capturedChoice.Studio, 40);
@@ -212,7 +205,8 @@ internal sealed class DownloadManager
         string baseName = DownloadFiles.BuildBaseName(capturedFilm, season, episode, quality, studio);
 
         var item = new DownloadItem(dispatcher, title, subtitle);
-        Job? job = StartJob(key, item, j => RunTorrentAsync(j, capturedFilm, season, episode, capturedChoice, baseName));
+        Job? job = StartJob(capturedFilm.Id, season, episode, true, capturedChoice.Id, item,
+            j => RunTorrentAsync(j, capturedFilm, season, episode, capturedChoice, baseName));
         if (job is null)
         {
             if (Volatile.Read(ref stopped) == 0) Show();
@@ -330,11 +324,18 @@ internal sealed class DownloadManager
         }
     }
 
-    private Job? StartJob(string key, DownloadItem item, Func<Job, Task> work)
+    private Job? StartJob(string film, int season, int episode, bool torrent, string source,
+        DownloadItem item, Func<Job, Task> work)
     {
         lock (gate)
         {
-            if (Volatile.Read(ref stopped) != 0 || activeByKey.ContainsKey(key)) return null;
+            if (Volatile.Read(ref stopped) != 0) return null;
+            var admission = PlaybackCore.Call(new
+            {
+                op = "downloads.begin", film, season, episode, torrent, source, active = activeByKey.Keys,
+            });
+            if (!admission.GetProperty("accepted").GetBoolean()) return null;
+            string key = admission.GetProperty("key").GetString()!;
             var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             var job = new Job(key, item, cts, DownloadDirectory);
             item.CancelRequest = () => CancelJob(job);

@@ -6,14 +6,31 @@ using System.Text.Json;
 namespace Vesper;
 
 internal sealed record WatchSource(string Tab, string? Provider = null, string? Voice = null,
-    int Height = 0, string? Release = null, int? FileIndex = null, string? Quality = null)
+    int Height = 0, string? Release = null, int? FileIndex = null, string? Quality = null, string? Key = null,
+    SavedAudio? Track = null)
 {
-    internal static WatchSource From(StreamOption row) =>
-        new("online", row.Source?.Provider ?? row.AnimeProvider, row.Studio, row.Height);
+    internal SavedAudio? AudioFor(string release, int? fileIndex) =>
+        Tab == "torrents" && Release == release && FileIndex == fileIndex ? Track : null;
 
-    internal StreamOption? Match(IEnumerable<StreamOption> rows) =>
-        rows.Where(r => (r.Source?.Provider ?? r.AnimeProvider) == Provider && r.Studio == Voice)
-            .OrderBy(r => Math.Abs((long)r.Height - Height)).FirstOrDefault();
+    internal static WatchSource From(StreamOption row) =>
+        new("online", row.Source?.Provider ?? row.AnimeProvider, row.Studio, row.Height, Key: row.Source?.Key, Track: row.Track);
+
+    internal StreamOption RestoreAudio(StreamOption row)
+    {
+        if (Track is null || Provider is null) return row;
+        var restored = row with { Track = Track };
+        return From(restored) == this ? restored : row;
+    }
+
+    internal StreamOption? Match(IEnumerable<StreamOption> rows)
+    {
+        var options = rows.ToArray();
+        int i = PlaybackCore.Call(new
+        {
+            op = "selection.resume", saved = this, complete = true, rows = options.Select(From)
+        }).GetProperty("index").GetInt32();
+        return i < 0 ? null : options[i];
+    }
 }
 
 /// <summary>Сохранённая позиция просмотра одного фильма или серии.</summary>
@@ -57,10 +74,15 @@ internal sealed class StoreData
 /// </summary>
 internal static class StateStore
 {
-    public const long ResumeThresholdMs = 5_000;
-    public const double FinishedFraction = 0.97;
-    private const int MaxProgressEntries = 500;
-    private const int MaxWatchedEntries = 500;
+    private static readonly JsonElement Limits = PlaybackCore.Call(new { op = "library.limits" });
+    public static readonly long ResumeThresholdMs = Limits.GetProperty("windowsMinMs").GetInt64();
+    private static readonly int HistoryLimit = Limits.GetProperty("history").GetInt32();
+
+    private static JsonElement Progress(double position, double duration) =>
+        PlaybackCore.Call(new { op = "library.progress", kind = "windows", position, duration });
+
+    internal static long ResumeAt(ProgressEntry entry) =>
+        Progress(entry.PositionMs, entry.DurationMs).GetProperty("resume").GetInt64();
 
     private static readonly object Gate = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -164,7 +186,7 @@ internal static class StateStore
 
         if (source.Progress is not null)
         {
-            var byTrack = new Dictionary<(string FilmId, int Season, int Episode), ProgressEntry>();
+            var byTrack = new Dictionary<string, ProgressEntry>();
             foreach (var raw in source.Progress)
             {
                 if (raw is null)
@@ -179,7 +201,8 @@ internal static class StateStore
                     continue;
                 if (double.IsNaN(position) || double.IsInfinity(position) || position <= 0)
                     continue;
-                if (position < ResumeThresholdMs || position >= duration * FinishedFraction)
+                var decision = Progress(position, duration);
+                if (!decision.GetProperty("save").GetBoolean() || decision.GetProperty("finished").GetBoolean())
                     continue;
 
                 var season = Math.Max(0, raw.Season);
@@ -202,13 +225,13 @@ internal static class StateStore
 
             clean.Progress = byTrack.Values
                 .OrderByDescending(e => e.UpdatedUtc)
-                .Take(MaxProgressEntries)
+                .Take(HistoryLimit)
                 .ToList();
         }
 
         if (source.Watched is not null)
         {
-            var byTrack = new Dictionary<(string FilmId, int Season, int Episode), WatchedEntry>();
+            var byTrack = new Dictionary<string, WatchedEntry>();
             foreach (var raw in source.Watched)
             {
                 if (raw is null)
@@ -246,19 +269,30 @@ internal static class StateStore
 
             clean.Watched = byTrack.Values
                 .OrderByDescending(e => e.CompletedUtc)
-                .Take(MaxWatchedEntries)
+                .Take(HistoryLimit)
                 .ToList();
         }
 
         return clean;
     }
 
-    private static (string FilmId, int Season, int Episode) TrackKey(Film film, int season, int episode)
+    // Only the two final components are numeric. Film IDs may themselves contain colons.
+    private static string TrackKey(Film film, int season, int episode) =>
+        $"{film.Id.Trim()}:{(film.Series ? Math.Max(0, season) : 0)}:{(film.Series ? Math.Max(0, episode) : 0)}";
+
+    private static string ProgressKey(ProgressEntry p) => TrackKey(p.Film!, p.Season, p.Episode);
+    private static string WatchedKey(WatchedEntry w) => TrackKey(w.Film!, w.Season, w.Episode);
+
+    private static bool Edit<T>(List<T> rows, Func<T, string> id, string key, string action, T? entry = null)
+        where T : class
     {
-        var id = film.Id.Trim();
-        return film.Series
-            ? (id, Math.Max(0, season), Math.Max(0, episode))
-            : (id, 0, 0);
+        var result = PlaybackCore.Call(new { op = "library.edit", action, key, keys = rows.Select(id) });
+        var insert = result.GetProperty("insert").GetBoolean();
+        var next = result.GetProperty("keep").EnumerateArray().Select(i => rows[i.GetInt32()]).ToList();
+        if (insert) next.Insert(0, entry ?? throw new InvalidOperationException());
+        rows.Clear();
+        rows.AddRange(next);
+        return insert;
     }
 
     private static Film? NormalizeFilm(Film? film)
@@ -327,15 +361,7 @@ internal static class StateStore
         EnsureLoaded();
         lock (Gate)
         {
-            var index = _data.Favorites.FindIndex(f => string.Equals(f.Id, film.Id, StringComparison.Ordinal));
-            if (index >= 0)
-            {
-                _data.Favorites.RemoveAt(index);
-                return false;
-            }
-
-            _data.Favorites.Insert(0, NormalizeFilm(film) ?? film);
-            return true;
+            return Edit(_data.Favorites, f => f.Id, film.Id, "favorite", NormalizeFilm(film) ?? film);
         }
     }
 
@@ -376,35 +402,18 @@ internal static class StateStore
 
     private static bool IsWatchedCore(Film film, IReadOnlyList<WatchedEntry> entries)
     {
-        if (!film.Series)
-            return true;
-        return IsSeriesComplete(film, entries);
-    }
-
-    private static bool IsSeriesComplete(Film film, IReadOnlyList<WatchedEntry> entries)
-    {
-        if (!film.Anime)
-            return false;
-        int total = film.Episodes;
-        if (total <= 0)
-            return false;
-
-        var season = Math.Max(0, film.Season);
-        var watchedEpisodes = new HashSet<int>();
-        foreach (var entry in entries)
+        var result = PlaybackCore.Call(new
         {
-            if (!entry.PerEpisode || entry.Film is null)
-                continue;
-            if (!entry.Film.Series || !entry.Film.Anime)
-                continue;
-            if (entry.Season != season)
-                continue;
-            if (entry.Episode < 1 || entry.Episode > total)
-                continue;
-            watchedEpisodes.Add(entry.Episode);
-        }
-
-        return watchedEpisodes.Count >= total;
+            op = "library.completed",
+            films = new[] { new { id = film.Id.Trim(), series = film.Series, anime = film.Anime,
+                season = Math.Max(0, film.Season), total = film.Episodes } },
+            rows = entries.Select(w => new
+            {
+                id = w.Film!.Id, season = w.Season, episode = w.Episode, finished = true,
+                perEpisode = w.PerEpisode && w.Film.Series && w.Film.Anime
+            })
+        });
+        return result.GetProperty("ids").GetArrayLength() > 0;
     }
 
     public static ProgressEntry? GetProgress(string? id)
@@ -457,7 +466,7 @@ internal static class StateStore
         };
     }
 
-    public static ProgressEntry[] History()
+    public static ProgressEntry[] History(bool watching = false)
     {
         EnsureLoaded();
         lock (Gate)
@@ -466,8 +475,14 @@ internal static class StateStore
             {
                 Film = w.Film, Season = w.Season, Episode = w.Episode, UpdatedUtc = w.CompletedUtc
             });
-            return GetProgressEntries().Concat(completed).OrderByDescending(p => p.UpdatedUtc)
-                .DistinctBy(p => TrackKey(p.Film!, p.Season, p.Episode)).Take(500).ToArray();
+            var items = GetProgressEntries().Concat(completed).ToArray();
+            var result = PlaybackCore.Call(new
+            {
+                op = "library.history", watching,
+                rows = items.Select(p => new { id = ProgressKey(p), film = p.Film!.Id, stamp = p.UpdatedUtc,
+                    position = p.PositionMs, finished = p.DurationMs <= 0 })
+            });
+            return result.GetProperty("indices").EnumerateArray().Select(i => items[i.GetInt32()]).ToArray();
         }
     }
 
@@ -476,9 +491,9 @@ internal static class StateStore
         EnsureLoaded();
         lock (Gate)
         {
-            var key = TrackKey(entry.Film!, entry.Season, entry.Episode);
-            _data.Progress.RemoveAll(p => p.Film != null && TrackKey(p.Film, p.Season, p.Episode) == key);
-            _data.Watched.RemoveAll(p => p.Film != null && TrackKey(p.Film, p.Season, p.Episode) == key);
+            var key = ProgressKey(entry);
+            Edit(_data.Progress, ProgressKey, key, "forget");
+            Edit(_data.Watched, WatchedKey, key, "forget");
         }
     }
 
@@ -517,69 +532,31 @@ internal static class StateStore
 
         lock (Gate)
         {
-            // Пока длительность неизвестна (поток ещё открывается), ничего не меняем.
-            if (durationMs <= 0)
-                return;
+            var decision = Progress(positionMs, durationMs);
+            if (!decision.GetProperty("save").GetBoolean()) return;
 
-            var duration = (double)durationMs;
-            var position = Math.Clamp((double)positionMs, 0d, duration);
             var safeSeason = Math.Max(0, season);
             var safeEpisode = Math.Max(0, episode);
             var key = TrackKey(normalized, safeSeason, safeEpisode);
-            var existing = _data.Progress.FirstOrDefault(p =>
-                p.Film is not null && TrackKey(p.Film, p.Season, p.Episode) == key);
+            var stamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-            if (position >= duration * FinishedFraction)
+            if (decision.GetProperty("finished").GetBoolean())
             {
-                if (existing is not null)
-                    _data.Progress.Remove(existing);
-                RememberWatched(normalized, safeSeason, safeEpisode);
+                Edit(_data.Progress, ProgressKey, key, "forget");
+                Edit(_data.Watched, WatchedKey, key, "record", new WatchedEntry
+                {
+                    Film = normalized, Season = safeSeason, Episode = safeEpisode,
+                    CompletedUtc = stamp, PerEpisode = normalized.Series
+                });
                 return;
             }
 
-            if (position < ResumeThresholdMs)
-                return;
-
-            var entry = existing ?? new ProgressEntry();
-            entry.Film = normalized;
-            entry.Source = source;
-            entry.PositionMs = position;
-            entry.DurationMs = duration;
-            entry.Season = safeSeason;
-            entry.Episode = safeEpisode;
-            entry.UpdatedUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-            _data.Progress.Remove(entry);
-            _data.Progress.Insert(0, entry);
-            if (_data.Progress.Count > MaxProgressEntries)
-                _data.Progress.RemoveRange(MaxProgressEntries, _data.Progress.Count - MaxProgressEntries);
+            Edit(_data.Progress, ProgressKey, key, "record", new ProgressEntry
+            {
+                Film = normalized, Season = safeSeason, Episode = safeEpisode,
+                Source = source, PositionMs = positionMs, DurationMs = durationMs, UpdatedUtc = stamp
+            });
         }
-    }
-
-    private static void RememberWatched(Film film, int season, int episode)
-    {
-        var normalized = NormalizeFilm(film);
-        if (normalized is null)
-            return;
-
-        var safeSeason = Math.Max(0, season);
-        var safeEpisode = Math.Max(0, episode);
-        var key = TrackKey(normalized, safeSeason, safeEpisode);
-        var existing = _data.Watched.FirstOrDefault(w =>
-            w.Film is not null && TrackKey(w.Film, w.Season, w.Episode) == key);
-        if (existing is not null)
-            _data.Watched.Remove(existing);
-
-        _data.Watched.Insert(0, new WatchedEntry
-        {
-            Film = normalized,
-            Season = safeSeason,
-            Episode = safeEpisode,
-            CompletedUtc = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            PerEpisode = normalized.Series,
-        });
-        if (_data.Watched.Count > MaxWatchedEntries)
-            _data.Watched.RemoveRange(MaxWatchedEntries, _data.Watched.Count - MaxWatchedEntries);
     }
 
     internal static string? DownloadDirectory
