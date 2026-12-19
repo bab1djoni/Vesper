@@ -72,6 +72,7 @@ public final class Main extends Stage {
     ImageView photo,featurePoster;
     Film featured;
     private boolean stopped;
+    boolean stopped(){return stopped;}
     private final Runnable loadFeature=()->{
         if(!stopped&&!gone()&&tab==HOME&&photo!=null&&featured!=null){
             photo.setTag(R.id.skip_fade,rapid());
@@ -267,25 +268,43 @@ public final class Main extends Stage {
         for(int i=rows.size()-1;i>=0;i--)if(rows.get(i).legacy)rows.remove(i);
         return rows;
     }
+    private final List<Film> banners=new ArrayList<>();
+    private TextView bannerPrev,bannerNext,bannerCount;
+    private String shelfFilm="";
+    void rotateBanner(int step){
+        if(banners.size()<2)return;
+        int at=indexOf(banners,featured.id);
+        featured=app.feed.known(banners.get((at+step+banners.size())%banners.size()));
+        showFeature();
+    }
     void buildShelves(){
         shelves.clear();shelfNames.clear();
         ArrayList<Film> recent=homeLibrary("last:",true);
         shelf(anime?"Аниме · "+AnimeCatalog.MOVIES[animeModes[MOVIE]]:"Сейчас в кино",trending);
         shelf("Продолжить просмотр",recent);
         shelf("Избранное",homeLibrary("fav:",false));
+        banners.clear();
+        for(List<Film> items:shelves){
+            for(Film item:items){
+                if(banners.size()>=8)break;
+                if(indexOf(banners,item.id)<0)banners.add(item);
+            }
+        }
+        if(!banners.isEmpty()&&(featured==null||indexOf(banners,featured.id)<0))
+            featured=app.feed.known(banners.get(0));
         if(shelves.isEmpty()){
             browsing=false;activeShelf="";line=index=0;
             featured=null;
         }else if(!browsing){
             line=index=0;
-            featured=app.feed.known(recent.isEmpty()?shelves.get(0).get(0):recent.get(0));
+            shelfFilm="";
         }else{
             int previous=shelfNames.indexOf(activeShelf);
             line=previous<0?Math.min(line,shelves.size()-1):previous;
             List<Film> items=shelves.get(line);
-            int match=previous<0||featured==null?-1:indexOf(items,featured.id);
+            int match=previous<0?-1:indexOf(items,shelfFilm);
             index=match<0?Math.min(index,items.size()-1):match;
-            selectFeature();
+            rememberCover();
         }
     }
     static int indexOf(List<Film> items,String id){
@@ -353,12 +372,19 @@ public final class Main extends Stage {
             favoriteFeedback(f);
         });
         bookmark.setOnFocusChangeListener((v,on)->paintBookmark());
-        View[] a={primary,details,bookmark};
+        int left=127+width+info;
+        bannerPrev=action(hero,"",BACK,"Предыдущий баннер",left,239,42,42,false,false,()->rotateBanner(-1));
+        bannerCount=label(hero,"",left+42,239,62,42,14,PAPER,1);
+        bannerCount.setGravity(Gravity.CENTER);
+        bannerNext=action(hero,"",RIGHT,"Следующий баннер",left+104,239,42,42,false,false,()->rotateBanner(1));
+        View[] a={primary,details,bookmark,bannerPrev,bannerNext};
         for(int i=0;i<a.length;i++){
             int n=i;a[i].setOnKeyListener((v,k,e)->{
                 if(!arrow(k)||e.getAction()!=0)return false;
                 if(k==19)focus(nav[0]);if(k==20)row(true);
-                if(k==21&&n>0)focus(a[n-1]);if(k==22&&n<2)focus(a[n+1]);return true;
+                if(k==21&&n>0)focus(a[n-1]);
+                if(k==22&&n+1<a.length&&a[n+1].isShown())focus(a[n+1]);
+                return true;
             });
         }
     }
@@ -381,6 +407,13 @@ public final class Main extends Stage {
         Film f=featured;
         handler.removeCallbacks(loadFeature);
         handler.removeCallbacks(enrich);
+        int controls=f!=null&&banners.size()>1?View.VISIBLE:View.GONE;
+        bannerPrev.setVisibility(controls);bannerNext.setVisibility(controls);bannerCount.setVisibility(controls);
+        if(controls==View.VISIBLE){
+            int at=indexOf(banners,f.id)+1;
+            bannerCount.setText(String.format(Locale.ROOT,"%d / %d",at,banners.size()));
+            bannerCount.setContentDescription("Баннер "+at+" из "+banners.size());
+        }
         details.setVisibility(f==null?View.GONE:View.VISIBLE);
         bookmark.setVisibility(f==null?View.GONE:View.VISIBLE);
         if(featurePoster!=null&&(f==null||!f.backdrop().isEmpty()||(!ReleaseFeed.owns(f)&&!AnimeCatalog.owns(f))||
@@ -437,20 +470,20 @@ public final class Main extends Stage {
         else if(previous!=null&&previous.isAttachedToWindow())focus(previous);
         else focus(primary);
     }
-    void selectFeature(){
+    void rememberCover(){
         browsing=true;activeShelf=shelfNames.get(line);rows.putInt(activeShelf,index);
-        Film selected=app.feed.known(shelves.get(line).get(index));
-        Film cached=selected.web.isEmpty()?null:app.cinema.details.get(selected.id);
-        featured=cached==null?selected:cached;
+        shelfFilm=shelves.get(line).get(index).id;
     }
     void homeFocus(int at){
-        index=at;selectFeature();showFeature();
+        index=at;rememberCover();
         railCount.setText((index+1)+" из "+shelves.get(line).size());
         homeHint();
     }
     void homeHint(){
-        railHint.setText(line==0?"ОК · Подробнее    Удержать ОК · "+(app.fav(featured)?"Убрать":"В избранное")
-                :"ОК · Подробнее    Назад · К кнопкам");
+        if(line>=shelves.size()||index>=shelves.get(line).size())return;
+        Film selected=shelves.get(line).get(index);
+        railHint.setText((activeShelf.equals("Продолжить просмотр")?"ОК · Продолжить":"ОК · Подробнее")
+            +"    Удержать ОК · "+(app.fav(selected)?"Убрать":"В избранное"));
         size(railHint,12.5f);fit(railHint,389,10.5f);
     }
     void favoriteFeedback(Film film){
@@ -570,7 +603,10 @@ public final class Main extends Stage {
             bar=put(this,new View(Main.this),0,h-5,w,5);bar.setBackgroundColor(BEAM);bar.setPivotX(0);
             caption=label(parent,"",x,home?210:y+152,w,home?22:25,home?12.7f:12.9f,MILK,1);
             caption.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            key(this,()->{if(film!=null)detail(film);});
+            key(this,()->{
+                if(film==null)return;
+                if(home&&activeShelf.equals("Продолжить просмотр"))play(film);else detail(film);
+            });
             setOnFocusChangeListener((v,on)->{
                 setForeground(on?new LayerDrawable(new Drawable[]{box(0,6,4,INK),box(0,6,3,FOCUS_COLOR)}):null);
                 caption.setTextColor(on?FOCUS_COLOR:MILK);
@@ -801,7 +837,8 @@ public final class Main extends Stage {
         term=q.trim();search.clear();page=0;sections[SEARCH].resetPosition();
         if(!term.isEmpty()&&term.length()<=160){
             List<String> list=recentSearches();
-            list.removeIf(term::equalsIgnoreCase);list.add(0,term);
+            for(int i=list.size()-1;i>=0;i--)if(term.equalsIgnoreCase(list.get(i)))list.remove(i);
+            list.add(0,term);
             if(list.size()>8)list.remove(8);
             app.prefs.edit().putString(recentKey(),new JSONArray(list).toString()).apply();
         }
@@ -902,8 +939,12 @@ public final class Main extends Stage {
         if(sort==3)Collections.sort(results,(a,b)->a.name.compareToIgnoreCase(b.name));
         int match=indexOf(results,section.id);
         if(match<0&&!anime&&tab!=LIB&&!section.key.isEmpty())match=CombinedCatalog.indexByKey(results,section.key);
-        if(match>=0){page=match/14;section.slot=match%14;}
-        page=Math.max(0,Math.min(page,Math.max(0,results.size()-1)/14));
+        if(match>=0){
+            page=Math.max(0,match/7-section.slot/7);
+            section.slot=match-page*7;
+        }
+        page=Math.max(0,Math.min(page,Math.max(0,(results.size()-1)/7-1)));
+        if(match>=0)section.slot=match-page*7;
         // Removing the focused tool can make Android focus the first existing
         // cover synchronously. Do not let that intermediate focus replace the
         // section bookmark while rebuilding the controls or binding the tiles.
@@ -1016,15 +1057,18 @@ public final class Main extends Stage {
         }
     }
     void drawPage(){
-        visible=Math.min(tiles.length,results.size()-page*14);
+        visible=Math.min(tiles.length,results.size()-page*7);
         for(int k=0;k<tiles.length;k++){
             if(tiles[k]==null)tiles[k]=new Cover(grid,k,false);
-            tiles[k].bind(k<visible?results.get(page*14+k):null);
+            tiles[k].slot=k;
+            int shift=u(191*(k/7-tiles[k].initialSlot/7));
+            tiles[k].setTranslationY(shift);tiles[k].caption.setTranslationY(shift);
+            tiles[k].bind(k<visible?results.get(page*7+k):null);
         }
         boolean catalog=tab==MOVIE||tab==SERIES;
-        if(!stopped)app.preparePosters(results,(page+1)*tiles.length,tiles.length);
+        if(!stopped)app.preparePosters(results,page*7+tiles.length,tiles.length);
         int loaded=tab==MOVIE?movies.size():shows.size();
-        String count=pageCount(page*tiles.length+1,visible,results.size(),loaded,catalog&&!end[tab]);
+        String count=pageCount(page*7+1,visible,results.size(),loaded,catalog&&!end[tab]);
         boolean loading=tab==SEARCH?searching:busy[tab],offline=tab==SEARCH?searchError:failed[tab];
         range.setText(visible==0?"":offline?"Сбой сети · Повторить ↑":loading?"Загрузка…":count);
         size(range,12.5f);fit(range,282,10.5f);
@@ -1081,23 +1125,32 @@ public final class Main extends Stage {
             return true;
         }
     }
+    static int gridTarget(int current,int key,int count){
+        int next=current+switch(key){case 19->-7;case 20->7;case 21->-1;default->1;};
+        if(key==20&&next>=count&&current/7<(count-1)/7)return count-1;
+        return next;
+    }
     void moveGrid(int slot,int k){
-        int next=slot+switch(k){case 19->-7;case 20->7;case 21->-1;default->1;};
-        if(next<0){
-            if(page==0){focus(firstTool);return;}
-            page--;drawPage();focusTile(k==19?slot+7:13);
-        }else if(next>=visible){
-            if((page+1)*14<results.size()){page++;drawPage();focusTile(k==20?slot%7:0);}
-            else if(k==20&&slot<7&&visible>7)focusTile(visible-1);
-            else if((tab==MOVIE||tab==SERIES)&&!end[tab]&&!busy[tab]){
-                range.setText("Загрузка…");range.setTextColor(MUTED);load(tab,true);return;
-            }
-        }else focusTile(next);
+        int current=page*7+slot;
+        int next=gridTarget(current,k,results.size());
+        if(next<0){focus(firstTool);return;}
+        if(next>=results.size()){
+            if((tab==MOVIE||tab==SERIES)&&!end[tab]&&!busy[tab])load(tab,true);
+            return;
+        }
+        int direction=next<page*7?-1:next>=page*7+tiles.length?1:0;
+        if(direction!=0){
+            page+=direction;
+            // Keep the shared row, including its loaded bitmaps and pending requests.
+            Collections.rotate(Arrays.asList(tiles),7);
+            drawPage();
+        }
+        focusTile(next-page*7);
         if((tab==MOVIE||tab==SERIES)&&offset[tab]>0&&!failed[tab]&&
-            nearEnd(k,page*tiles.length+sections[tab].slot,results.size(),tiles.length))load(tab,true);
+            nearEnd(k,next,results.size(),tiles.length))load(tab,true);
     }
     static boolean nearEnd(int key,int position,int count,int screen){
-        return (key==20||key==22)&&count>0&&position>=count-2*screen;
+        return (key==20||key==22)&&count>0&&position>=count-3*screen;
     }
 
     class Panel {
@@ -1106,7 +1159,8 @@ public final class Main extends Stage {
         final LinearLayout list;
         final ScrollView scroll;
         final TextView subtitle,headline,back;
-        Runnable reload;
+        Runnable reload,onClose;
+        StillGallery gallery;
         ImageView preview;
         Film previewFilm;
         void showPreview(Film film){
@@ -1208,6 +1262,7 @@ public final class Main extends Stage {
     void pop(){
         if(panels.isEmpty())return;
         Panel last=panels.remove(panels.size()-1);
+        if(last.onClose!=null)last.onClose.run();
         streams.onPop(last);
         root.removeView(last.layer);
         FrameLayout parent=panels.isEmpty()?base:panels.get(panels.size()-1).layer;
@@ -1374,6 +1429,10 @@ public final class Main extends Stage {
         Film f=cached==null?app.feed.known(seed):cached;
         Panel p=panel(f.name,f.facts().isEmpty()?"Карточка фильма":f.facts());
         app.remember(f);
+        String lastEpisode=app.streamItem(f);
+        if(lastEpisode.isEmpty())lastEpisode=LocalStream.itemBase(app.episode(f));
+        StreamTarget preload=StreamTarget.of(f,f.series?lastEpisode:f.id);
+        if(!f.series||app.resumePos(f)>0)streams.preload(p,preload);
         if(!f.series&&!AnimeCatalog.owns(f)&&app.prefs.getBoolean("prefetchVideo",true))
             streams.prepare(p,StreamTarget.of(f,f.id),false);
         p.preview=put(p.layer,new ImageView(this),0,0,486,317);
@@ -1385,12 +1444,15 @@ public final class Main extends Stage {
         TextView description=paragraph(info,f.desc.isEmpty()?(fetch?"Загружаем описание…":"Описание пока недоступно"):f.desc,38,331,412,177,15.8f,8);
         p.reload=()->detailActions(p,f);
         p.reload.run();
+        StillGallery gallery=new StillGallery(this,p);
+        if(!fetch)gallery.load(f);
         if(fetch)metadata(f,item->{
             if(!p.active())return;
             app.remember(item);
             author.setText(directorLine(item));
             description.setText(item.desc.isEmpty()?"Описание пока недоступно":item.desc);
             p.showPreview(item);
+            gallery.load(item);
             p.reload=()->detailActions(p,item);
             if(panels.get(panels.size()-1)==p)p.reload.run();else p.dirty=true;
         });
@@ -1422,11 +1484,16 @@ public final class Main extends Stage {
         boolean resume=at>0&&!app.fromSite(f);
         String time=resume?"\u2003"+Luch.time(at):"";
         if(!f.web.isEmpty()){
-            if(at>0){
-                p.item("Продолжить  "+Luch.time(at),PLAY,()->play(f));
-                streams.changeAction(p,f);
-            }else if(!f.series)p.item("Смотреть",PLAY,()->play(f));
-            if(f.series)p.item("Выбрать серию",RIGHT,()->webPlayer(f));
+            if(at>0)p.item("Продолжить  "+Luch.time(at),PLAY,()->play(f));
+            if(f.series){
+                if(at>0)streams.changeAction(p,f);
+                p.item("Выбрать серию",RIGHT,()->webPlayer(f));
+            }else{
+                StreamTarget target=StreamTarget.of(f,f.id);
+                p.item("Смотреть онлайн · Провайдеры",RIGHT,()->streams.providers(target));
+                p.item("Плеер сайта",PLAY,()->launchCinema(f,f.web,0,false));
+                p.item("Торренты",RIGHT,()->streams.search(target));
+            }
             String note=!app.streamItem(f).isEmpty()?"Торренты · русская озвучка":app.fromSite(f)?"Позицию хранит сайт Кино":"";
             if(note.isEmpty())p.subtitle.setText(f.facts());
             else{
@@ -1454,6 +1521,7 @@ public final class Main extends Stage {
         if(!f.desc.isEmpty()||f.author.contains(", "))p.item("Полное описание",INFO,
             ()->readText(f.name,(f.author.isEmpty()?"":f.author+"\n\n")+f.desc));
         historyActions(p,f);
+        if(p.gallery!=null)p.gallery.addAction();
         if(panels.get(panels.size()-1)==p){
             if(atBack)focus(p.back);
             else if(selected>0)focus(p.list.getChildAt(Math.min(selected,p.list.getChildCount()-1)));
@@ -1470,7 +1538,7 @@ public final class Main extends Stage {
             AnimeRoute route=AnimeRoute.of(app.route(f));
             if(route!=null&&route.available(f)&&app.resumePos(f)>0){
                 StreamTarget target=StreamTarget.of(f,app.episode(f));
-                if(target!=null){streams.playAnime(target,app.prefs.getInt("animeQuality",app.quality()),route);return;}
+                if(target!=null){streams.playAnime(target,app.prefs.getInt("animeHeight:"+target.key,app.prefs.getInt("animeQuality",app.quality())),route);return;}
             }
             if(f.series)episodes(f);else streams.choose(StreamTarget.of(f,f.id),null);
             return;
@@ -1485,7 +1553,7 @@ public final class Main extends Stage {
             switch(app.route(f)){
                 case "direct" -> {
                     StreamTarget t=StreamTarget.of(f,key);
-                    if(t!=null){streams.providers(t);return;}
+                    if(t!=null){streams.continueDirect(t);return;}
                 }
                 case "" -> {
                     if(!f.web.isEmpty()&&!app.prefs.contains("link:"+key)){webPlayer(f);return;}
@@ -1741,6 +1809,10 @@ public final class Main extends Stage {
             p.item("Поиск видео при открытии фильма · "+(preload?"вкл.":"выкл."),preload?CHECK:TUNE,()->{
                 app.prefs.edit().putBoolean("prefetchVideo",!preload).apply();p.reloadHere();
             });
+            boolean torrents=app.prefs.getBoolean("preloadTorrents",true);
+            p.item("Поиск раздач в карточке · "+(torrents?"вкл.":"выкл."),torrents?CHECK:TUNE,()->{
+                app.prefs.edit().putBoolean("preloadTorrents",!torrents).apply();p.reloadHere();
+            });
             p.item("Открыть видео по ссылке",LINK,()->prompt("Открыть ссылку","HTTPS-ссылка на видео","","Открыть",true,null,null,(s,finish,error)->{
                 if(!Source.accepts(s)){error.accept("Укажите HTTPS-ссылку на видео");return;}
                 finish.run();openLink(s);
@@ -1779,7 +1851,7 @@ public final class Main extends Stage {
         p.item("Источники и история",RIGHT,()->readText("Источники и история",
             "В «Фильмах» и «Сериалах» обе ленты объединены. Для перехода к аниме нажмите название раздела в панели фильтров. В поиске выберите «Кино и сериалы» или «Аниме». В «Сериалах» выберите подборку «Новые серии» для свежих выпусков с озвучкой AniLiberty. В поиске аниме кнопка «С видео» оставляет выпуски, для которых AniLiberty указала русскую озвучку и видеопоток. Нажмите повторно для поиска по всему каталогу. Для старого фильма добавьте год к названию. Для поиска раздач выберите «Торренты».\n\nЧтобы открыть встроенный плеер Кино, нажмите «Смотреть» и выберите «Плеер сайта». На сайте возможна реклама. Позицию хранит сайт. В старых версиях WebView в истории виден только факт просмотра.\n\nЧтобы посмотреть файл с устройства, откройте «Настройки» и выберите «Открыть видео с устройства»."));
         p.item("Приватность и торренты",RIGHT,()->readText("Приватность и торренты",
-            "В «Аниме» поиск и карточки загружаются из Shikimori. Anime365 получает идентификаторы тайтлов для проверки русской озвучки и служит резервным каталогом. В режиме «С видео» и за новыми сериями Vesper обращается к AniLiberty. При выборе онлайн-озвучки запрос получает выбранная студия: AniLiberty, SameBand, AnimeVost или Студия МИР (TSM). Эти сервисы видят запросы и ваш IP.\n\nVesper запрашивает названия у приложения релизов и загружает его списки с releases.yourok.ru. Обложки и описания поступают из TMDB и Кино. Если постер TMDB не загрузился, кеш wsrv.nl получит открытый адрес картинки и увидит ваш IP. История и избранное хранятся на телевизоре. Скрытие из истории сохраняет позицию. Сброс прогресса удаляет её в Vesper.\n\nВо встроенном режиме запрос получают JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяются AniLiberty и SENU. Если указать свой каталог, запросы пойдут только в него, без обращения к публичным сайтам. Встроенный режим включается только по вашему выбору. Сайты поиска и участники раздачи видят ваш IP. Для приватного просмотра можно подключить собственный удалённый сервер. При обрыве связи Vesper не меняет режим автоматически. Для торрентов воспроизводятся только дорожки с пометкой русского языка."));
+            "В «Аниме» поиск и карточки загружаются из Shikimori. Anime365 получает идентификаторы тайтлов для проверки русской озвучки и служит резервным каталогом. В режиме «С видео» и за новыми сериями Vesper обращается к AniLiberty. При открытии списка озвучек Vesper параллельно проверяет доступные студии. Среди них AniLiberty, SameBand, AnimeVost, AniMedia, AniDUB или Студия МИР (TSM). Эти сервисы видят запросы и ваш IP.\n\nVesper запрашивает названия у приложения релизов и загружает его списки с releases.yourok.ru. Обложки и описания поступают из TMDB и Кино. Если постер TMDB не загрузился, кеш wsrv.nl получит открытый адрес картинки и увидит ваш IP. История и избранное хранятся на телевизоре. Скрытие из истории сохраняет позицию. Сброс прогресса удаляет её в Vesper.\n\nВо встроенном режиме запрос получают JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяются AniLiberty и SENU. Если указать свой каталог, запросы пойдут только в него, без обращения к публичным сайтам. Встроенный режим включается только по вашему выбору. Сайты поиска и участники раздачи видят ваш IP. Для приватного просмотра можно подключить собственный удалённый сервер. При обрыве связи Vesper не меняет режим автоматически. Для торрентов воспроизводятся только дорожки с пометкой русского языка."));
     }
     void readText(String heading,String body){
         Panel p=panel(heading,"");
@@ -1836,6 +1908,7 @@ public final class Main extends Stage {
     }
     @Override public void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==13&&result!=RESULT_OK)streams.returnedFromVideo();
         if(result!=RESULT_OK||data==null){if(request==14)pendingFile=null;return;}
         if(request==15){
             Film f=app.byId.get(data.getStringExtra("film"));

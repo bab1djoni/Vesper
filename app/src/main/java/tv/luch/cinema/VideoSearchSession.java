@@ -21,7 +21,7 @@ final class VideoSearchSession {
         return !cancelled&&target.key.equals(key)&&System.nanoTime()-created<TimeUnit.MINUTES.toNanos(5);
     }
     void start(Luch app){
-        saved=app.prefs.getString("lastDirect","");
+        saved=app.prefs.getString("directPick:"+target.key,app.prefs.getString("lastDirect",""));
         for(Provider provider:Provider.values()){
             if(!provider.supports(target))continue;
             pending++;
@@ -40,7 +40,7 @@ final class VideoSearchSession {
         else if(!rows.isEmpty()){
             found.addAll(rows);
             options=merge(found);
-            Collections.sort(options,Comparator.comparingInt(o->runtimeRank(target,o.seconds)));
+            Collections.sort(options,(a,b)->Integer.compare(runtimeRank(target,a.seconds),runtimeRank(target,b.seconds)));
         }
         if(changed!=null)changed.run();
     }
@@ -60,12 +60,30 @@ final class VideoSearchSession {
     }
     String saved="";
     Option preferred(int limit,Provider filter){
+        return preferred(limit,filter,options);
+    }
+    Option preferred(int limit,Provider filter,List<Option> rows){
         Option best=null;
-        for(Option item:options){
+        for(Option item:rows){
             if(filter!=null&&item.provider!=filter)continue;
             if(best==null||compare(item,best,limit)<0)best=item;
         }
         return best;
+    }
+    // A changed publication can have a different cut. Prefer the actual saved video.
+    Option resume(String identity,String preference){
+        String[] parts=preference.split("\\|",3);
+        if(parts.length!=3)return null;
+        int height;
+        try{height=Integer.parseInt(parts[1]);}catch(NumberFormatException e){return null;}
+        Option closest=null;
+        for(Option item:options){
+            if(!item.provider.name().equals(parts[0])||!item.voice.equalsIgnoreCase(parts[2]))continue;
+            if(item.identity().equals(identity))return item;
+            if(runtimeRank(target,item.seconds)==2)continue;
+            if(closest==null||Math.abs(item.height-height)<Math.abs(closest.height-height))closest=item;
+        }
+        return pending==0?closest:null;
     }
     private int compare(Option a,Option b,int limit){
         int rank=Integer.compare(runtimeRank(target,a.seconds),runtimeRank(target,b.seconds));

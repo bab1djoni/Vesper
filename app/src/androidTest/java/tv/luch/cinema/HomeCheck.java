@@ -42,14 +42,12 @@ final class HomeCheck {
                 Film movie=new Film("{'id':'web-example','name':'Example','web':'https://w1."+CatalogContract.WEB+".im/movies/example'}");
                 Main.Panel detail=m.panel(movie.name,"");
                 m.detailActions(detail,movie);
-                if(!"Смотреть".contentEquals(((TextView)detail.list.getChildAt(0)).getText()))
-                    throw new AssertionError("Missing Vesper action");
-                for(int i=1;i<detail.list.getChildCount();i++){
-                    String label=((TextView)detail.list.getChildAt(i)).getText().toString();
-                    if(label.contains("Кино")||label.contains("Релизы")||label.contains("источник"))
-                        throw new AssertionError("Unexpected action "+label);
-                }
-                detail.list.getChildAt(0).performClick();
+                if(!focused(m).startsWith("Смотреть онлайн")||
+                    !"Плеер сайта".contentEquals(((TextView)detail.list.getChildAt(1)).getText())||
+                    !"Торренты".contentEquals(((TextView)detail.list.getChildAt(2)).getText()))
+                    throw new AssertionError("Missing card sources");
+                // The home banner and episode picker still use the compact source menu.
+                m.streams.choose(StreamTarget.of(movie,movie.id),null);
                 Main.Panel choice=m.panels.get(m.panels.size()-1);
                 if(choice.list.getChildCount()!=3||!focused(m).startsWith("Провайдеры\n")||
                     !((TextView)choice.list.getChildAt(1)).getText().toString().startsWith("Плеер сайта\n")||
@@ -71,26 +69,26 @@ final class HomeCheck {
                     new DirectVideo.Option(DirectVideo.Provider.OK,"2","",1072,"https://example.invalid/c"),
                     new DirectVideo.Option(DirectVideo.Provider.OK,"3","",1080,"https://example.invalid/d"),
                     new DirectVideo.Option(DirectVideo.Provider.OK,"4","",720,"https://example.invalid/e")));
-                if(!focused(m).startsWith("Смотреть")||providers.list.getChildCount()!=7)
+                if(!focused(m).startsWith("Смотреть")||providers.list.getChildCount()!=8||providers.list.findViewWithTag("height")==null)
                     throw new AssertionError("Groups "+providers.list.getChildCount()+" "+focused(m));
                 providers.list.findViewWithTag("expand").performClick();
-                if(providers.list.getChildCount()!=8)throw new AssertionError("Missing exact options");
+                if(providers.list.getChildCount()!=9)throw new AssertionError("Missing exact options");
                 providers.list.findViewWithTag("expand").performClick();
-                providers.list.getChildAt(3).performClick();
+                providers.list.findViewWithTag("group:Без указания озвучки · ~1080p").performClick();
                 if(m.panels.get(m.panels.size()-1).list.getChildCount()!=2)
                     throw new AssertionError("Expected 1080p and 1072p");
                 m.pop();
                 m.pop();
                 if(!focused(m).startsWith("Провайдеры"))throw new AssertionError("Lost focus after providers");
                 m.pop();
-                if(!"Смотреть".equals(focused(m)))throw new AssertionError("Lost focus after source menu");
+                if(!focused(m).startsWith("Смотреть онлайн"))throw new AssertionError("Lost focus after source menu");
                 app.remember(movie);
                 app.webPlayed(movie.id,36000L,600000L,false);
                 String pick="abcdefghijklmnopqrstuv";
                 app.streamed(movie.id,movie.id,pick,85000L,601000L,false);
                 m.detailActions(detail,movie);
                 if(!"remote".equals(app.route(movie))||app.resumePos(movie)!=85000L||app.streamPos(movie.id,pick+"2")!=0||
-                    !"Сменить источник".contentEquals(((TextView)detail.list.getChildAt(1)).getText()))
+                    !((TextView)detail.list.getChildAt(0)).getText().toString().startsWith("Продолжить"))
                     throw new AssertionError("Wrong remote position or action");
                 app.webPlayed(movie.id,40000L,600000L,false);
                 if(!app.fromSite(movie)||app.resumePos(movie)!=40000L||app.streamPos(movie.id,pick)!=85000L)
@@ -136,7 +134,7 @@ final class HomeCheck {
         String image="https://img-vibio.img"+CatalogContract.WEB+".video/1/1/frame9999999.jpg";
         Film small=new Film("{'id':'tiny','name':'Tiny','poster':'https://example.invalid/tiny'}");
         ArrayList<Film> page=new ArrayList<>();
-        for(int i=0;i<18;i++)page.add(new Film("{'id':'local"+i+"','name':'Movie "+i+"','year':2024,'bg':'"+(i==15?image:"")+"'}"));
+        for(int i=0;i<18;i++)page.add(new Film("{'id':'local"+i+"','name':'Movie "+i+"','year':2024,'bg':'"+(i==1?image:"")+"'}"));
         CoverCache cache=new CoverCache(app);
         ByteArrayOutputStream png=new ByteArrayOutputStream();
         Bitmap.createBitmap(160,90,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,png);
@@ -170,15 +168,16 @@ final class HomeCheck {
                 &&m.shelves.get(0).equals(page)&&m.movies.equals(page)&&m.primary.hasFocus());
             if(!ok[0])throw new AssertionError("Catalog retry or first movie");
             test.runOnMainSync(()->{
-                m.browsing=true;m.featured=small;m.showFeature();
+                m.browsing=true;m.featured=page.get(0);m.showFeature();
                 ok[0]=m.photo.getDrawable()==null&&m.photo.getTag()==null;
                 for(int i=1;i<=15;i++)m.homeFocus(i);
-                ok[1]=m.photo.getDrawable()==null;
+                ok[1]=m.photo.getDrawable()==null&&m.featured==page.get(0);
+                m.rotateBanner(1);
             });
             for(int i=0;i<60&&!ok[2];i++){
                 SystemClock.sleep(50);
                 test.runOnMainSync(()->{
-                    Film f=m.shelves.get(m.line).get(15);
+                    Film f=m.shelves.get(m.line).get(1);
                     ok[2]=f.name.contentEquals(m.title.getText())&&m.featured==f&&
                             m.photo.getDrawable() instanceof BitmapDrawable d&&
                             d.getBitmap()==app.images.get("w"+f.bg);
@@ -221,6 +220,14 @@ final class HomeCheck {
             test.waitForIdleSync();
             String[] selected={null};
             test.runOnMainSync(()->{
+                m.showGrid(10);
+                Main.Cover recycled=m.tiles[10];
+                m.moveGrid(10,20);
+                if(m.tiles[3]!=recycled||m.tiles[10].film!=page.get(17)||!m.tiles[10].hasFocus())
+                    throw new AssertionError("Lost row or column on down");
+                m.moveGrid(10,19);m.moveGrid(3,19);
+                if(!m.tiles[3].hasFocus()||m.tiles[3].film!=page.get(3))
+                    throw new AssertionError("Lost row or column on up");
                 m.sort=1;m.showGrid(10);
                 selected[0]=m.tiles[11].film.id;
                 m.moveGrid(10,22);

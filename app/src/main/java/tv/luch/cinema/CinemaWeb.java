@@ -152,6 +152,7 @@ final class CinemaWeb {
     static Film parseDetail(Film f,String html)throws Exception{
         Document doc=Jsoup.parse(html,f.web);
         JSONObject obj=new JSONObject(f.json);
+        obj.put("stills",StillGallery.cinema(doc));
         String embed=doc.select("link[itemprop=embedUrl]").attr("abs:href");
         String photo=doc.select("video[poster]").attr("abs:poster");
         if(allowed(embed))obj.put("embed",embed);
