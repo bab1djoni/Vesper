@@ -3,7 +3,7 @@
 use super::{
     audio::SUBTITLES, compare, media_format, read_body, release_id, select, words, Query, Release,
 };
-use crate::{bencode, metadata};
+use crate::metadata::{self, public_info};
 use reqwest::{Client, StatusCode};
 use scraper::{ElementRef, Html, Selector};
 use serde::Deserialize;
@@ -410,40 +410,6 @@ fn page(html: &str, q: &Query, names: &Titles) -> Option<Page> {
     });
     torrents.truncate(MAX_TORRENTS);
     Some(Page { span, torrents })
-}
-
-// Hash the original bytes of "info". Re-encoding a dictionary changes the
-// swarm ID if its keys arrived in a different order.
-fn public_info(data: &[u8]) -> Result<Option<&[u8]>, ()> {
-    let mut input = data.strip_prefix(b"d").ok_or(())?;
-    let mut budget = 200_000;
-    let mut info = None;
-    while !input.starts_with(b"e") {
-        let key = bencode::parse(&mut input, 1, &mut budget)
-            .and_then(|v| v.bytes())
-            .ok_or(())?;
-        let raw = input;
-        let value = bencode::parse(&mut input, 1, &mut budget).ok_or(())?;
-        if key == b"info" {
-            if info.is_some() {
-                return Err(());
-            }
-            let bencode::Value::Dict(fields) = value else {
-                return Err(());
-            };
-            if fields
-                .iter()
-                .any(|(key, value)| *key == b"private" && !matches!(value, bencode::Value::Int(0)))
-            {
-                return Ok(None);
-            }
-            info = Some(&raw[..raw.len() - input.len()]);
-        }
-    }
-    if input != b"e" || info.is_none() {
-        return Err(());
-    }
-    Ok(info)
 }
 
 fn row_format(text: &str, paths: &[String]) -> (i32, String) {

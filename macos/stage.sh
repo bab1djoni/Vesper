@@ -5,13 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 w="${VESPER_BUILD:-$PWD/.work}"
 case "$1" in
-  engine)
-    mkdir -p "$w/engine/torrent"
-    cp ../engine/{go.mod,go.sum,*.go} "$w/engine/"
-    cp -R ../engine/{catalog,stdnet} "$w/engine/"
-    cp -R ../engine/torrent/{Cargo.toml,Cargo.lock,src} "$w/engine/torrent/"
-    cp Engine/*.go "$w/engine/"
-    ;;
   providers)
     out="$w/Providers"
     mkdir -p "$out"/{Anime,Catalog,Direct,Downloads}

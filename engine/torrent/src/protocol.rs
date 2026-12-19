@@ -120,6 +120,22 @@ enum Output {
     Pipe(Video),
 }
 
+async fn wait_metadata(shared: &Shared) -> Reply<&[u8]> {
+    let mut changed = shared.changed.subscribe();
+    timeout(Duration::from_secs(47), async {
+        loop {
+            if let Some(meta) = shared.metadata.get() {
+                return Some(meta.as_slice());
+            }
+            changed.changed().await.ok()?;
+        }
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or("metadata")
+}
+
 async fn open(cmd: Command, lines: &mut Lines) -> Reply<Output> {
     let row = release(&cmd).await?;
     let hash = data_encoding::HEXLOWER
@@ -134,19 +150,7 @@ async fn open(cmd: Command, lines: &mut Lines) -> Reply<Output> {
     let port = 0;
     let shared =
         Shared::start(hash.try_into().map_err(|_| "unavailable")?, port).ok_or("generic")?;
-    let mut changed = shared.changed.subscribe();
-    let raw = timeout(Duration::from_secs(47), async {
-        loop {
-            if let Some(meta) = shared.metadata.get() {
-                return Some(meta);
-            }
-            changed.changed().await.ok()?;
-        }
-    })
-    .await
-    .ok()
-    .flatten()
-    .ok_or("metadata")?;
+    let raw = wait_metadata(&shared).await?;
     let meta = metadata::parse(raw).ok_or("metadata")?;
     let index = choose(&cmd, &row, &meta, lines).await?;
     let extension = catalog::select::video_extension(&meta.paths[index]).ok_or("episode")?;
@@ -278,4 +282,48 @@ mod tests {
             assert!(request(invalid).is_none())
         }
     }
+}
+
+/// The reference torrent supplies only the expected bytes and info hash.
+/// The session must fetch the metadata and the first piece from peers.
+#[tokio::test]
+#[ignore = "requires VESPER_TEST_TORRENT and a public swarm"]
+async fn public_torrent() {
+    use sha1::{Digest, Sha1};
+
+    let file = std::fs::read(std::env::var_os("VESPER_TEST_TORRENT").unwrap()).unwrap();
+    let info = metadata::public_info(&file)
+        .unwrap()
+        .expect("private torrent");
+    let meta = metadata::parse(info).expect("v1 torrent");
+    assert_eq!(meta.paths.len(), 1);
+    assert!(meta.size >= meta.stride as u64);
+    let shared = Shared::start(Sha1::digest(info).into(), 0).unwrap();
+    assert_eq!(wait_metadata(&shared).await.unwrap(), info);
+    *shared.window.lock().unwrap() =
+        Some(Window::new(meta.size, meta.stride, meta.hashes).unwrap());
+    shared.wake();
+    let video = Video {
+        shared,
+        start: 0,
+        length: meta.size,
+        extension: "",
+        reading: Arc::default(),
+    };
+    let mut digest = Sha1::new();
+    timeout(Duration::from_secs(60), async {
+        let mut offset = 0;
+        while offset < meta.stride {
+            let bytes = video
+                .read(offset as u64, BLOCK.min(meta.stride - offset))
+                .await
+                .unwrap();
+            assert!(!bytes.is_empty());
+            offset += bytes.len();
+            digest.update(bytes);
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(&digest.finalize()[..], &meta.hashes[..20]);
 }

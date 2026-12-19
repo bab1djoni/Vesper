@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 w="${VESPER_BUILD:-$PWD/.work}"
-export TMPDIR="$w" GOCACHE="$w/gocache" GOPATH="$w/go" GOTELEMETRY=off CARGO_HOME="$w/cargo" CARGO_TARGET_DIR="$w/target" GOMAXPROCS=3
+export TMPDIR="$w" CARGO_HOME="$w/cargo" CARGO_TARGET_DIR="$w/target"
 export PATH="$w/rust/bin:$PATH"
 mkdir -p "$w"
 if ! command -v cargo >/dev/null || ! rustc -vV | grep 'host: aarch64-apple-darwin' >/dev/null; then
@@ -22,8 +22,7 @@ if ! command -v cargo >/dev/null || ! rustc -vV | grep 'host: aarch64-apple-darw
     done
   )
 fi
-bash stage.sh engine
-cd "$w/engine"
-cargo build -j 3 --manifest-path torrent/Cargo.toml --release --locked
-export CGO_LDFLAGS="-L$w/target/release -framework Security -framework CoreFoundation"
-go build -mod=readonly -trimpath -ldflags="-s -w" -o "$w/vesper-engine" .
+# Keep the local checkout and Cargo cache paths out of panic messages.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(cd .. && pwd)=/vesper"$'\x1f'"--remap-path-prefix=$w=/build"
+cargo build -j 3 --manifest-path ../engine/torrent/Cargo.toml --release --locked --bin vesper-engine
+cp "$w/target/release/vesper-engine" "$w/vesper-engine"

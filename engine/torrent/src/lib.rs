@@ -1,18 +1,17 @@
+#![forbid(unsafe_code)]
+
 mod bencode;
 pub mod catalog;
 mod discovery;
 mod metadata;
 mod peer;
+mod protocol;
+mod stream;
 mod window;
 
-use std::{
-    sync::{Arc, Mutex, OnceLock},
-    time::Duration,
-};
-use tokio::{
-    sync::{watch, Semaphore},
-    time::timeout,
-};
+pub use protocol::run;
+use std::sync::{Arc, Mutex, OnceLock};
+use tokio::sync::{watch, Semaphore};
 use window::Window;
 
 type Hash = [u8; 20];
@@ -28,14 +27,7 @@ impl Shared {
     fn wake(&self) {
         self.changed.send_replace(());
     }
-}
 
-mod legacy;
-mod protocol;
-mod stream;
-pub use protocol::run;
-
-impl Shared {
     fn start(hash: Hash, local_port: u16) -> Option<Arc<Self>> {
         let shared = Arc::new(Shared {
             metadata: OnceLock::new(),
