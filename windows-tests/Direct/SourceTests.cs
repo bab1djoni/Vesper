@@ -80,6 +80,14 @@ internal sealed class SourceTests(string name) : IVideoProvider
         };
         var recovered = await new DirectStreams(new VideoSourceCatalog(fallback)).ResolveAsync(first, default);
         check(recovered.Single().Source?.Key == "good" && fallback.Extractions == 2, "validate identity and try next publication");
+        var empty = new SourceTests("Empty") { Search = _ => [] };
+        var unavailable = new SourceTests("Offline") { Extract = _ => throw new System.IO.IOException() };
+        var noMatch = await new DirectStreams(new VideoSourceCatalog(empty)).ResolveAsync(first, default);
+        check(noMatch.Count == 0, "return an empty list when no publication matches");
+        await RejectAsync(() => new DirectStreams(new VideoSourceCatalog(empty, bad)).ResolveAsync(first, default),
+            "report a failed search when other providers have no matches");
+        await RejectAsync(() => new DirectStreams(new VideoSourceCatalog(empty, unavailable)).ResolveAsync(first, default),
+            "report a failed extraction when other providers have no matches");
         var legal = new SourceTests("L") { Search = _ => throw new HttpRequestException(null, null, HttpStatusCode.UnavailableForLegalReasons) };
         try
         {
@@ -97,7 +105,7 @@ internal sealed class SourceTests(string name) : IVideoProvider
         }
         catch (OperationCanceledException) { check(true, "cancellation prevents late results"); }
 
-        async Task RejectAsync(Func<Task<StreamOption>> action, string message)
+        async Task RejectAsync(Func<Task> action, string message)
         {
             try { await action(); }
             catch (CinemaPlayback.PageUnavailableException) { check(true, message); return; }

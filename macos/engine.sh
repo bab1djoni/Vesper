@@ -26,3 +26,4 @@ fi
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(cd .. && pwd)=/vesper"$'\x1f'"--remap-path-prefix=$w=/build"
 cargo build -j 3 --manifest-path ../engine/torrent/Cargo.toml --release --locked --bin vesper-engine
 cp "$w/target/release/vesper-engine" "$w/vesper-engine"
+cargo build -j 3 --manifest-path ../engine/torrent/Cargo.toml --release --locked -p vesper-playback

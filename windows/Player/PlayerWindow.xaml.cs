@@ -745,7 +745,7 @@ public partial class PlayerWindow : UserControl
         if (_rewind is not { } cache) return false;
         _rewind = null;
         _ = cache.DisposeAsync();
-        _ = RestartPlaybackAsync(Math.Max(_positionMs, _pendingResumeMs));
+        _ = RestartPlaybackAsync(RecoveryPosition());
         return true;
     }
 
@@ -938,6 +938,11 @@ public partial class PlayerWindow : UserControl
         }
     }
 
+    private long RecoveryPosition() => PlaybackCore.Call(new
+    {
+        op = "transport.resume", recover = true, position = _positionMs, bookmark = _pendingResumeMs,
+    }).GetProperty("target").GetInt64();
+
     private async Task RetryPlaybackAsync()
     {
         if (_closing || _restarting)
@@ -952,10 +957,12 @@ public partial class PlayerWindow : UserControl
             }
         }
 
-        var resume = _positionMs > 0 ? _positionMs : _startMs;
-        if (_durationMs > 0)
-            resume = Math.Min(resume, _durationMs);
-        await RestartPlaybackAsync(Math.Max(0, resume));
+        var plan = PlaybackCore.Call(new
+        {
+            op = "transport.resume", position = _positionMs > 0 ? _positionMs : -1,
+            bookmark = _startMs, duration = _durationMs,
+        });
+        await RestartPlaybackAsync(plan.GetProperty("target").GetInt64());
     }
 
     private void HandleOpening()
@@ -1009,15 +1016,15 @@ public partial class PlayerWindow : UserControl
 
         if (target.HasValue)
         {
-            var seekTo = Math.Max(0, target.Value);
-            if (_durationMs > 0 && seekTo >= _durationMs - 500)
-                seekTo = 0;
-
+            var plan = PlaybackCore.Call(new
+            {
+                op = "transport.resume", vlc = true, position = target.Value,
+                duration = _durationMs, current = SafeGetTime(),
+            });
+            var seekTo = plan.GetProperty("target").GetInt64();
             if (seekTo > 0)
             {
-                // :start-time уже мог сработать; подстраховываемся явным seek.
-                var currentTime = SafeGetTime();
-                if (currentTime < 0 || Math.Abs(currentTime - seekTo) > 2_500)
+                if (plan.GetProperty("apply").GetBoolean())
                 {
                     try
                     {
@@ -1459,35 +1466,22 @@ public partial class PlayerWindow : UserControl
         if (duration <= 0)
             return;
 
-        long position;
-        if (_hasEnded)
-            position = duration;
-        else if (_isScrubbing)
-            position = (long)Math.Round(TimelineSlider.Value);
-        else
-            position = _positionMs;
-
-        position = Math.Clamp(position, 0L, duration);
-
-        // Нулевую позицию не сохраняем, чтобы не затереть уже накопленный прогресс.
-        if (position <= 0 && !_hasEnded)
-            return;
-
         var now = Environment.TickCount64;
-        if (!force)
+        var plan = PlaybackCore.Call(new
         {
-            if (_lastProgressSaveAt > 0 && now - _lastProgressSaveAt < ProgressIntervalMs)
-                return;
-            if (position == _lastSavedPositionMs && duration == _lastSavedDurationMs)
-            {
-                _lastProgressSaveAt = now;
-                return;
-            }
-        }
-
+            op = "transport.progress", duration, force, ended = _hasEnded,
+            position = _isScrubbing ? (long)Math.Round(TimelineSlider.Value) : _positionMs,
+            elapsed = _lastProgressSaveAt > 0 ? now - _lastProgressSaveAt : ProgressIntervalMs,
+            saved = _lastSavedPositionMs, savedDuration = _lastSavedDurationMs,
+        });
+        if (!plan.GetProperty("due").GetBoolean())
+            return;
+        _lastProgressSaveAt = now;
+        if (!plan.GetProperty("save").GetBoolean())
+            return;
+        var position = plan.GetProperty("position").GetInt64();
         _lastSavedPositionMs = position;
         _lastSavedDurationMs = duration;
-        _lastProgressSaveAt = now;
 
         try
         {
@@ -1523,8 +1517,15 @@ public partial class PlayerWindow : UserControl
         if (latestTime >= 0)
         {
             var now = Environment.TickCount64;
-            if (now >= _seekUiHoldUntil || !_isPlaying)
-                _positionMs = _durationMs > 0 ? Math.Min(latestTime, _durationMs) : latestTime;
+            if (_pendingApplySeekMs.HasValue || _pendingSeekMs.HasValue)
+                return;
+            var plan = PlaybackCore.Call(new
+            {
+                op = "transport.progress", position = latestTime, duration = _durationMs,
+                pending = _positionMs, sinceSeek = now - _seekUiHoldUntil + SeekUiHoldMs,
+            });
+            if (!plan.GetProperty("hold").GetBoolean())
+                _positionMs = plan.GetProperty("position").GetInt64();
         }
     }
 
@@ -1537,68 +1538,43 @@ public partial class PlayerWindow : UserControl
         if (_closing)
             return;
 
-        if (_hasError)
+        var action = PlaybackCore.Call(new
+        {
+            op = "transport.toggle", failed = _hasError, ended = _hasEnded,
+            paused = _isPaused, playing = _isPlaying, pausePending = _wantPaused,
+            opening = _isOpening || _isBuffering,
+        }).GetProperty("action").GetString();
+        if (action == "retry")
         {
             _ = RetryPlaybackAsync();
             return;
         }
-
-        if (_hasEnded)
+        if (action == "replay")
         {
             _ = RestartPlaybackAsync(0);
             return;
         }
-
         var player = _player;
         if (player == null)
             return;
-
-        if (_isPaused)
+        if (action == "restart")
+        {
+            _ = RestartPlaybackAsync(_positionMs);
+            return;
+        }
+        if (action == "defer")
+        {
+            _wantPaused = !_wantPaused;
+        }
+        else
         {
             ApplyPendingSeekNow();
-            _wantPaused = false;
-            try
-            {
-                player.SetPause(false);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine("Resume failed: " + ex.Message);
-            }
-
-            ShowChrome();
-            RefreshUiState();
-            return;
+            _wantPaused = action == "pause";
+            try { player.SetPause(_wantPaused); }
+            catch (Exception ex) { Debug.WriteLine("Pause toggle failed: " + ex.Message); }
         }
-
-        if (_isPlaying)
-        {
-            ApplyPendingSeekNow();
-            _wantPaused = !_wantPaused;
-            try
-            {
-                player.SetPause(_wantPaused);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine("Pause toggle failed: " + ex.Message);
-            }
-
-            ShowChrome();
-            RefreshUiState();
-            return;
-        }
-
-        if (_isOpening || _isBuffering)
-        {
-            // Пауза до готовности потока: применится в HandlePlaying.
-            _wantPaused = !_wantPaused;
-            ShowChrome();
-            RefreshUiState();
-            return;
-        }
-
-        _ = RestartPlaybackAsync(_positionMs);
+        ShowChrome();
+        RefreshUiState();
     }
 
     private void ApplySeek(long targetMs, bool defer = false)
@@ -1606,7 +1582,8 @@ public partial class PlayerWindow : UserControl
         if (_closing || _hasError || _hasEnded)
             return;
 
-        targetMs = _durationMs > 0 ? Math.Clamp(targetMs, 0L, _durationMs) : Math.Max(0, targetMs);
+        targetMs = PlaybackCore.Call(new { op = "transport.seek", position = targetMs, duration = _durationMs })
+            .GetProperty("target").GetInt64();
 
         _pendingResumeMs = 0;
         _positionMs = targetMs;
@@ -1701,22 +1678,14 @@ public partial class PlayerWindow : UserControl
             return;
 
         var now = Environment.TickCount64;
-        long baseTarget;
-        if (_seekTargetValid && _lastSeekTick > 0 && now - _lastSeekTick <= SeekAccumulationWindowMs)
+        var plan = PlaybackCore.Call(new
         {
-            baseTarget = _seekTargetMs;
-            _seekAccumMs += deltaMs;
-        }
-        else
-        {
-            baseTarget = _isScrubbing
-                ? (long)Math.Round(TimelineSlider.Value)
-                : (_durationMs > 0 ? Math.Clamp(_positionMs, 0L, _durationMs) : Math.Max(0, _positionMs));
-            _seekAccumMs = deltaMs;
-        }
-
-        var upper = _durationMs > 0 ? _durationMs : long.MaxValue;
-        var target = Math.Clamp(baseTarget + deltaMs, 0L, upper);
+            op = "transport.seek", position = _isScrubbing ? (long)Math.Round(TimelineSlider.Value) : _positionMs,
+            duration = _durationMs, delta = deltaMs, previous = _seekTargetMs, accumulated = _seekAccumMs,
+            elapsed = _seekTargetValid && _lastSeekTick > 0 ? now - _lastSeekTick : -1,
+        });
+        var target = plan.GetProperty("target").GetInt64();
+        _seekAccumMs = plan.GetProperty("accumulated").GetInt64();
         _seekTargetMs = target;
         _seekTargetValid = true;
         _lastSeekTick = now;
@@ -1933,7 +1902,7 @@ public partial class PlayerWindow : UserControl
             return;
         }
 
-        var audio = PlayerTrackPreference.BuildAudioOptions(audioDescriptions, mediaTracks, _source.Studio);
+        var audio = PlayerTrackPreference.BuildAudioOptions(audioDescriptions, mediaTracks, _source.Studio, _source.Track);
         var subtitles = PlayerTrackPreference.BuildSubtitleOptions(subtitleDescriptions, mediaTracks, _source.Studio);
 
         if (!OptionsEqual(_audioOptions, audio))
@@ -1957,7 +1926,7 @@ public partial class PlayerWindow : UserControl
 
             if (!_audioChosenByUser)
             {
-                var wanted = PlayerTrackPreference.PickAudio(_audioOptions);
+                var wanted = PlayerTrackPreference.Preferred(_audioOptions);
                 if (wanted != null)
                 {
                     if (currentAudio == wanted.Id)
@@ -1990,7 +1959,7 @@ public partial class PlayerWindow : UserControl
             {
                 // Русские субтитры — если есть. Если русской дорожки нет,
                 // выключаем субтитры, даже если VLC выбрал английские по умолчанию.
-                var wanted = PlayerTrackPreference.PickSubtitle(_subtitleOptions);
+                var wanted = PlayerTrackPreference.Preferred(_subtitleOptions);
                 var targetSubtitle = wanted?.Id ?? -1;
                 if (currentSubtitle == targetSubtitle)
                 {
@@ -2057,7 +2026,7 @@ public partial class PlayerWindow : UserControl
 
         for (var i = 0; i < left.Count; i++)
         {
-            if (left[i].Id != right[i].Id || left[i].Label != right[i].Label)
+            if (left[i] != right[i])
                 return false;
         }
 
@@ -2205,7 +2174,7 @@ public partial class PlayerWindow : UserControl
 
             SyncPositionForSave();
             SaveProgress(force: true);
-            var resume = Math.Max(_positionMs, _pendingResumeMs);
+            var resume = RecoveryPosition();
             var previous = _rewind;
             _rewind = next;
             next = null;
@@ -2372,7 +2341,7 @@ public partial class PlayerWindow : UserControl
 
         if (subtitle)
         {
-            list.Children.Add(CreateMenuItem(new PlayerTrackOption(-1, "Выключены", 0, false, false), selectedId < 0, subtitle: true));
+            list.Children.Add(CreateMenuItem(new PlayerTrackOption(-1, "Выключены"), selectedId < 0, subtitle: true));
         }
 
         foreach (var option in options)
@@ -2459,20 +2428,24 @@ public partial class PlayerWindow : UserControl
         if (_closing)
             return;
 
-        _audioChosenByUser = true;
-        var player = _player;
-        if (player != null)
+        var option = _audioOptions.FirstOrDefault(o => o.Id == id);
+        if (_player is not { } player || option == null)
+            return;
+        try
         {
-            try
-            {
-                player.SetAudioTrack(id);
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine("Select audio track failed: " + ex.Message);
-            }
+            if (!player.SetAudioTrack(id))
+                return;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Select audio track failed: " + ex.Message);
+            return;
         }
 
+        _audioChosenByUser = true;
+        _source = _source with { Track = new SavedAudio(id, option.Label) };
+        LastPlayedSource = _source;
+        SaveProgress(force: true);
         _currentAudioTrackId = id;
         UpdateTrackUi(_currentAudioTrackId, _currentSubtitleTrackId);
         CloseMenusProgrammatically(returnFocus: true);

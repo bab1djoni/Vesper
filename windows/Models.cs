@@ -49,6 +49,8 @@ internal sealed record VideoSource(VideoRequest Request, string Provider, string
         : Math.Abs(DurationSeconds - Request.Minutes * 60L) > Math.Max(900L, Request.Minutes * 12L) ? 2 : 0;
 }
 
+internal sealed record SavedAudio(int Id, string Label);
+
 /// <summary>Вариант онлайн-воспроизведения (озвучка, качество, плеер).</summary>
 public sealed record StreamOption(
     string Label,
@@ -57,6 +59,7 @@ public sealed record StreamOption(
     string Studio = "")
 {
     internal VideoSource? Source { get; init; }
+    internal SavedAudio? Track { get; init; }
     internal string? AnimeProvider { get; init; }
     internal string? AniDubMaster { get; init; }
     internal string? Preference => Source is null ? null : $"{Source.Provider}|{Height}|{Studio}";

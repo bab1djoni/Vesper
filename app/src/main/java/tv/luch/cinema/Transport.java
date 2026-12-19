@@ -152,18 +152,20 @@ final class Transport {
         return false;
     }
     void toggle(){
-        setPlaying(!playing());
+        boolean active=playing();
+        String action=PlaybackCore.call("transport.toggle","playing",active,"paused",!active).optString("action");
+        setPlaying("play".equals(action));
         a.record(false);show();
     }
     void jump(int sign,int repeats){
         if(web==null?!player.isCurrentMediaItemSeekable():web.duration<=0)return;
-        if(repeats>0&&repeats%3!=0)return;
-        long ms=sign*(repeats>=15?30000L:10000L);
-        long end=duration();
-        if(target<0)origin=position();
-        long next=Math.max(0,position()+ms);
-        target=end>0?Math.min(next,Math.max(0,end-500)):next;
-        PlaybackRail.feedback(seek,target-origin,false);
+        long current=position();
+        if(target<0)origin=current;
+        var plan=PlaybackCore.call("transport.seek","position",current,"duration",duration(),
+            "origin",origin,"delta",sign,"repeat",repeats);
+        if(!plan.optBoolean("accepted"))return;
+        target=plan.optLong("target");
+        PlaybackRail.feedback(seek,plan.optLong("accumulated"),false);
         panel.removeCallbacks(commit);
         panel.postDelayed(commit,300);
         update();show();
@@ -174,7 +176,7 @@ final class Transport {
         long to=target;
         target=-1;
         if(to!=origin){
-            if(web!=null)web.seek(to);else player.seekTo(to);
+            if(web!=null)web.seek(to);else a.seekTo(to);
         }
         update();
     }
@@ -297,16 +299,12 @@ final class Transport {
             TrackSelectionOverride override=params.overrides.get(g.getMediaTrackGroup());
             for(int i=0;i<g.length&&ordinal<48;i++){
                 if(!available(g,i))continue;
-                int idx=i;Format fmt=g.getTrackFormat(idx);ordinal++;
+                int idx=i;Format fmt=g.getTrackFormat(idx);int number=++ordinal;
                 String title=trackTitle(fmt,type,ordinal);
                 if(type==C.TRACK_TYPE_AUDIO&&a.russianAudioOnly()&&supported>1)title=ordinal+". "+title;
                 boolean selected=video?override!=null&&override.trackIndices.contains(idx):g.isTrackSelected(idx);
                 option(title,selected,()->{
-                    if(type==C.TRACK_TYPE_AUDIO&&a.russianAudioOnly()&&AnimeCatalog.owns(a.app.byId.get(a.film))){
-                        String label=fmt.label==null?"":fmt.label;
-                        if(label.length()>72||label.contains("://")||label.contains("magnet:"))label="";
-                        a.getIntent().putExtra("studio",label);
-                    }
+                    if(type==C.TRACK_TYPE_AUDIO&&a.russianAudioOnly())a.rememberAudio(fmt.label,number);
                     player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                       .setTrackTypeDisabled(type,false).setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(),idx)).build());
                 });

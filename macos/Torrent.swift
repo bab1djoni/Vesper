@@ -30,10 +30,10 @@ final class EngineProcess {
     let process = Process()
     let input = Pipe()
     let output = Pipe()
-    init() throws {
+    init(directory: URL? = nil) throws {
         guard let helper = Bundle.main.url(forAuxiliaryExecutable:"vesper-engine") else { throw URLError(.fileDoesNotExist) }
         process.executableURL = helper
-        let folder = AppPaths.current.data
+        let folder = directory ?? AppPaths.current.data
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         process.currentDirectoryURL = folder
         process.standardInput = input
@@ -152,6 +152,13 @@ final class EngineProcess {
                     if let release, let url = result.url, url.scheme == "http", url.host == "127.0.0.1", url.port != nil {
                         status = ""
                         var current = mark
+                        if case let .torrent(id, previous?, _, _) = mark.source,
+                           id == release.id, let selectedIndex {
+                            let plan = PlaybackCore.call("library.torrentPosition", [
+                                "saved":previous, "selected":selectedIndex, "position":mark.seconds
+                            ])
+                            current.seconds = plan["position"] as? Double ?? 0
+                        }
                         current.source = .torrent(release:release.id,file:selectedIndex)
                         ready?(Playback(mark:current,url:url,engine:p))
                         return

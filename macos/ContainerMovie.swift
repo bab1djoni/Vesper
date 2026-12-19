@@ -7,6 +7,7 @@ struct ContainerMovie: NSViewRepresentable {
     let start: Double
     let control: Transport
     let studio: String?
+    var track: SavedAudio?
 
     @MainActor final class Coordinator {
         var player: VLCMediaPlayer?
@@ -15,7 +16,7 @@ struct ContainerMovie: NSViewRepresentable {
         var tracks = 0
 
         func attach(_ view: VLCVideoView, media: URL, start: Double, control: Transport,
-                    studio: String?, silent: Bool = false) {
+                    studio: String?, track: SavedAudio? = nil, silent: Bool = false) {
             let options = ["--no-video-title-show", "--no-osd", "--no-snapshot-preview",
                            "--no-sub-autodetect-file", "--audio-language=rus,ru", "--sub-language=rus,ru"]
                 + (silent ? ["--aout=dummy"] : [])
@@ -54,14 +55,14 @@ struct ContainerMovie: NSViewRepresentable {
                         continue
                     }
                     guard self.started else { continue }
-                    self.updateTracks(player, control, studio)
+                    self.updateTracks(player, control, studio, track)
                     let time = max(0, Double(player.time.intValue) / 1000)
                     control.tick(time, length, time, state == .paused, state == .buffering && !player.isPlaying)
                 }
             }
         }
 
-        func updateTracks(_ player: VLCMediaPlayer, _ control: Transport, _ studio: String?) {
+        func updateTracks(_ player: VLCMediaPlayer, _ control: Transport, _ studio: String?, _ track: SavedAudio?) {
             func choices(_ ids: [Any], _ names: [Any]) -> [AudioChoice] {
                 zip(ids, names).compactMap { key, title in
                     guard let id = (key as? NSNumber)?.intValue, id >= 0, let text = title as? String else { return nil }
@@ -78,7 +79,8 @@ struct ContainerMovie: NSViewRepresentable {
                 tracks = count
                 control.audio = choices(player.audioTrackIndexes, player.audioTrackNames)
                 control.captions = choices(player.videoSubTitlesIndexes, player.videoSubTitlesNames)
-                if first, let preferred = AudioChoice.preferred(control.audio, studio) {
+                if first || (track != nil && control.chosenAudio == nil),
+                   let preferred = AudioChoice.preferred(control.audio, studio, saved:track) {
                     player.currentAudioTrackIndex = Int32(preferred.id)
                 }
                 if firstCaption, !control.captions.isEmpty {
@@ -101,7 +103,7 @@ struct ContainerMovie: NSViewRepresentable {
     func makeNSView(context: Context) -> VLCVideoView {
         let view = VLCVideoView(frame: .zero)
         view.backColor = .black
-        context.coordinator.attach(view, media: url, start: start, control: control, studio: studio)
+        context.coordinator.attach(view, media: url, start: start, control: control, studio: studio, track: track)
         return view
     }
     func updateNSView(_ view: VLCVideoView, context: Context) {}

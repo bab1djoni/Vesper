@@ -22,13 +22,25 @@ import Foundation
         // Old marks were encoded without a source key.
         let legacy = Library(file:file)
         precondition(legacy.history.first?.seconds == 10 && legacy.history.first?.source == nil)
-        first.source = .provider(name:"source",voice:"Озвучка",height:720)
+        let oldProvider = Data(#"{"provider":{"name":"source","voice":"Озвучка","height":720}}"#.utf8)
+        let previous = try JSONDecoder().decode(WatchSource.self, from:oldProvider)
+        precondition(previous == .provider(name:"source",voice:"Озвучка",height:720))
+        first.source = .provider(name:"source",voice:"Озвучка",height:720,key:"123")
+        precondition(legacy.history.first?.providerTrack == nil)
+        first.providerTrack = SavedAudio(id:0,label:"Английский")
         first.seconds = 43
         library.record(first)
         let second = Mark(film:film,season:2,episode:1,seconds:80,duration:200,source:.site(voice:"Студия · 32 HLS",quality:"720p"))
         library.record(second)
         let reopened = Library(file:file)
         precondition(reopened.contains(film) && reopened.history.count == 2)
+        let direct = reopened.history[1]
+        precondition(direct.providerAudio(for:first.source) == first.providerTrack)
+        precondition(direct.providerAudio(for:.provider(name:"source",voice:"Озвучка",height:1080,key:"123")) == first.providerTrack)
+        precondition(direct.providerAudio(for:.provider(name:"other",voice:"Озвучка",height:720,key:"123")) == nil)
+        precondition(direct.providerAudio(for:.provider(name:"source",voice:"Другая",height:720,key:"123")) == nil)
+        precondition(direct.providerAudio(for:.provider(name:"source",voice:"Озвучка",height:720,key:"456")) == nil)
+        precondition(direct.providerAudio(for:previous) == nil)
         precondition(reopened.watching.map(\.resume) == [80])
         precondition(reopened.watching.first?.continuation == second.source)
         precondition(reopened.history.map { $0.continuation?.tab } == [1,0])
@@ -36,14 +48,30 @@ import Foundation
         let oldTorrent = Data(#"{"torrent":{"release":"release","file":3}}"#.utf8)
         let decoded = try JSONDecoder().decode(WatchSource.self,from:oldTorrent)
         precondition(decoded == .torrent(release:"release",file:3))
-        torrent.source = .torrent(release:"release",file:3,voice:"Русский")
+        let manual = SavedAudio(id:4,label:"Оригинал")
+        torrent.source = .torrent(release:"release",file:3,voice:"Русский",track:manual)
         reopened.record(torrent)
         let again = Library(file:file)
         precondition(again.history.count == 2 && again.watching.first?.continuation == torrent.source)
+        let savedSource = again.watching.first?.continuation
+        precondition(savedSource?.audio(for:"release",file:3)?.track == manual)
+        precondition(savedSource?.audio(for:"release",file:2) == nil)
+        precondition(savedSource?.audio(for:"other",file:3) == nil)
         precondition(again.history.last?.source == first.source && again.watching.first?.continuation?.tab == 2)
+        // An invalid update must not discard the last known source.
+        var invalidMark = torrent
+        invalidMark.seconds = .nan
+        reopened.record(invalidMark)
+        precondition(reopened.watching.first?.continuation == torrent.source)
+        var finished = torrent
+        finished.seconds = 194
+        reopened.record(finished)
+        precondition(reopened.watching.isEmpty && reopened.history.first?.continuation == nil)
+        precondition(Library(file:file).watching.isEmpty)
         reopened.forget(second)
         precondition(reopened.watching.map(\.resume) == [43])
         first.seconds = 89
+        precondition(first.providerAudio(for:first.source) == nil)
         reopened.record(first)
         precondition(reopened.watching.isEmpty && reopened.history.first?.finished == true)
         precondition(reopened.history.first?.continuation == nil)

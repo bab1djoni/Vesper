@@ -1,0 +1,16 @@
+<Project>
+  <Target Name="PrepareCatalogEngine" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <EngineRoot>$(MSBuildThisFileDirectory)../engine/torrent</EngineRoot>
+      <EngineExtension Condition="'$(OS)' == 'Windows_NT'">.exe</EngineExtension>
+      <EngineTarget>$(CARGO_TARGET_DIR)</EngineTarget>
+      <EngineTarget Condition="'$(EngineTarget)' == ''">$(EngineRoot)/target</EngineTarget>
+      <EngineBinary>$(VESPER_TEST_ENGINE)</EngineBinary>
+      <EngineBinary Condition="'$(EngineBinary)' == ''">$(EngineTarget)/debug/vesper-engine$(EngineExtension)</EngineBinary>
+    </PropertyGroup>
+    <Exec Condition="'$(VESPER_TEST_ENGINE)' == ''"
+          Command="cargo build --locked --bin vesper-engine --manifest-path &quot;$(EngineRoot)/Cargo.toml&quot;" />
+    <Copy SourceFiles="$(EngineBinary)" DestinationFiles="$(TargetDir)vesper-engine$(EngineExtension)" />
+  </Target>
+
+</Project>

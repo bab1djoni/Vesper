@@ -62,17 +62,20 @@ public class FilmTest {
         filter.start=2020;assertEquals("2020",filter.years());
         filter.start=0;assertEquals("до 2020 включительно",filter.years());
     }
+    private static boolean accepts(Film.Filter q,Film f,boolean watched,boolean available)throws JSONException{
+        return !CatalogCore.filter(Collections.singletonList(f),q,0,false,x->watched,x->available).isEmpty();
+    }
     @Test public void filterBoundaries()throws Exception{
         Film f=sample();Film.Filter q=new Film.Filter();
         q.start=2009;q.end=2009;q.rating=8;q.include.add("Фэнтези");q.yes.add("США");
-        assertTrue(q.test(f,false,true));q.no.add("Япония");assertFalse(q.test(f,false,true));
-        q.no.clear();q.start=2010;assertFalse(q.test(f,false,true));q.start=0;
-        q.exclude.add("Мультфильм");assertFalse(q.test(f,false,true));
-        q.exclude.clear();q.rating=9;assertFalse(q.test(f,false,true));
+        assertTrue(accepts(q,f,false,true));q.no.add("Япония");assertFalse(accepts(q,f,false,true));
+        q.no.clear();q.start=2010;assertFalse(accepts(q,f,false,true));q.start=0;
+        q.exclude.add("Мультфильм");assertFalse(accepts(q,f,false,true));
+        q.exclude.clear();q.rating=9;assertFalse(accepts(q,f,false,true));
     }
     @Test public void libraryFilters()throws Exception{
         Film f=sample();Film.Filter q=new Film.Filter();q.ready=true;q.fresh=true;
-        assertTrue(q.test(f,false,true));assertFalse(q.test(f,true,true));assertFalse(q.test(f,false,false));
+        assertTrue(accepts(q,f,false,true));assertFalse(accepts(q,f,true,true));assertFalse(accepts(q,f,false,false));
     }
     @Test public void streamOrder(){
         Source p=new Source("https://example.com/film.mp4","1080p",1080,0);

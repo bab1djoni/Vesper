@@ -14,6 +14,17 @@ import java.util.Collections;
 final class HomeCheck {
     final Instrumentation test;
     HomeCheck(Instrumentation test){this.test=test;}
+    private interface Ready { boolean check(); }
+    private void awaitCatalog(Ready condition,String message){
+        boolean[] ready={false};
+        long deadline=SystemClock.elapsedRealtime()+12000;
+        while(SystemClock.elapsedRealtime()<deadline){
+            test.runOnMainSync(()->ready[0]=condition.check());
+            if(ready[0])return;
+            SystemClock.sleep(25);
+        }
+        throw new AssertionError(message);
+    }
     private String focused(Main m){
         return m.getCurrentFocus() instanceof TextView text?text.getText().toString():"";
     }
@@ -85,7 +96,16 @@ final class HomeCheck {
                 app.remember(movie);
                 app.webPlayed(movie.id,36000L,600000L,false);
                 String pick="abcdefghijklmnopqrstuv";
-                app.streamed(movie.id,movie.id,pick,85000L,601000L,false);
+                String version=movie.id+":"+pick;
+                String file="3|500000|movie.mkv";
+                app.saveStream(movie.id,movie.id,pick,601000L,
+                    PlaybackLibrary.torrentCheckpoint(true,false,true,65000,85000,false,file,"Студия",2));
+                app.saveStream(movie.id,movie.id,pick,601000L,
+                    PlaybackLibrary.torrentCheckpoint(false,false,true,0,-1,false,"4|123|other.mkv","Другая",1));
+                if(!file.equals(app.streamsHistory.getString("torrentFile:"+version,""))
+                    ||!"Студия".equals(app.streamsHistory.getString("studio:"+version,""))
+                    ||app.streamsHistory.getInt("track:"+version,0)!=2)
+                    throw new AssertionError("Failed playback replaced the previous torrent bookmark");
                 m.detailActions(detail,movie);
                 if(!"remote".equals(app.route(movie))||app.resumePos(movie)!=85000L||app.streamPos(movie.id,pick+"2")!=0||
                     !((TextView)detail.list.getChildAt(0)).getText().toString().startsWith("Продолжить"))
@@ -94,7 +114,9 @@ final class HomeCheck {
                 if(!app.fromSite(movie)||app.resumePos(movie)!=40000L||app.streamPos(movie.id,pick)!=85000L)
                     throw new AssertionError("Lost history switching back to Кино");
                 app.resetHistory(movie);
-                if(app.streamPos(movie.id,pick)!=0)throw new AssertionError("Remote progress survived reset");
+                if(app.streamPos(movie.id,pick)!=0||app.streamsHistory.contains("torrentFile:"+version)
+                    ||app.streamsHistory.contains("track:"+version)||app.streamsHistory.contains("studio:"+version))
+                    throw new AssertionError("Remote progress survived reset");
                 app.byId.remove(movie.id);
                 m.pop();
             }catch(Throwable e){fail[0]=e.toString();}
@@ -118,13 +140,13 @@ final class HomeCheck {
                 // Reset the server-side rating before closing. The next check is local only.
                 m.pop();m.filter.rating=0;m.pop();
                 m.filter.start=2200;m.showGrid(0);
-                if(m.visible!=0||m.toolbar.findViewWithTag("more")==null)throw new AssertionError("Empty catalog");
-                m.failed[Main.MOVIE]=true;m.showGrid(-2);
-                if(!"Повторить".contentEquals(((TextView)m.toolbar.findViewWithTag("more")).getText()))
-                    throw new AssertionError("Retry missing");
             }catch(Throwable e){fail[0]=e.toString();}
         });
         if(fail[0]!=null)throw new AssertionError(fail[0]);
+        awaitCatalog(()->m.visible==0&&m.toolbar.findViewWithTag("more")!=null,"Empty catalog");
+        test.runOnMainSync(()->{m.failed[Main.MOVIE]=true;m.showGrid(-2);});
+        awaitCatalog(()->m.toolbar.findViewWithTag("more") instanceof TextView text
+            &&"Повторить".contentEquals(text.getText()),"Retry missing");
     }
     String run()throws Exception{
         test.runOnMainSync(()->{});
@@ -152,7 +174,7 @@ final class HomeCheck {
         });
         Main m=(Main)test.startActivitySync(new Intent(app,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
-            test.waitForIdleSync();
+            awaitCatalog(()->!m.busy[Main.MOVIE],"Empty catalog timeout");
             boolean[] ok=new boolean[4];
             test.runOnMainSync(()->{
                 m.row(true);
@@ -163,7 +185,7 @@ final class HomeCheck {
                 m.primary.performClick();
             });
             if(!ok[0])throw new AssertionError("Unexpected content on empty home");
-            test.waitForIdleSync();
+            awaitCatalog(()->!m.busy[Main.MOVIE],"Catalog retry timeout");
             test.runOnMainSync(()->ok[0]=m.shelves.size()==1&&m.featured==page.get(0)
                 &&m.shelves.get(0).equals(page)&&m.movies.equals(page)&&m.primary.hasFocus());
             if(!ok[0])throw new AssertionError("Catalog retry or first movie");
@@ -233,7 +255,7 @@ final class HomeCheck {
                 m.moveGrid(10,22);
                 ok[3]=m.busy[Main.MOVIE];
             });
-            test.waitForIdleSync();
+            awaitCatalog(()->m.offset[Main.MOVIE]==2&&!m.results.isEmpty()&&m.results.get(0)==next,"Sorted prefetch timeout");
             test.runOnMainSync(()->{
                 ok[3]&=!m.anime&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
                         m.getCurrentFocus() instanceof Main.Cover c&&c.film.id.equals(selected[0]);

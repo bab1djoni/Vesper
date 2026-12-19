@@ -16,7 +16,9 @@ struct Overview:View {
     @State var expanded=false
     @State var initialized=false
     @State var waiting=false
-    @State var search=true
+    enum SourceSearch { case searching, complete, failed }
+    @State var sourceSearch = SourceSearch.searching
+    var search:Bool {sourceSearch == .searching}
     @State var loading=true
     @State var refresh=0
     @State var tab=0
@@ -185,6 +187,14 @@ struct Overview:View {
             }.padding(17).frame(maxWidth:.infinity,alignment:.leading).background(Color.panel,in:.rect(cornerRadius:15))
         }
     }
+    var emptySourcesMessage:String {
+        switch sourceSearch {
+        case .searching: return "Проверяем источники…"
+        case .failed: return "Не удалось проверить источники. Обновите список."
+        case .complete:
+            return origin.isEmpty ? "Не нашли видео. Попробуйте другой способ просмотра." : "У этой студии нет доступной версии. Выберите другую или обновите список."
+        }
+    }
     @ViewBuilder var online:some View {
         HStack {
             Text(film.anime ? "Студия озвучки":"Источники видео").font(.headline)
@@ -199,7 +209,7 @@ struct Overview:View {
             }
         }
         if sources.isEmpty {
-            Text(search ? "Проверяем источники…" : origin.isEmpty ? "Не нашли видео. Попробуйте другой способ просмотра." : "У этой студии нет доступной версии. Выберите другую или обновите список.").foregroundStyle(Color.muted)
+            Text(emptySourcesMessage).foregroundStyle(Color.muted)
         } else {
             let voices=Set(sources.map(\.studio)).sorted()
             if !film.anime && voices.count>1 {scrollChips([""]+voices,current:voice,all:"Все озвучки"){voice=$0;height=0}}
@@ -310,18 +320,21 @@ struct Overview:View {
         let saved = mark.continuation
         if tab == 2 {
             scrollRequest = "sources"
-            guard case let .torrent(id, file, track) = saved else { waiting = false; return }
+            guard case let .torrent(id, _, _, _) = saved else { waiting = false; return }
             if torrents.busy { waiting = torrents.list.isEmpty; return }
             waiting = false
-            guard let release = torrents.list.first(where: { $0.id == id }) else {
+            let i = PlaybackCore.call("selection.release", [
+                "id": id, "rows": torrents.list.map { ["id":$0.id] }
+            ])["index"] as? Int ?? -1
+            guard torrents.list.indices.contains(i) else {
                 notice = "Прошлая раздача недоступна. Выберите другую."
                 return
             }
-            begin(release, false, resumeFile:file, resumeTrack:track)
+            begin(torrents.list[i], false, resume:saved)
             return
         }
         if tab == 0 {
-            if let saved, case let .provider(name, _, _) = saved,
+            if let saved, case let .provider(name, _, _, _) = saved,
                voice.isEmpty && height == 0 && (origin.isEmpty || origin == (Stream.names[name] ?? name.clean)) {
                 if let stream = Stream.resume(saved, in:streams, complete:!search) {
                     choose(stream)
@@ -350,15 +363,22 @@ struct Overview:View {
             start(Playback(mark:mark,url:row.url,streams:streams))
         }
     }
-    func begin(_ release:Release,_ save:Bool, resumeFile:Int? = nil, resumeTrack:String? = nil) {
+    func begin(_ release:Release,_ save:Bool, resume:WatchSource? = nil) {
         waiting=false;notice=""
         let chosen=mark
-        let preferred = torrentStudio.isEmpty ? (resumeTrack ?? release.studios?.first) : torrentStudio
+        var resumeFile:Int?
+        if case let .torrent(_, file, _, _) = resume { resumeFile = file }
+        let selected = torrentStudio
         torrents.run(chosen,release:release,download:save,resumeFile:resumeFile){p in
             if save {downloads.save(chosen,url:p.url,key:release.id,folder:library.folder,engine:p.engine);downloadsOpen()}
             else if tab==2 && chosen.id==mark.id {
                 var movie = p
-                movie.studio = preferred
+                movie.studio = selected.isEmpty ? release.studios?.first : selected
+                if selected.isEmpty, case let .torrent(id, file, _, _) = p.mark.source,
+                   let previous = resume?.audio(for:id, file:file) {
+                    movie.studio = previous.voice ?? movie.studio
+                    movie.track = previous.track
+                }
                 start(movie)
             }
         }
@@ -397,10 +417,11 @@ struct Overview:View {
         resolvedEpisode = mark.id
         if playback != nil {waiting=false}
         if pendingMark != mark.id {pending=nil}
-        streams=[];search=true;notice="";height=0;voice="";allVariants=false
+        streams=[];sourceSearch = .searching;notice="";height=0;voice="";allVariants=false
         findTorrents(usePrepared:refresh==0)
         let current=mark
         if waiting && tab==2 && !torrents.busy {quick()}
+        var outcome = SourceSearch.complete
         if refresh==0, let warm=SourcePreview.take(current) {
             append(warm,current)
         } else {
@@ -408,10 +429,12 @@ struct Overview:View {
                 _=try await Lookup(op:"sources",film:film.record,season:season,episode:episode).run {result in
                     await append(result.sources ?? [],current)
                 }
-            } catch { if Task.isCancelled{return} }
+            } catch {
+                if streams.isEmpty {outcome = .failed}
+            }
         }
-        guard !Task.isCancelled else{return}
-        search=false
+        guard !Task.isCancelled, mark.id==current.id else{return}
+        sourceSearch = outcome
         if !film.anime && sources.isEmpty {origin=""}
         if let request=pending {
             pending=nil

@@ -5,14 +5,21 @@ struct Stream: Codable, Identifiable, Hashable {
     let height: Int
     let url: URL
     var note:String?
-    var watchSource: WatchSource { .provider(name:provider,voice:voice,height:height) }
+    var watchSource: WatchSource {
+        .provider(name:provider, voice:voice, height:height, key:key == provider ? nil : key)
+    }
 
     static func resume(_ source: WatchSource, in rows: [Stream], complete: Bool) -> Stream? {
-        guard case let .provider(name, voice, height) = source else { return nil }
-        if let match = rows.first(where: { $0.watchSource == source }) { return match }
-        guard complete else { return nil }
-        return rows.filter { $0.provider == name && $0.voice == voice }
-            .min { abs($0.height - height) < abs($1.height - height) }
+        guard case let .provider(name, voice, height, key) = source else { return nil }
+        let candidates: [[String:Any]] = rows.map {
+            ["provider":$0.provider, "voice":$0.voice, "height":$0.height, "key":$0.key]
+        }
+        var saved: [String:Any] = ["provider":name, "voice":voice, "height":height]
+        saved["key"] = key
+        let i = PlaybackCore.call("selection.resume", [
+            "saved":saved, "rows":candidates, "complete":complete
+        ])["index"] as? Int ?? -1
+        return rows.indices.contains(i) ? rows[i] : nil
     }
     var id: String { [provider,voice,key,String(height)].joined(separator:"|") }
     var studio: String {
@@ -21,43 +28,10 @@ struct Stream: Codable, Identifiable, Hashable {
     }
     var origin: String { Self.names[provider] ?? provider.clean }
     var tier:Int {
-        switch height {
-        case 1800...:2160
-        case 1260...:1440
-        case 900...:1080
-        case 600...:720
-        case 420...:480
-        case 300...:360
-        case 200...:240
-        case 1...:144
-        default:0
-        }
+        PlaybackCore.call("selection.tier", ["height":height])["height"] as? Int ?? 0
     }
     var quality: String { height > 0 ? String(height)+"p" : "Авто" }
     static let names = ["aniliberty":"AniLiberty","animevost":"AnimeVost","tsm":"TSM","animedia":"AniMedia","sameband":"Студийная Банда","anidub":"AniDUB"]
-}
-struct Criteria: Codable, Hashable {
-    var start = 0, end = 0, rating = 0, sort = 0
-    var fresh = false
-    var include:[String] = [], exclude:[String] = [], yes:[String] = [], no:[String] = []
-    var count:Int { include.count + exclude.count + yes.count + no.count + [start>0 || end>0,rating>0,fresh,sort>0].filter{$0}.count }
-    func apply(_ list:[Film],watched:Set<String>) -> [Film] {
-        if count==0 {return list}
-        let filtered = list.filter { f in
-            (!fresh || !watched.contains(f.id)) && f.numericRating >= Double(rating)
-                && f.year >= start && (end == 0 || f.year > 0 && f.year <= end)
-                && (include.isEmpty || f.categories.contains(where:include.contains))
-                && !f.categories.contains(where:exclude.contains)
-                && (yes.isEmpty || f.countries.contains(where:yes.contains))
-                && !f.countries.contains(where:no.contains)
-        }
-        switch sort {
-        case 1:return filtered.sorted{$0.year > $1.year}
-        case 2:return filtered.sorted{$0.numericRating > $1.numericRating}
-        case 3:return filtered.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending}
-        default:return filtered
-        }
-    }
 }
 struct Lookup: Encodable {
     let op:String
@@ -67,8 +41,6 @@ struct Lookup: Encodable {
     var query:String?
     var page=1
     var filter:Criteria?
-    var url:URL?
-    var file:String?
     var refresh=false
     struct Result:Decodable {
         var items:[FilmInfo]?
@@ -77,11 +49,9 @@ struct Lookup: Encodable {
         var images:[URL]?
         var sources:[Stream]?
         var path:String?
-        var bytes:Int64?
-        var done:Bool?
         var error:String?
     }
-    func run(directory:URL? = nil, update:(@Sendable (Result) async -> Void)? = nil) async throws -> Result {
+    func run(update:(@Sendable (Result) async -> Void)? = nil) async throws -> Result {
         let p=Process(), input=Pipe(), output=Pipe()
         let root=AppPaths.current.data
         let cache=AppPaths.current.cache
@@ -92,8 +62,8 @@ struct Lookup: Encodable {
         p.standardInput=input
         p.standardOutput=output
         p.standardError=FileHandle.nullDevice
-        p.currentDirectoryURL=directory ?? root
-        p.environment=["TMPDIR":(directory ?? root).path,"HOME":root.path,"VESPER_CATALOG_CACHE":cache.path,"LANG":"ru_RU.UTF-8"]
+        p.currentDirectoryURL=root
+        p.environment=["TMPDIR":root.path,"HOME":root.path,"VESPER_CATALOG_CACHE":cache.path,"LANG":"ru_RU.UTF-8"]
         let data=try JSONEncoder().encode(self)+Data([10])
         try Task.checkCancellation()
         try p.run()

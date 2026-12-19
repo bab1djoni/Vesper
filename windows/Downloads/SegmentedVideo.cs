@@ -1,5 +1,3 @@
-using System.Net;
-
 namespace Vesper;
 
 /// <summary>
@@ -7,22 +5,14 @@ namespace Vesper;
 /// Handles single-rendition playlists, highest compatible muxed master variants,
 /// fragmented MP4 pass-through and MPEG-TS remuxing through the bundled LibVLC.
 /// </summary>
-internal static class SegmentedVideo
+internal static partial class SegmentedVideo
 {
     internal const int MaxPlaylistBytes = 1024 * 1024;
-    internal const int MaxSegments = 4096;
-    internal const int MaxVariants = 64;
     internal const long MaxTotalMediaBytes = 16L * 1024 * 1024 * 1024;
     internal const long MaxSegmentBytes = 512L * 1024 * 1024;
     internal const int MaxFragmentBytes = 128 * 1024 * 1024;
     internal const int MaxMapBytes = 32 * 1024 * 1024;
     private const int MediaTimeoutSeconds = 120;
-
-    /// <summary>Test seam for DNS lookups. Production leaves this null.</summary>
-    internal static Func<Uri, CancellationToken, Task<IPAddress[]>>? DnsOverride { get; set; }
-
-    /// <summary>Test seam for HTTP requests. Production leaves this null.</summary>
-    internal static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? HttpOverride { get; set; }
 
     internal static async Task SaveAsync(Uri source, string tempPath, IProgress<long>? bytes, CancellationToken ct,
         int preferredHeight = 0)
@@ -48,14 +38,21 @@ internal static class SegmentedVideo
             SegmentedHlsMedia media;
             if (root.IsMaster)
             {
-                List<SegmentedHlsVariant> compatible = root.Master!.CompatibleMuxed();
-                if (compatible.Count == 0)
-                    throw new SegmentedUnsupportedException("No compatible muxed HLS variant");
-                List<SegmentedHlsVariant> candidates = preferredHeight > 0
-                    ? compatible.Where(v => v.Height == preferredHeight).ToList()
-                    : compatible;
+                var variants = root.Master!.Variants;
+                var selection = PlaybackCore.Call(new
+                {
+                    op = "downloads.variants", height = preferredHeight,
+                    variants = variants.Select(v => new
+                    {
+                        width = v.Width, height = v.Height, bandwidth = v.Bandwidth,
+                        compatible = v.Muxed && v.CodecsCompatible
+                    })
+                });
+                var candidates = selection.GetProperty("order").EnumerateArray()
+                    .Select(index => variants[index.GetInt32()]).ToList();
                 if (candidates.Count == 0)
-                    throw new SegmentedUnsupportedException("Requested HLS quality is not available");
+                    throw new SegmentedUnsupportedException(preferredHeight > 0
+                        ? "Requested HLS quality is not available" : "No compatible muxed HLS variant");
                 SegmentedHlsMedia? chosen = null;
                 SegmentedUnsupportedException? lastUnsupported = null;
                 foreach (SegmentedHlsVariant variant in candidates)

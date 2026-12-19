@@ -21,8 +21,8 @@ internal readonly record struct PlayerSourceInfo(PlayerSourceKind Kind, string L
     public bool IsValid => Kind != PlayerSourceKind.Invalid;
 }
 
-/// <summary>Пункт меню дорожки с оценкой предпочтения.</summary>
-internal sealed record PlayerTrackOption(int Id, string Label, int Score, bool IsRussian, bool IsStudioMatch);
+/// <summary>Пункт меню дорожки с признаком автоматического выбора.</summary>
+internal sealed record PlayerTrackOption(int Id, string Label, bool Preferred = false);
 
 /// <summary>Разбор адреса источника, параметры LibVLC и форматирование времени.</summary>
 internal static class PlayerMedia
@@ -134,35 +134,13 @@ internal static class PlayerTrackPreference
 {
     private static readonly Dictionary<string, (string Pretty, string[] Markers)> Languages = BuildLanguages();
 
-    // Псевдонимы студий из TorrentStudio.Display: каноническое имя → варианты
-    // написания в метаданных дорожек. «Мир» сам по себе студией не считается.
-    private static readonly Dictionary<string, string[]> StudioAliases = new(StringComparer.Ordinal)
-    {
-        ["студиямир"] = new[]
-        {
-            "tsm", "тсм", "студиямир", "творческаястудиямир", "studiomir",
-            "tsmстудиямир", "студиямирtsm", "тсмстудиямир", "студиямиртсм",
-            "tsmstudiomir", "studiomirtsm", "творческаястудиямирtsm",
-        },
-        ["senu"] = new[]
-        {
-            "senu", "сену", "onibaku", "onibakugroup", "онибаку",
-            "senuonibaku", "onibakusenu", "senuонибаку", "онибакуsenu",
-            "сенуонибаку", "онибакусену", "senuonibakugroup", "onibakugroupsenu",
-        },
-        ["студийнаябанда"] = new[]
-        {
-            "bandstudio", "studioband", "студийнаябанда",
-        },
-    };
-
     public static List<PlayerTrackOption> BuildAudioOptions(
         IReadOnlyList<TrackDescription>? descriptions,
         IReadOnlyList<MediaTrack>? mediaTracks,
-        string? studio)
+        string? studio, SavedAudio? saved)
     {
         var tracks = mediaTracks?.Where(t => t.TrackType == TrackType.Audio).ToArray() ?? Array.Empty<MediaTrack>();
-        return BuildOptions(descriptions, tracks, studio, subtitle: false);
+        return BuildOptions(descriptions, tracks, studio, subtitle: false, saved: saved);
     }
 
     public static List<PlayerTrackOption> BuildSubtitleOptions(
@@ -174,35 +152,14 @@ internal static class PlayerTrackPreference
         return BuildOptions(descriptions, tracks, studio, subtitle: true);
     }
 
-    public static PlayerTrackOption? PickAudio(IReadOnlyList<PlayerTrackOption> options) =>
-        PickBest(options, requireRussian: false);
-
-    public static PlayerTrackOption? PickSubtitle(IReadOnlyList<PlayerTrackOption> options) =>
-        PickBest(options, requireRussian: true);
-
-    private static PlayerTrackOption? PickBest(IReadOnlyList<PlayerTrackOption> options, bool requireRussian)
-    {
-        PlayerTrackOption? best = null;
-        foreach (var option in options)
-        {
-            if (option.Score <= 0)
-                continue;
-            if (requireRussian && !option.IsRussian)
-                continue;
-
-            // При равенстве баллов остаётся первая дорожка — порядок LibVLC стабилен.
-            if (best is null || option.Score > best.Score)
-                best = option;
-        }
-
-        return best;
-    }
+    public static PlayerTrackOption? Preferred(IReadOnlyList<PlayerTrackOption> options) =>
+        options.FirstOrDefault(o => o.Preferred);
 
     private static List<PlayerTrackOption> BuildOptions(
         IReadOnlyList<TrackDescription>? descriptions,
         MediaTrack[] tracks,
         string? studio,
-        bool subtitle)
+        bool subtitle, SavedAudio? saved = null)
     {
         var result = new List<PlayerTrackOption>();
         if (descriptions is null || descriptions.Count == 0)
@@ -224,6 +181,7 @@ internal static class PlayerTrackPreference
         // В LibVLC 3 id дорожки в TrackDescription и MediaTrack обычно совпадают.
         // Если совпадений нет, сопоставляем по порядку следования однотипных дорожек.
         var matchById = unique.Any(d => tracks.Any(t => t.Id == d.Id));
+        var rows = new List<object>(unique.Count);
 
         for (var i = 0; i < unique.Count; i++)
         {
@@ -242,18 +200,15 @@ internal static class PlayerTrackPreference
             var rawName = (description.Name ?? string.Empty).Trim();
             var descriptionText = (info?.Description ?? string.Empty).Trim();
             var language = (info?.Language ?? string.Empty).Trim();
-            var combined = string.Join(' ', rawName, descriptionText, language);
-
-            var russian = IsRussianLanguage(language) || ContainsRussianMarker(rawName) || ContainsRussianMarker(descriptionText);
-            var studioMatch = MatchesStudio(rawName + " " + descriptionText, studio);
-            var score = (russian ? 200 : 0) + (studioMatch ? 1000 : 0);
-            if (subtitle && !russian)
-                score = 0;
-
             var label = BuildLabel(description, descriptionText, language, i, subtitle);
-            result.Add(new PlayerTrackOption(description.Id, label, score, russian, studioMatch));
+            rows.Add(new { description.Id, name = label, label = rawName + " " + descriptionText, language });
+            result.Add(new PlayerTrackOption(description.Id, label));
         }
 
+        int preferred = PlaybackCore.Call(new { op = "selection.audio", studio, subtitle, rows, saved })
+            .GetProperty("index").GetInt32();
+        if (preferred >= 0)
+            result[preferred] = result[preferred] with { Preferred = true };
         return result;
     }
 
@@ -416,64 +371,6 @@ internal static class PlayerTrackPreference
         }
 
         return false;
-    }
-
-    private static bool MatchesStudio(string trackText, string? studio)
-    {
-        if (string.IsNullOrWhiteSpace(trackText) || string.IsNullOrWhiteSpace(studio))
-            return false;
-
-        // Канонизируем выбор оболочки через TorrentStudio: например,
-        // «TSM» → «Студия МИР», «Onibaku Group» → «SENU», «StudioBand» → «Студийная Банда».
-        var canonical = TorrentStudio.Display(studio);
-        var wanted = Normalize(canonical);
-        if (wanted.Length < 2)
-            return false;
-
-        // Одиночное «Мир» — не студия.
-        if (wanted is "мир" or "mir")
-            return false;
-
-        var candidate = Normalize(trackText);
-        if (candidate.Length < 2)
-            return false;
-
-        if (StudioAliases.TryGetValue(wanted, out var aliases))
-        {
-            foreach (var alias in aliases)
-            {
-                if (candidate.Contains(alias, StringComparison.Ordinal))
-                    return true;
-            }
-
-            // Для студий с явными псевдонимами не применяем частичные совпадения:
-            // «Студия» или «Мир» сами по себе не должны выбирать дорожку.
-            return false;
-        }
-
-        if (candidate.Contains(wanted, StringComparison.Ordinal))
-            return true;
-
-        // Название студии может быть длиннее подписи дорожки: «Кубик в кубе» и «Кубик».
-        return candidate.Length >= 4 && wanted.Contains(candidate, StringComparison.Ordinal);
-    }
-
-    private static string Normalize(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-            return string.Empty;
-
-        var builder = new System.Text.StringBuilder(value.Length);
-        foreach (var ch in value)
-        {
-            if (!char.IsLetterOrDigit(ch))
-                continue;
-
-            var folded = ch == 'ё' ? 'е' : ch == 'Ё' ? 'Е' : ch;
-            builder.Append(char.ToLowerInvariant(folded));
-        }
-
-        return builder.ToString();
     }
 
     private static IEnumerable<string> Tokenize(string text) =>

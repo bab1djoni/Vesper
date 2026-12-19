@@ -28,7 +28,7 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
         if (results.Select(r => r.Error).OfType<Exception>().Any(IsLegal))
             throw new InvalidOperationException(CinemaPlayback.LegalUnavailableMessage);
         var errors = results.Take(providerCount).Select(r => r.Error).OfType<Exception>().ToArray();
-        if (errors.Length == providerCount && errors.Length > 0)
+        if (errors.Length > 0)
             throw new CinemaPlayback.PageUnavailableException(errors.Any(e => e is OperationCanceledException)
                 ? CinemaPlayback.PageTimeoutMessage : CinemaPlayback.PageConnectionMessage, errors[0]);
         return [];

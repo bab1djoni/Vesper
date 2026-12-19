@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Vesper;
 
@@ -15,7 +14,8 @@ internal sealed record ShikiCandidate(
     int Episodes,
     string Poster,
     string Overview,
-    double Rating);
+    double Rating,
+    int Season = 1);
 
 /// <summary>
 /// Shikimori metadata with Russian voiceover confirmation through the public Anime365 (smotret-anime)
@@ -26,116 +26,42 @@ internal static class ShikimoriCatalog
     internal const string Shiki = "https://shikimori.io";
     internal const string Anime365 = "https://smotret-anime.org";
 
-    private static readonly Regex AirDate = new(@"\A(\d{4})-\d{2}-\d{2}\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly ConcurrentDictionary<int, GenreEntry> GenreCache = new();
     private static readonly ConcurrentDictionary<string, string> GenreIds = new(StringComparer.Ordinal);
-    private static readonly SemaphoreSlim ShikiGate = new(1, 1);
-    private static long _lastShikiTicks;
 
     private sealed record GenreEntry(string[] Genres, long Expires);
 
-    private static async Task<(string Body, bool Ok)> GetShikiRawAsync(string url, CancellationToken ct)
-    {
-        await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            long wait = _lastShikiTicks + 160 - Environment.TickCount64;
-            if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
-            try
-            {
-                string raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, ct).ConfigureAwait(false);
-                return (raw, true);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-                return (string.Empty, false);
-            }
-            finally
-            {
-                _lastShikiTicks = Environment.TickCount64;
-            }
-        }
-        finally
-        {
-            ShikiGate.Release();
-        }
-    }
-
     private static bool Enough(bool series, int episodes) => series ? episodes >= 2 : episodes == 1;
-
-    private static ShikiCandidate? ParseAnime(JsonElement row)
-    {
-        if (row.ValueKind != JsonValueKind.Object) return null;
-        int id = CatalogText.Int(row, "id");
-        string kind = CatalogText.Str(row, "kind");
-        string original = CatalogText.Clean(CatalogText.HtmlDecode(CatalogText.Str(row, "name")));
-        string title = CatalogText.Clean(CatalogText.HtmlDecode(CatalogText.Str(row, "russian")));
-        if (title.Length == 0) title = original;
-        string status = CatalogText.Str(row, "status");
-        if (id <= 0 || id > 99_999_999 || title.Length == 0 || title.Length > 180 ||
-            title.Contains("://", StringComparison.Ordinal) || original.Length > 220 ||
-            original.Contains("://", StringComparison.Ordinal))
-            return null;
-        if (status is not ("released" or "ongoing")) return null;
-        if (CatalogText.Str(row, "rating") == "rx") return null;
-        if (kind is not ("tv" or "movie" or "ona" or "ova" or "tv_special" or "special")) return null;
-        Match date = AirDate.Match(CatalogText.Str(row, "aired_on"));
-        if (!date.Success) return null;
-        if (!int.TryParse(date.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int year) ||
-            year < 1900 || year > 2100)
-            return null;
-
-        bool series = kind != "movie";
-        int count = CatalogText.Int(row, "episodes");
-        int aired = CatalogText.Int(row, "episodes_aired");
-        if (status == "ongoing" || count == 0) count = aired;
-        if (!series)
-        {
-            if (status != "released") return null;
-            count = 1;
-        }
-        if (!Enough(series, count)) return null;
-        count = Math.Clamp(count, 0, 9999);
-
-        string poster = CatalogText.ShikiPosterUrl(id, CatalogText.Str(CatalogText.Object(row, "image"), "original"));
-        string overview = CatalogText.StripBb(CatalogText.Str(row, "description"));
-        double rating = CatalogText.ClampRating(CatalogText.Dbl(row, "score"));
-        return new ShikiCandidate(id, kind, title, original, year, series, count, poster, overview, rating);
-    }
 
     private static async Task<(List<ShikiCandidate> Rows, bool Ok, bool HasMore)> FetchPageAsync(
         string url, string? text, int year, int pageLimit, CancellationToken ct)
     {
-        (string raw, bool fetched) = await GetShikiRawAsync(url, ct).ConfigureAwait(false);
-        if (!fetched) return (new List<ShikiCandidate>(), false, false);
         try
         {
-            using JsonDocument document = JsonDocument.Parse(raw);
-            if (document.RootElement.ValueKind != JsonValueKind.Array) return (new List<ShikiCandidate>(), false, false);
-            int rawLength = document.RootElement.GetArrayLength();
-            bool hasMore = pageLimit > 0 && rawLength >= pageLimit;
-            IReadOnlyList<string> tokens = CatalogText.Tokens(text);
-            bool filterTokens = tokens.Count > 0;
-            List<ShikiCandidate> rows = new();
-            HashSet<int> seen = new();
-            int count = Math.Min(rawLength, 80);
-            for (int i = 0; i < count; i++)
+            string raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, ct).ConfigureAwait(false);
+            JsonElement result = await CatalogCore.CallAsync("anime.shiki", writer =>
             {
-                ShikiCandidate? item = ParseAnime(document.RootElement[i]);
-                if (item == null || !seen.Add(item.Id)) continue;
-                if (year > 0 && item.Year != year) continue;
-                if (filterTokens)
-                {
-                    string haystack = CatalogText.Normalized(item.Title + " " + item.Original);
-                    if (!CatalogText.ContainsAll(haystack, tokens)) continue;
-                }
-                rows.Add(item);
+                writer.WritePropertyName("body");
+                writer.WriteRawValue(raw);
+                writer.WriteString("query", text);
+                writer.WriteNumber("year", year);
+                writer.WriteNumber("limit", pageLimit);
+            }, ct).ConfigureAwait(false);
+            List<ShikiCandidate> rows = new();
+            foreach (JsonElement row in result.GetProperty("items").EnumerateArray())
+            {
+                rows.Add(new ShikiCandidate(row.GetProperty("shiki").GetInt32(), row.GetProperty("kind").GetString()!,
+                    row.GetProperty("title").GetString()!, row.GetProperty("original").GetString()!,
+                    row.GetProperty("year").GetInt32(), row.GetProperty("series").GetBoolean(),
+                    row.GetProperty("episodes").GetInt32(), row.GetProperty("poster").GetString()!,
+                    row.GetProperty("overview").GetString()!, row.GetProperty("rating").GetDouble(),
+                    row.GetProperty("season").GetInt32()));
             }
-            return (rows, true, hasMore);
+            return (rows, true, result.GetProperty("hasMore").GetBoolean());
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception)
         {
@@ -200,17 +126,7 @@ internal static class ShikimoriCatalog
     {
         try
         {
-            string raw;
-            if (url.StartsWith(Shiki + "/", StringComparison.Ordinal))
-            {
-                (string body, bool ok) = await GetShikiRawAsync(url, ct).ConfigureAwait(false);
-                if (!ok) return (null, false);
-                raw = body;
-            }
-            else
-            {
-                raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, ct).ConfigureAwait(false);
-            }
+            string raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, ct).ConfigureAwait(false);
             return (JsonDocument.Parse(raw), true);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -230,17 +146,21 @@ internal static class ShikimoriCatalog
         return CatalogText.TryProp(document.RootElement, "data", out rows) && rows.ValueKind == JsonValueKind.Array;
     }
 
-    private static bool SameSeries(JsonElement series, int seriesId, ShikiCandidate candidate)
+    private static Task<JsonElement> CreditsAsync(ShikiCandidate candidate, JsonElement rows, int? seriesId, CancellationToken ct)
     {
-        return CatalogText.Int(series, "id") == seriesId &&
-               CatalogText.Int(series, "isActive") == 1 &&
-               CatalogText.Int(series, "isHentai") == 0 &&
-               CatalogText.Int(series, "myAnimeListId") == candidate.Id &&
-               CatalogText.Int(series, "year") == candidate.Year &&
-               CatalogText.Str(series, "type") == candidate.Kind;
+        return CatalogCore.CallAsync(seriesId.HasValue ? "anime.voices" : "anime.series", w =>
+        {
+            w.WriteNumber("shiki", candidate.Id);
+            w.WriteNumber("year", candidate.Year);
+            w.WriteString("kind", candidate.Kind);
+            w.WriteBoolean("series", candidate.Series);
+            w.WriteNumber("episodes", candidate.Episodes);
+            if (seriesId.HasValue) w.WriteNumber("seriesId", seriesId.Value);
+            w.WritePropertyName("body");
+            rows.WriteTo(w);
+        }, ct);
     }
 
-    /// <summary>Port of Android RussianReleases.verify: same series, active voiceRu/ru/voice track.</summary>
     internal static async Task<bool> ConfirmRussianAsync(ShikiCandidate candidate, CancellationToken ct)
     {
         (bool confirmed, _) = await CheckRussianAsync(candidate, ct).ConfigureAwait(false);
@@ -258,19 +178,8 @@ internal static class ShikimoriCatalog
         using (JsonDocument seriesDoc = seriesResult.Document)
         {
             if (!TryData(seriesDoc, out JsonElement rows)) return (false, false);
-            int limit = Math.Min(rows.GetArrayLength(), 2);
-            for (int i = 0; i < limit; i++)
-            {
-                JsonElement row = rows[i];
-                if (row.ValueKind != JsonValueKind.Object) continue;
-                int id = CatalogText.Int(row, "id");
-                if (id <= 0 || CatalogText.Int(row, "isActive") != 1 || CatalogText.Int(row, "isHentai") != 0) continue;
-                if (CatalogText.Int(row, "myAnimeListId") != candidate.Id) continue;
-                if (CatalogText.Int(row, "year") != candidate.Year) continue;
-                if (CatalogText.Str(row, "type") != candidate.Kind) continue;
-                seriesId = id;
-                break;
-            }
+            var result = await CreditsAsync(candidate, rows, null, ct).ConfigureAwait(false);
+            seriesId = result.GetProperty("seriesId").GetInt32();
         }
         if (seriesId <= 0) return (false, true);
 
@@ -282,35 +191,9 @@ internal static class ShikimoriCatalog
         using (JsonDocument translationDoc = translationResult.Document)
         {
             if (!TryData(translationDoc, out JsonElement translations)) return (false, false);
-            int first = 0;
-            int count = Math.Min(translations.GetArrayLength(), 100);
-            for (int i = 0; i < count; i++)
-            {
-                JsonElement track = translations[i];
-                if (track.ValueKind != JsonValueKind.Object) continue;
-                if (CatalogText.Int(track, "isActive") != 1) continue;
-                if (CatalogText.Str(track, "type") != "voiceRu" ||
-                    CatalogText.Str(track, "typeLang") != "ru" ||
-                    CatalogText.Str(track, "typeKind") != "voice")
-                    continue;
-                if (CatalogText.Int(track, "seriesId") != seriesId) continue;
-                JsonElement? series = CatalogText.Object(track, "series");
-                if (!series.HasValue || !SameSeries(series.Value, seriesId, candidate)) continue;
-                JsonElement? episode = CatalogText.Object(track, "episode");
-                if (!episode.HasValue) continue;
-                JsonElement ep = episode.Value;
-                int episodeId = CatalogText.Int(ep, "id");
-                if (episodeId <= 0 || episodeId != CatalogText.Int(track, "episodeId")) continue;
-                if (CatalogText.Int(ep, "seriesId") != seriesId || CatalogText.Int(ep, "isActive") != 1) continue;
-                if (CatalogText.Str(ep, "episodeType") != candidate.Kind) continue;
-                int number = CatalogText.Int(ep, "episodeInt");
-                double exact = CatalogText.Dbl(ep, "episodeInt", -1);
-                if (number < 1 || number > candidate.Episodes || number != exact) continue;
-                if (!candidate.Series || (first != 0 && first != number)) return (true, true);
-                first = number;
-            }
+            var result = await CreditsAsync(candidate, translations, seriesId, ct).ConfigureAwait(false);
+            return (result.GetProperty("confirmed").GetBoolean(), true);
         }
-        return (false, true);
     }
 
     private static async Task<string[]> FetchGenresAsync(int id, CancellationToken ct)
@@ -362,9 +245,6 @@ internal static class ShikimoriCatalog
 
     private static Film ToFilm(ShikiCandidate candidate, string[] genres)
     {
-        int season = candidate.Series
-            ? CatalogText.SeasonOf(candidate.Title + " " + candidate.Original)
-            : 0;
         string[] labels = genres != null && genres.Length > 0 ? genres : new[] { "Аниме" };
         return new Film(
             "anime-" + candidate.Id.ToString(CultureInfo.InvariantCulture),
@@ -378,7 +258,7 @@ internal static class ShikimoriCatalog
             candidate.Overview,
             candidate.Rating,
             candidate.Episodes,
-            season,
+            candidate.Season,
             candidate.Id,
             0)
         {
@@ -545,6 +425,5 @@ internal static class ShikimoriCatalog
     {
         GenreCache.Clear();
         GenreIds.Clear();
-        Interlocked.Exchange(ref _lastShikiTicks, 0);
     }
 }

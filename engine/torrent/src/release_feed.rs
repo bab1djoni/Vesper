@@ -5,7 +5,7 @@ use serde_json::{value::RawValue, Value};
 use std::collections::HashSet;
 use std::io::{self, Read, Write};
 
-const MAX_BYTES: usize = 4 << 20;
+pub(super) const MAX_BYTES: usize = 4 << 20;
 const MAX_ROWS: usize = 3000;
 
 #[derive(Serialize)]
@@ -237,13 +237,18 @@ pub fn run(series: Option<bool>) -> io::Result<()> {
         .lock()
         .take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut data)?;
+    let output = reply(data, series)?;
+    io::stdout().lock().write_all(&output)
+}
+
+pub(super) fn reply(mut data: Vec<u8>, series: Option<bool>) -> io::Result<Vec<u8>> {
     let items = parse(&data, series)?;
     data.clear();
     serde_json::to_writer(&mut data, &items)?;
     if data.len() > MAX_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    io::stdout().lock().write_all(&data)
+    Ok(data)
 }
 
 #[cfg(test)]

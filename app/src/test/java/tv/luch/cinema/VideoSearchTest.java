@@ -63,6 +63,25 @@ public class VideoSearchTest {
         assertFalse(movie.series);
         assertEquals(0,AnimeCatalog.value(movie,"shiki"));
     }
+    @Test public void searchFilterAndResolveNextEpisodeWithoutPlayback()throws Exception{
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        org.junit.Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE"))&&binary!=null&&!binary.isEmpty());
+        List<Film> hits=VideoSearch.search("Магическая битва 2020");
+        Film.Filter filter=new Film.Filter();
+        filter.start=filter.end=2020;
+        List<Film> results=CatalogCore.filter(hits,filter,0,false,f->false,f->false);
+        Film card=results.stream().filter(f->f.id.equals("anime-40748")).findFirst().orElseThrow();
+        assertTrue(card.series);
+        assertFalse(card.json.contains(".m3u8"));
+        StreamTarget first=StreamTarget.of(card,card.id+":1:1");
+        StreamTarget next=StreamTarget.of(card,AnimeRoute.nextEpisode(first));
+        assertEquals(2,next.episode);
+        AniLiberty online=new AniLiberty(()->new ProcessBuilder(binary).start());
+        Source selected=Source.best(online.resolve(next),1080);
+        assertNotNull(selected);
+        assertTrue(AniLiberty.video(selected.uri));
+    }
+
     // Explicit, optional live smoke test. Unit tests above never access the network.
     public static void main(String[] args)throws Exception{
         for(String term:args){

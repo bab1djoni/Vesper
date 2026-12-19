@@ -26,4 +26,5 @@
     <Compile Include="../../windows/Catalog/*.cs" Link="Catalog/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <Import Project="../CatalogEngine.targets" />
 </Project>

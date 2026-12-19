@@ -33,16 +33,15 @@ public class CatalogFocusTest {
         for(boolean seriesFirst:new boolean[]{true,false}){
             ArrayList<Film> hits=new ArrayList<>(Arrays.asList(documentary,film));
             hits.add(seriesFirst?0:2,series);
-            Main.rankSearch(hits," INTERSTELLAR ");
-            assertEquals(Arrays.asList(film,documentary,series),hits);
+            List<Film> ranked=CombinedCatalog.search(Collections.emptyList(),hits," INTERSTELLAR ");
+            assertEquals(Arrays.asList(film,documentary,series),ranked);
         }
     }
 
     @Test public void exactSeriesAndFoldedRussianTitles() throws Exception {
         Film series=film("s","Мёд",true), movie=film("f","Медовый месяц",false);
         List<Film> hits=Arrays.asList(movie,series);
-        Main.rankSearch(hits,"мед");
-        assertSame(series,hits.get(0));
+        assertSame(series,CombinedCatalog.search(Collections.emptyList(),hits,"мед").get(0));
     }
 
     @Test public void stableSelectionSurvivesReorderAndDistinguishesNamesakes() throws Exception {

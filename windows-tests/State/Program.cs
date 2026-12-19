@@ -603,12 +603,19 @@ internal static class Program
         var movie = Film("zona/movie/exact", "Exact Movie");
         StateStore.UpdateProgress(series, 1, 1, 100_000, 1_000_000);
         StateStore.UpdateProgress(series, 2, 1, 700_000, 1_000_000,
-            new WatchSource("torrents", Release: "release-id", FileIndex: 2));
+            new WatchSource("torrents", Release: "release-id", FileIndex: 2,
+                Track: new SavedAudio(4, "Оригинал")));
         var voice = new WatchSource("online", "tsm", "TSM", 1080);
         var lower = new StreamOption("label", "temporary", 720, "TSM") { AnimeProvider = "tsm" };
         Check(voice.Match([lower, lower with { Height = 1080, Studio = "other" }]) == lower,
             "resume must preserve voice before quality");
-        StateStore.UpdateProgress(movie, 0, 0, 60_000, 600_000);
+        var publication = new VideoSource(VideoRequest.From(movie, 0, 0), "ОК", "123", "Дубляж", 600);
+        var original = new StreamOption("label", "temporary", 720, "Дубляж")
+            { Source = publication, Track = new SavedAudio(3, "Оригинал") };
+        var other = original with { Source = publication with { Key = "456" } };
+        var saved = WatchSource.From(original);
+        Check(saved.Match([other, original]) == original, "preserve the original publication");
+        StateStore.UpdateProgress(movie, 0, 0, 60_000, 600_000, saved);
 
         Check(StateStore.GetProgress(series.Id, 1, 1) is { PositionMs: 100_000 }, "season 1 episode 1 position mismatch");
         Check(StateStore.GetProgress(series.Id, 2, 1) is { PositionMs: 700_000 }, "season 2 episode 1 position mismatch");
@@ -617,6 +624,12 @@ internal static class Program
             "latest series progress is not season 2 episode 1");
         Check(StateStore.GetProgress(movie.Id, 0, 0) is { PositionMs: 60_000 }, "movie progress exact lookup failed");
         Check(CountProgress(series.Id) == 2, "expected two season progress entries");
+        Check(StateStore.History(watching: true).Single(e => e.Film?.Id == series.Id).Source?.FileIndex == 2,
+            "continue shelf must keep the latest episode and file");
+        Check(StateStore.ResumeAt(new ProgressEntry { PositionMs = 9000, DurationMs = 9500 }) == 8500,
+            "resume must leave one second of playback");
+        Check(StateStore.ResumeAt(new ProgressEntry { PositionMs = 5500.5, DurationMs = 9500 }) == 5500,
+            "legacy fractional positions round to even");
         Check(StateStore.SaveNow(out string? error), "save failed: " + error);
     }
 
@@ -633,9 +646,21 @@ internal static class Program
             "latest series progress changed after restart");
         Check(StateStore.GetProgress(movie.Id, 0, 0) is { PositionMs: 60_000 }, "movie progress lost after restart");
         Check(CountProgress(series.Id) == 2, "expected two season progress entries after restart");
+        var online = StateStore.GetProgress(movie.Id, 0, 0)?.Source;
+        Check(online?.Key == "123", "publication lost after restart");
+        Check(online?.Track is { Id: 3, Label: "Оригинал" }, "online audio lost after restart");
+        var publication = new VideoSource(VideoRequest.From(movie, 0, 0), "ОК", "123", "Дубляж", 600);
+        var fresh = new StreamOption("label", "renewed", 720, "Дубляж") { Source = publication };
+        Check(online!.RestoreAudio(fresh).Track == online.Track, "renewed URL must keep the audio track");
+        Check(online.RestoreAudio(fresh with { Source = publication with { Key = "456" } }).Track == null &&
+            online.RestoreAudio(fresh with { Studio = "Другая" }).Track == null &&
+            online.RestoreAudio(fresh with { Height = 1080 }).Track == null,
+            "a different publication, voice or rendition must not inherit the audio track");
 
-        Check(StateStore.GetProgress(series.Id, 2, 1)?.Source is { Release: "release-id", FileIndex: 2 },
-            "torrent choice lost on restart");
+        var saved = StateStore.GetProgress(series.Id, 2, 1)?.Source;
+        Check(saved?.AudioFor("release-id", 2) is { Id: 4, Label: "Оригинал" }, "torrent audio lost on restart");
+        Check(saved?.AudioFor("other", 2) == null && saved?.AudioFor("release-id", 1) == null,
+            "a different release or file must not inherit the audio track");
         StateStore.UpdateProgress(series, 2, 1, 970_000, 1_000_000);
         Check(StateStore.GetProgress(series.Id, 2, 1) is null, "completed season 2 episode still has progress");
         Check(StateStore.GetProgress(series.Id, 1, 1) is { PositionMs: 100_000 },

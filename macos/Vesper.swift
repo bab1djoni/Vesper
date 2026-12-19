@@ -260,12 +260,18 @@ struct Browse:View {
     }
     var local:Bool {shelf == .recent || shelf == .saved}
     var requestID:String {"\(section)|\(query)|\(page.filter.hashValue)|\(page.revision)"}
-    var cards:[Film] {
-        let films=shelf == .saved ? library.favorites : page.items
-        return page.filter.apply(films,watched:page.filter.fresh ? library.completedIDs(in:films) : [])
+    private struct Selection:Equatable {
+        let films:[Film], filter:Criteria, watched:Set<String>, retry:Int
     }
+    @State private var filtered=[Film]()
+    @State private var filterFailed=false
+    @State private var filterRetry=0
     var body:some View {
-        let items=cards
+        let films=shelf == .saved ? library.favorites : page.items
+        let active = !local && page.filter.count > 0
+        let selection = active ? Selection(films:films,filter:page.filter,
+            watched:page.filter.fresh ? library.completedIDs(in:films) : [], retry:filterRetry) : nil
+        let items=active ? filtered : films
         let saved=Set(library.favorites.map(\.id))
         let columns=max(1,Int((width+18)/168))
         let cellWidth=max(1,(width-CGFloat(columns-1)*18)/CGFloat(columns))
@@ -316,6 +322,10 @@ struct Browse:View {
                 }
                 if page.busy && !local && items.isEmpty {
                     HStack {ProgressView().controlSize(.small);Text("Загружаем каталог…")}.frame(maxWidth:.infinity).padding(35)
+                } else if active && filterFailed {
+                    VStack {Text("Не удалось применить фильтры каталога");Button("Повторить"){
+                        filterRetry+=1
+                    }.buttonStyle(ActionStyle())}.frame(maxWidth:.infinity)
                 } else if page.failed {
                     VStack {Text("Не удалось загрузить каталог");Button("Повторить"){
                         if page.loaded>0 && page.more {
@@ -346,9 +356,20 @@ struct Browse:View {
                 let remaining=g.contentSize.height-g.visibleRect.maxY
                 return remaining < 3*g.containerSize.height ? g.contentSize.height : 0
             } action: { _,height in
-                if height>0 && !local {page.requestNext(section,query)}
+                if height>0 && !local && !filterFailed {page.requestNext(section,query)}
             }
             .onDisappear {page.continuation?.cancel()}
+            .task(id:selection) {
+                filterFailed=false
+                guard let selection else {filtered=[];return}
+                if selection.films.isEmpty {filtered=[];return}
+                do {
+                    let cards=try await selection.filter.apply(selection.films,watched:selection.watched)
+                    if !Task.isCancelled {filtered=cards}
+                } catch {
+                    if !Task.isCancelled {filterFailed=true}
+                }
+            }
             .task(id:requestID){
                 if !local {
                     await page.load(section,query)

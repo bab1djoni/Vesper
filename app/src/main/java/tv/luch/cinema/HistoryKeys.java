@@ -1,15 +1,17 @@
 package tv.luch.cinema;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import org.json.JSONArray;
+
 final class HistoryKeys {
     private HistoryKeys(){}
-    static boolean belongsTo(String key,String film){
-        int i=key.indexOf(':');
-        if(i<=0||film.isEmpty())return false;
-        String suffix=key.substring(i+1);
-        return switch(key.substring(0,i)){
-            case "last","hidden","ep","route","webPos","webDur","webDone" -> suffix.equals(film);
-            case "pos","dur","done","fileKey","directPick","directId","animeHeight" -> suffix.equals(film)||suffix.startsWith(film+":");
-            default -> false;
-        };
+
+    static ArrayList<String> matching(Collection<String> keys,String film,boolean remote){
+        JSONArray matching=PlaybackCore.call("library.reset","id",film,
+            "remote",remote,"keys",new JSONArray(keys)).optJSONArray("remove");
+        ArrayList<String> result=new ArrayList<>(matching.length());
+        for(int i=0;i<matching.length();i++)result.add(matching.optString(i));
+        return result;
     }
 }

@@ -8,6 +8,7 @@ struct Playback: Identifiable {
     let url: URL
     var engine: EngineProcess?
     var studio: String?
+    var track: SavedAudio?
     var variants: [Int:URL] = [:]
     var streams:[Stream] = []
     static func browserVideo(_ url:URL) -> Bool {
@@ -26,6 +27,7 @@ struct Track: Decodable, Identifiable, Equatable {
 
 @MainActor @Observable final class Transport {
     var audio=[AudioChoice](); var captions=[AudioChoice]()
+    var chosenAudio: SavedAudio?
     var audioIndex = -1; var captionIndex = -1
     var audioGroup:AVMediaSelectionGroup?; var captionGroup:AVMediaSelectionGroup?
     @ObservationIgnored var selectOption:((AVMediaSelectionOption?,AVMediaSelectionGroup)->Void)?
@@ -46,17 +48,31 @@ struct Track: Decodable, Identifiable, Equatable {
     var showMenu = false
     var ended: Bool { duration > 0 && seconds >= duration - 0.4 && paused }
     var generation = UUID()
+    @ObservationIgnored private var seekStarted: ContinuousClock.Instant?
     @ObservationIgnored var command: ((String,Double)->Void)?
     @ObservationIgnored var progress: ((Double,Double)->Void)?
     func send(_ action:String,_ value:Double = 0) { command?(action,value) }
     func toggle() {
-        if ended { seek(0) }
-        send(paused ? "play" : "pause")
+        let command = PlaybackCore.call("transport.toggle", [
+            "ended":ended, "paused":paused, "playing":!paused
+        ])["action"] as? String
+        switch command {
+        case "replay": seek(0); send("play")
+        case "play": send("play")
+        case "pause": send("pause")
+        default: break
+        }
     }
     func seek(_ target:Double) {
-        guard duration > 0 else { return }
-        seconds = min(max(target,0),duration)
+        guard duration > 0, target.isFinite else { return }
+        let reply = PlaybackCore.call("transport.seek", [
+            "position":PlaybackCore.millis(target), "duration":PlaybackCore.millis(duration)
+        ])
+        guard let value = reply["target"] as? NSNumber else { return }
+        seconds = value.doubleValue / 1000
+        seekStarted = .now
         send("seek",seconds)
+        if ready && !switching && seconds > 0 { progress?(seconds,duration) }
     }
     func sound(_ value:Double) {
         volume = min(max(value,0),1)
@@ -74,17 +90,29 @@ struct Track: Decodable, Identifiable, Equatable {
     }
     func tick(_ time:Double,_ length:Double,_ buffer:Double,_ stopped:Bool,_ loading:Bool) {
         guard time.isFinite, time >= 0, time < 1000000 else { return }
+        var sample: [String:Any] = [
+            "position":PlaybackCore.millis(time), "waiting":loading, "switching":switching
+        ]
+        if let seekStarted {
+            sample["pending"] = PlaybackCore.millis(seconds)
+            let elapsed = seekStarted.duration(to:.now).components
+            sample["sinceSeek"] = elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000
+        }
+        let plan = PlaybackCore.call("transport.progress", sample)
+        if plan["hold"] as? Bool == true { return }
+        seekStarted = nil
         seconds = time
         duration = length.isFinite && length > 0 && length < 1000000 ? length : 0
         buffered = buffer.isFinite ? buffer : 0
         paused = stopped
         waiting = loading
         ready = true
-        if time > 0 && !switching && !loading { progress?(seconds,duration) }
+        if plan["valid"] as? Bool == true { progress?(seconds,duration) }
     }
     func reload() {
         menu(false)
         tracks = []
+        seekStarted = nil
         webStalled = false
         switching = false
         hasTracks = false
@@ -127,23 +155,34 @@ struct Screen: View {
             if !Task.isCancelled { shown = false }
         }
     }
+    func provider(for url:URL) -> WatchSource? {
+        available.first { $0.url == url }?.watchSource
+            ?? playback.streams.first { $0.url == url }?.watchSource
+    }
     func record(_ seconds:Double,_ duration:Double) {
         var item = playback.mark
+        item.providerTrack = nil
         if playback.web {
             item.source = control.siteChoice ?? .site(voice:nil,quality:nil)
-        } else if case let .torrent(id,file,_) = item.source, playback.engine != nil {
-            let track = control.audio.first { $0.id == control.audioIndex }?.name ?? playback.studio
-            item.source = .torrent(release:id,file:file,voice:track)
+        } else if case let .torrent(id,file,_,_) = item.source, playback.engine != nil {
+            let track = control.chosenAudio ?? playback.track
+            let voice = track?.label ?? control.audio.first { $0.id == control.audioIndex }?.name ?? playback.studio
+            item.source = .torrent(release:id,file:file,voice:voice,track:track)
         } else if playback.engine == nil {
-            let url = source ?? playback.url
-            item.source = withOptions.streams.first { $0.url == url }?.watchSource
-                ?? playback.streams.first { $0.url == url }?.watchSource
+            item.source = provider(for:source ?? playback.url)
+            if case let .provider(_, _, _, key?) = item.source, !key.isEmpty {
+                item.providerTrack = control.chosenAudio
+            }
         }
-        if last?.seconds == seconds && last?.source == item.source { return }
+        let audioChanged = last?.providerTrack != item.providerTrack
+        if !audioChanged && last?.seconds == seconds && last?.source == item.source { return }
         item.seconds = seconds
         item.duration = duration
         last = item
-        if Date().timeIntervalSince(saved) > 5 {
+        let plan = PlaybackCore.call("transport.progress", [
+            "position":PlaybackCore.millis(seconds), "elapsed":PlaybackCore.millis(Date().timeIntervalSince(saved))
+        ])
+        if audioChanged || plan["due"] as? Bool == true {
             library.record(item)
             saved = Date()
         }
@@ -152,7 +191,15 @@ struct Screen: View {
     func leave() { flush(); close() }
     func change(_ url:URL) {
         if let row=available.first(where:{$0.url==url}) {selected?(row)}
-        resume = control.ready && !control.ended ? control.seconds : last?.resume ?? playback.mark.resume
+        let bookmark = last?.resume ?? playback.mark.resume
+        let plan = PlaybackCore.call("transport.resume", [
+            "position":control.ready && !control.ended ? PlaybackCore.millis(control.seconds) : -1,
+            "bookmark":PlaybackCore.millis(bookmark)
+        ])
+        resume = (plan["target"] as? NSNumber).map { $0.doubleValue / 1000 } ?? bookmark
+        if playback.engine == nil {
+            control.chosenAudio = (last ?? playback.mark).providerAudio(for:provider(for:url))
+        }
         source = url
         control.reload()
         wake()
@@ -187,7 +234,8 @@ struct Screen: View {
             if !control.failed {
                 Group {
                     if playback.engine != nil {
-                        ContainerMovie(url:url,start:start,control:control,studio:playback.studio)
+                        ContainerMovie(url:url,start:start,control:control,studio:playback.studio,
+                                       track:control.chosenAudio ?? playback.track)
                     } else if playback.web || Playback.browserVideo(url) { WebMovie(url:url,start:start,control:control,restore:control.siteChoice ?? playback.mark.continuation) }
                     else { CachedMovie(url:url,start:start,control:control) }
                 }.id(control.generation).allowsHitTesting(false)
@@ -227,6 +275,9 @@ struct Screen: View {
             if !Task.isCancelled && !control.ready { control.failed = true }
         }
         .onAppear {
+            if playback.engine == nil && control.chosenAudio == nil {
+                control.chosenAudio = playback.mark.providerAudio(for:provider(for:source ?? playback.url))
+            }
             control.progress = record
             if interacting {keyMonitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:key)}
             wake()

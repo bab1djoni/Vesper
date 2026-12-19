@@ -86,11 +86,11 @@ MSI не подписан сертификатом Vesper, поэтому Window
 .\build.ps1
 ```
 
-Скрипт публикует автономную сборку `win-x64` в `windows\out`. Cargo собирает `vesper-engine.exe` из `engine\torrent` в режиме `release`. Скрипт копирует движок рядом с `Vesper.exe`. [Как проверить движок](../engine/README.md).
+Скрипт публикует автономную сборку `win-x64` в `windows\out`. Cargo собирает `vesper-engine.exe` и `vesper_playback.dll` из `engine\torrent` в режиме `release`. Скрипт кладёт оба файла рядом с `Vesper.exe`. [Как проверить движок](../engine/README.md).
 
 Если используете LLVM-MinGW, установите цель `x86_64-pc-windows-gnullvm` и запустите `.\build.ps1 -EngineTarget x86_64-pc-windows-gnullvm`.
 
-Параметры `-Configuration Release|Debug`, `-OutputDirectory <путь>` и `-DotNet <путь к dotnet.exe>` задают конфигурацию приложения, папку выпуска и путь к SDK. Для локальной отладки интерфейса без движка укажите `-SkipEngine`. В этом режиме недоступны лента релизов, торренты и потоки AniLiberty.
+Параметры `-Configuration Release|Debug`, `-OutputDirectory <путь>` и `-DotNet <путь к dotnet.exe>` задают конфигурацию приложения, папку выпуска и путь к SDK. Для локальной отладки интерфейса без движка укажите `-SkipEngine`. Без движка недоступны обновление каталога, поиск, фильтры, списки серий, торренты и потоки AniLiberty.
 
 Упаковка уже готового каталога publish в MSI и ZIP:
 
@@ -100,7 +100,7 @@ MSI не подписан сертификатом Vesper, поэтому Window
 
 По умолчанию `package.ps1` читает `windows\out` и пишет в `windows\dist` файлы `Vesper-<версия>-win-x64.msi`, `Vesper-<версия>-win-x64.zip` и `SHA256SUMS.txt`. Версия берётся из `FileVersion` файла `Vesper.exe`, её можно переопределить параметром `-Version 1.8.6`.
 
-Перед сборкой MSI скрипт проверяет в publish-каталоге движок `vesper-engine.exe`, VLC и его плагины (`codec`, `demux`, `access`), шрифты `Onest.ttf` и `Unbounded.ttf`, иконку `windows\Vesper.ico` и встроенную иконку в `Vesper.exe`, разрядность x64 у `Vesper.exe`, `vesper-engine.exe` и `libvlc.dll`, лицензии и `THIRD-PARTY-NOTICES.md`. Скрипт не собирает publish заново, не меняет существующие выпуски, не устанавливает Vesper в профиль и не закрывает запущенный Vesper.
+Перед сборкой MSI скрипт проверяет в publish-каталоге движок `vesper-engine.exe`, VLC и его плагины (`codec`, `demux`, `access`), шрифты `Onest.ttf` и `Unbounded.ttf`, иконку `windows\Vesper.ico` и встроенную иконку в `Vesper.exe`, разрядность x64 у `Vesper.exe`, `vesper-engine.exe`, `vesper_playback.dll` и `libvlc.dll`, лицензии и `THIRD-PARTY-NOTICES.md`. Скрипт не собирает publish заново, не меняет существующие выпуски, не устанавливает Vesper в профиль и не закрывает запущенный Vesper.
 
 Параметры `package.ps1`: `-PublishDirectory <путь>`, `-OutputDirectory <путь>`, `-Version <x.y.z>`, `-Wix <путь к wix.exe>`, `-UiExtension <путь к WixToolset.UI.wixext.dll>`, `-SkipZip`, `-Verify`.
 
@@ -135,7 +135,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Verify
 - Кэш каталога: `%LOCALAPPDATA%\Vesper\Catalog\`.
 - Журнал непредвиденных ошибок: `%LOCALAPPDATA%\Vesper\vesper.log`.
 - Переменная окружения `VESPER_DATA_DIR` задаёт другой каталог для `state.json`, кэша постеров и журнала, а `VESPER_CATALOG_CACHE` отдельно задаёт каталог кэша каталога.
-- `vesper-engine.exe` ищется рядом с `Vesper.exe`.
+- Приложение ищет `vesper-engine.exe` и `vesper_playback.dll` рядом с `Vesper.exe`.
 
 ## Как подключаются источники фильмов и сериалов
 
@@ -156,7 +156,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\package.ps1 -Verify
 ## Ограничения и безопасность
 
 - Прямой поток для аниме, фильмов и сериалов зависит от сторонних сервисов. Ошибки прямого потока аниме показывают кнопку «Повторить», ошибки прямого потока фильмов и сериалов показывают уведомление и оставляют страницу фильма открытой. Приложение не содержит рекламы и рекламных SDK.
-- Для работы с лентой релизов, торрентами и видеопровайдерами нужен файл `vesper-engine.exe` рядом с `Vesper.exe`. Все три платформы используют одно ядро на Rust.
+- Каталог, фильтры, торренты и видеопровайдеры используют `vesper-engine.exe`. Для продолжения просмотра, истории, загрузок и кэша нужна `vesper_playback.dll`. Оба файла должны соответствовать версии клиента.
 
 ## Лицензии
 

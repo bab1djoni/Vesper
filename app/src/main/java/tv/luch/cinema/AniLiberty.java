@@ -19,30 +19,9 @@ final class AniLiberty {
         Cached(String key,List<Source> options){this.key=key;this.options=options;}
     }
     void clear(){last=null;}
-    static boolean allowed(JSONObject row){
-        JSONObject age=row.optJSONObject("age_rating");
-        return row.has("is_blocked_by_geo")&&row.has("is_blocked_by_copyrights")&&
-            !row.optBoolean("is_blocked_by_geo",true)&&!row.optBoolean("is_blocked_by_copyrights",true)&&
-            (age==null||!age.optBoolean("is_adult",false));
-    }
     static Film latest(JSONObject row)throws JSONException{
-        int id=row.optInt("id",0),year=row.optInt("year",0);
-        String kind=text(row.optJSONObject("type"),"value");
-        if(!allowed(row)||!kind.matches("TV|ONA|OVA")||year<1900||id<=0)return null;
-        String title=text(row.optJSONObject("name"),"main"),original=text(row.optJSONObject("name"),"english");
-        JSONObject latest=row.optJSONObject("latest_episode");
-        if(title.isEmpty()||title.length()>180||latest==null||latest.optInt("release_id",0)!=id)return null;
-        int episode=latest.optInt("ordinal",0);
-        if(episode<2||episode>9999||quality(latest).isEmpty())return null;
-        String poster=text(row.optJSONObject("poster"),"preview");
-        if(!poster.matches("/storage/releases/posters/"+id+"/[0-9a-zA-Z_-]{1,95}\\.(jpg|webp|png)"))poster="";
-        String desc=text(row,"description");
-        return new Film(new JSONObject().put("id","anime-lib-"+id).put("liberty",id)
-            .put("shiki",row.optJSONObject("shikimori")==null?0:row.optJSONObject("shikimori").optInt("id"))
-            .put("name",title).put("original",original).put("year",year).put("type","series")
-            .put("poster",poster.isEmpty()?"":LIB+poster).put("genres",new JSONArray().put("Аниме"))
-            .put("season",season(title+" "+original)).put("episodes",episode)
-            .put("desc",desc.substring(0,Math.min(3000,desc.length()))));
+        List<Film> items=parse(new JSONArray().put(row).toString(),true,0);
+        return items.isEmpty()?null:items.get(0);
     }
     static boolean video(String url){
         if(url.length()>4096)return false;
@@ -53,14 +32,6 @@ final class AniLiberty {
                 host.matches("(?:[a-zA-Z0-9-]+\\.)*(?:libria\\.fun|aniliberty\\.top|anilibria\\.top)")&&
                 u.getRawFragment()==null&&u.getPath().endsWith(".m3u8")&&!u.getPath().contains("..");
         }catch(Exception e){return false;}
-    }
-    private static List<Source> quality(JSONObject ep){
-        List<Source> result=new ArrayList<>();
-        for(int h:new int[]{1080,720,480}){
-            String url=text(ep,"hls_"+h);
-            if(video(url))result.add(new Source(url,h+"p",h,-1));
-        }
-        return result;
     }
     private static List<Source> streams(JSONObject reply)throws IOException{
         JSONArray rows=reply.optJSONArray("streams");

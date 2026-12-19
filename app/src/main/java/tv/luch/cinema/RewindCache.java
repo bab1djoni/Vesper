@@ -13,22 +13,28 @@ import androidx.media3.datasource.cache.*;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.*;
+import org.json.JSONObject;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class RewindCache {
-    private static final int MIB=1024*1024;
     private final Context context;
     private volatile SimpleCache disk;
 
     RewindCache(Context context){this.context=context;}
 
+    private JSONObject policy(){
+        ActivityManager manager=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
+        return PlaybackCore.call("downloads.cache","tv",true,"free",context.getCacheDir().getUsableSpace(),
+            "lowRam",manager.isLowRamDevice(),"heapMiB",manager.getMemoryClass());
+    }
+
     void initialize(){
         File directory=new File(context.getCacheDir(),"rewind");
-        long budget=Math.min(192L*MIB,context.getCacheDir().getUsableSpace()/8);
-        if(budget<32L*MIB)return;
+        long budget=policy().optLong("capacity");
+        if(budget<=0)return;
         try{
             SimpleCache cache=new SimpleCache(directory,new LeastRecentlyUsedCacheEvictor(budget),
                 new StandaloneDatabaseProvider(context));
@@ -42,22 +48,23 @@ final class RewindCache {
     }
 
     DefaultLoadControl buffers(){
-        ActivityManager manager=(ActivityManager)context.getSystemService(Context.ACTIVITY_SERVICE);
-        boolean low=manager.isLowRamDevice()||manager.getMemoryClass()<=192;
+        JSONObject p=policy();
         return new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(12000,33000,1000,2200)
-            .setTargetBufferBytes((low?32:48)*MIB)
-            .setBackBuffer(low?10000:25000,true)
+            .setBufferDurationsMs(p.optInt("minMs"),p.optInt("maxMs"),p.optInt("startMs"),p.optInt("restartMs"))
+            .setTargetBufferBytes(p.optInt("buffer"))
+            .setBackBuffer(p.optInt("backMs"),true)
             .setPrioritizeTimeOverSizeThresholds(false).build();
     }
 
     DataSource.Factory wrap(DataSource.Factory upstream,String session){
         SimpleCache cache=disk;
-        if(cache==null||context.getCacheDir().getUsableSpace()<128L*MIB)return upstream;
+        if(cache==null)return upstream;
+        JSONObject p=policy();
+        if(!p.optBoolean("usable"))return upstream;
         CacheDataSource.Factory cached=new CacheDataSource.Factory()
             .setCache(cache).setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory(spec->session+":"+digest(spec.uri.toString()))
-            .setCacheWriteDataSinkFactory(new CacheDataSink.Factory().setCache(cache).setFragmentSize(2L*MIB))
+            .setCacheWriteDataSinkFactory(new CacheDataSink.Factory().setCache(cache).setFragmentSize(p.optLong("fragment")))
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
         return new ResolvingDataSource.Factory(cached,spec->spec.buildUpon()
             .setFlags(spec.flags|DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION).build());
