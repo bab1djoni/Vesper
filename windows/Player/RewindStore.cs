@@ -15,8 +15,9 @@ internal sealed class RewindStore : IDisposable
         {
             string temp = Path.GetTempPath();
             long free = new DriveInfo(Path.GetPathRoot(temp)!).AvailableFreeSpace;
-            capacity = (int)Math.Min(limit, free / 8);
-            if (free < 256L << 20) return;
+            var policy = PlaybackCore.Call(new { op = "downloads.cache", free });
+            capacity = Math.Min(limit, policy.GetProperty("capacity").GetInt32());
+            if (capacity <= 0) return;
             file = new FileStream(Path.Combine(temp, "vesper-" + Path.GetRandomFileName()),
                 FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096,
                 FileOptions.DeleteOnClose | FileOptions.RandomAccess);
@@ -57,9 +58,10 @@ internal sealed class RewindStore : IDisposable
         lock (gate)
         {
             if (file == null || data.IsEmpty || data.Length > capacity || index.ContainsKey(key)) return;
-            long left = capacity - cursor % capacity;
-            if (data.Length > left) cursor += left;
-            while (order.TryPeek(out long oldest) && cursor + data.Length - index[oldest].Start > capacity)
+            var slot = PlaybackCore.Call(new { op = "downloads.slot", cursor, capacity, size = data.Length });
+            cursor = slot.GetProperty("start").GetInt64();
+            long evictBefore = slot.GetProperty("evictBefore").GetInt64();
+            while (order.TryPeek(out long oldest) && index[oldest].Start < evictBefore)
                 index.Remove(order.Dequeue());
             try
             {

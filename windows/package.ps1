@@ -286,6 +286,7 @@ $requiredFiles = @(
     'Vesper.deps.json',
     'Vesper.runtimeconfig.json',
     'vesper-engine.exe',
+    'vesper_playback.dll',
     'LibVLCSharp.dll',
     'LibVLCSharp.WPF.dll',
     'Onest.ttf',
@@ -343,6 +344,7 @@ if (-not $iconCheck) {
 
 Assert-PeX64 (Join-Path $publishDir 'Vesper.exe') 'Vesper.exe'
 Assert-PeX64 (Join-Path $publishDir 'vesper-engine.exe') 'vesper-engine.exe'
+Assert-PeX64 (Join-Path $publishDir 'vesper_playback.dll') 'vesper_playback.dll'
 Assert-PeX64 (Join-Path $publishDir 'libvlc\win-x64\libvlc.dll') 'libvlc.dll'
 
 $fileCount = @(Get-ChildItem -LiteralPath $publishDir -Recurse -File).Count

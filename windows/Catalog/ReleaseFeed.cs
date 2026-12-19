@@ -1,7 +1,4 @@
-using System.Buffers;
 using System.Collections.Concurrent;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -37,52 +34,10 @@ internal static class CatalogReleaseFeed
     {
         ct.ThrowIfCancellationRequested();
         if (Encoding.UTF8.GetByteCount(raw) > MaxBytes) throw new InvalidDataException();
-        string name = OperatingSystem.IsWindows() ? "vesper-engine.exe" : "vesper-engine";
-        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, name))
-        {
-            ArgumentList = { "release-feed", series switch { true => "tv", false => "movie", null => "all" } },
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            StandardInputEncoding = new UTF8Encoding(false)
-        };
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(6));
-        var token = limit.Token;
-        using var engine = Process.Start(start) ?? throw new IOException("Не удалось запустить движок");
-        void Stop()
-        {
-            try { if (!engine.HasExited) engine.Kill(); }
-            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { }
-        }
-
-        try
-        {
-            using var stop = token.Register(Stop);
-            // The engine reads the whole feed up to EOF before writing a single JSON array.
-            await using (var input = engine.StandardInput)
-                await input.WriteAsync(raw.AsMemory(), token).ConfigureAwait(false);
-            using var output = engine.StandardOutput;
-            var reply = new ArrayBufferWriter<byte>(16 * 1024);
-            int count;
-            while ((count = await output.BaseStream.ReadAsync(reply.GetMemory(), token).ConfigureAwait(false)) != 0)
-            {
-                if (reply.WrittenCount + count > MaxBytes) throw new InvalidDataException();
-                reply.Advance(count);
-            }
-            await engine.WaitForExitAsync(token).ConfigureAwait(false);
-            if (engine.ExitCode != 0) throw new InvalidDataException("Не удалось разобрать ленту релизов");
-            return ReadItems(reply.WrittenMemory, series);
-        }
-        catch (Exception) when (ct.IsCancellationRequested)
-        {
-            throw new OperationCanceledException(ct);
-        }
-        finally
-        {
-            Stop();
-        }
+        char mode = series switch { true => 'T', false => 'M', null => 'A' };
+        var json = await CatalogCore.ExchangeAsync((byte)mode, Encoding.UTF8.GetBytes(raw), MaxBytes, ct)
+            .ConfigureAwait(false);
+        return ReadItems(json, series);
     }
 
     private static List<CatalogFeedItem> ReadItems(ReadOnlyMemory<byte> json, bool? series)
@@ -138,18 +93,6 @@ internal static class CatalogReleaseFeed
         {
             return (new List<CatalogFeedItem>(), false);
         }
-    }
-
-    internal static List<CatalogFeedItem> Filter(IEnumerable<CatalogFeedItem> items, IReadOnlyList<string> tokens, int year)
-    {
-        List<CatalogFeedItem> result = new();
-        foreach (CatalogFeedItem item in items)
-        {
-            if (year > 0 && item.Year != year) continue;
-            if (!CatalogText.ContainsAll(CatalogText.Normalized(item.Title), tokens)) continue;
-            result.Add(item);
-        }
-        return result;
     }
 
     internal static Film ToFilm(CatalogFeedItem item, ZonaDetail? art)

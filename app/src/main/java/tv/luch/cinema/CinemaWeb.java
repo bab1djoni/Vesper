@@ -76,29 +76,36 @@ final class CinemaWeb {
               (u.getPort()==-1||u.getPort()==443)&&u.getUserInfo()==null;
         }catch(Exception e){return false;}
     }
+    private static JSONObject page(String html)throws JSONException{
+        return new JSONObject().put("profile","tv").put("html",html);
+    }
+    static Map<Integer,String> parseEpisodes(String html)throws JSONException{
+        JSONArray episodes=CatalogCore.call("zona.episodes",page(html)).getJSONArray("episodes");
+        Map<Integer,String> titles=new LinkedHashMap<>();
+        for(int i=0;i<episodes.length();i++){
+            JSONObject row=episodes.getJSONObject(i);
+            titles.put(row.getInt("number"),row.getString("title"));
+        }
+        return titles;
+    }
     void episodes(String url,Luch.Answer<Map<Integer,String>> done){
         if(!allowed(url)){done.accept(Collections.emptyMap());return;}
         app.io.execute(()->{
-            Map<Integer,String> titles=new TreeMap<>();
             try{
-                for(Element e:Jsoup.parse(html(url),url).select(".entity-episode-link[data-episode]")){
-                    String episodeDigits=e.attr("data-episode");
-                    if(!episodeDigits.matches("[1-9][0-9]{0,4}"))continue;
-                    String name=e.select(".entity-episode-name").text();
-                    titles.put(Integer.parseInt(episodeDigits),name.isEmpty()?"Серия "+episodeDigits:name);
-                }
-            }catch(Exception ignored){}
-            app.ui.post(()->done.accept(titles));
+                Map<Integer,String> titles=parseEpisodes(html(url));
+                app.ui.post(()->done.accept(titles));
+            }catch(Exception e){app.ui.post(()->done.accept(Collections.emptyMap()));}
         });
     }
     static String cap(String s){return s.isEmpty()?"":Character.toUpperCase(s.charAt(0))+s.substring(1);}
     static String html(String url)throws IOException{
         return new String(Luch.get(url,3*1024*1024),StandardCharsets.UTF_8);
     }
-    static void collect(Element doc,String key,Map<String,String> out){
-        for(Element o:doc.select("select[name="+key+"] option[value]")){
-            String val=o.val();
-            if(val.matches(key+"-[a-z0-9_-]+"))out.put(cap(o.text()),val);
+    private static void collect(JSONObject options,Map<String,String> out)throws JSONException{
+        Iterator<String> keys=options.keys();
+        while(keys.hasNext()){
+            String label=keys.next();
+            out.put(label,options.getString(label));
         }
     }
     static String filters(Film.Filter filter,Map<String,String> genres, Map<String,String> countries){
@@ -110,23 +117,23 @@ final class CinemaWeb {
         return rules.isEmpty()?"":"/filter/"+Film.join(rules,"/");
     }
     static List<Film> parse(String html,Map<String,String> genres,Map<String,String> countries) throws Exception {
-        Document doc=Jsoup.parse(html,BASE);
-        collect(doc,"genre",genres);collect(doc,"country",countries);
-        List<Film> out=new ArrayList<>();
-        for(Element li:doc.select("li.results-item-wrap")){
-            String path=li.select("a.results-item").attr("href");
-            String name=li.select(".results-item-title").text();
-            if(!allowed(BASE+path)||name.isEmpty())continue;
-            String img=li.select("meta[itemprop=image]").attr("content");
-            JSONObject obj=new JSONObject().put("id",CatalogContract.WEB+path).put("name",name).put("web",BASE+path)
-              .put("type",path.startsWith("/tvseries/")?"series":"movie")
-              .put("year",li.select(".results-item-year").text())
-              .put("imdbRating",li.select(".results-item-rating").text().replace(',','.'))
-              .put("poster",img.startsWith("https://")?img:"");
+        JSONObject listing;
+        try{listing=CatalogCore.call("zona.list",page(html));}
+        catch(JSONException e){throw new IOException("Недоступная страница",e);}
+        collect(listing.getJSONObject("genres"),genres);
+        collect(listing.getJSONObject("countries"),countries);
+        JSONArray cards=listing.getJSONArray("cards");
+        List<Film> out=new ArrayList<>(cards.length());
+        for(int i=0;i<cards.length();i++){
+            JSONObject card=cards.getJSONObject(i);
+            String path=card.getString("path");
+            if(!allowed(BASE+path))continue;
+            JSONObject obj=new JSONObject().put("id",CatalogContract.WEB+path).put("web",BASE+path)
+                .put("name",card.getString("title")).put("type",card.getBoolean("series")?"series":"movie")
+                .put("year",card.getInt("year")).put("imdbRating",card.getDouble("rating"))
+                .put("poster",card.getString("poster"));
             out.add(new Film(obj));
         }
-        if(out.isEmpty()&&doc.select("form.filters,.results,.search-results,.results-list,.results-not-found").isEmpty()&&!doc.title().contains("Поиск"))
-            throw new IOException("Недоступная страница");
         return out;
     }
     void list(boolean series,String term,int page,String rules,Luch.Answer<List<Film>> done){
@@ -146,43 +153,31 @@ final class CinemaWeb {
             }catch(Exception e){app.ui.post(()->app.listings.finish(url,null));}
         });
     }
-    static String synopsis(Document doc){
-        List<String> blocks=new ArrayList<>();
-        for(Element el:doc.select(".entity-desc-description")){
-            String text=el.text();
-            if(text.isEmpty()||blocks.contains(text))continue;
-            int last=blocks.size()-1;
-            if(last>=0){
-                String previous=blocks.get(last);
-                if(text.startsWith(previous+" ")){blocks.set(last,text);continue;}
-                if(previous.startsWith(text+" "))continue;
-            }
-            blocks.add(text);
-        }
-        return Film.join(blocks,"\n\n");
-    }
     static Film parseDetail(Film f,String html)throws Exception{
-        Document doc=Jsoup.parse(html,f.web);
+        JSONObject detail=CatalogCore.call("zona.detail",page(html).put("web",f.web).put("series",f.series));
         JSONObject obj=new JSONObject(f.json);
+        // Keep gallery and playback-specific links in the native client.
+        Document doc=Jsoup.parse(html,f.web);
         obj.put("stills",StillGallery.cinema(doc));
         String embed=doc.select("link[itemprop=embedUrl]").attr("abs:href");
-        String photo=doc.select("video[poster]").attr("abs:poster");
         if(allowed(embed))obj.put("embed",embed);
+        String photo=detail.getString("backdrop");
         if(photo.startsWith("https://"))obj.put("bg",photo);
-        Element original=doc.selectFirst("[itemprop=alternateName]");
-        if(original!=null)obj.put("original",original.text());
-        obj.put("desc",synopsis(doc));
-        obj.put("author",Film.join(new ArrayList<>(new LinkedHashSet<>(doc.select("[itemprop=director] [itemprop=name]").eachText())),", "));
-        obj.put("runtime",doc.select("meta[itemprop=duration]").attr("content"));
-        JSONArray genres=new JSONArray(),seasons=new JSONArray();
-        for(Element g:doc.select("[itemprop=genre]"))genres.put(cap(g.text()));
-        for(Element el:doc.select("a.entity-season")){
-            String link=el.absUrl("href");
-            if(allowed(link)&&link.startsWith(f.web+"/season-"))seasons.put(link);
+        String original=detail.getString("original");
+        if(!original.isEmpty())obj.put("original",original);
+        obj.put("desc",detail.getString("overview")).put("author",detail.getString("author"))
+            .put("runtime",detail.getString("runtime")).put("genres",detail.getJSONArray("genres"));
+        int minutes=detail.getInt("minutes");
+        if(minutes>0)obj.put("minutes",minutes);
+        JSONArray numbers=detail.getJSONArray("seasons"),seasons=new JSONArray();
+        for(int i=0;i<numbers.length();i++){
+            String link=f.web+"/season-"+numbers.getInt(i);
+            if(allowed(link))seasons.put(link);
         }
-        obj.put("genres",genres).put("seasons",seasons);
-        List<String> countries=new ArrayList<>();
-        for(Element c:doc.select("a[href*=/filter/country-]"))countries.add(c.text());
+        obj.put("seasons",seasons);
+        JSONArray labels=detail.getJSONArray("countries");
+        List<String> countries=new ArrayList<>(labels.length());
+        for(int i=0;i<labels.length();i++)countries.add(labels.getString(i));
         obj.put("country",Film.join(countries,", "));
         return new Film(obj);
     }

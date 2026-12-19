@@ -39,7 +39,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += ['**/libvesper.so']
+            keepDebugSymbols += ['**/libvesper.so', '**/libvesper_playback.so']
         }
         resources.excludes += ['META-INF/DEPENDENCIES', 'META-INF/INDEX.LIST']
     }
@@ -57,3 +57,40 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
 }
+
+// Host unit tests exercise the real catalog without loading Android ELF binaries.
+// Keep the path private to these tests so the optional live streaming checks stay opt-in.
+def suppliedEngine = providers.environmentVariable("VESPER_TEST_ENGINE").orNull
+def hostDir = layout.buildDirectory.dir("catalog-test-engine").get().asFile
+def hostName = System.getProperty("os.name").startsWith("Windows") ? "vesper-engine.exe" : "vesper-engine"
+def hostEngine = new File(hostDir, "debug/" + hostName)
+def buildHostEngine = tasks.register("buildCatalogTestEngine", Exec) {
+    workingDir rootProject.projectDir
+    commandLine "cargo", "build", "--locked", "--manifest-path", "engine/torrent/Cargo.toml",
+        "--bin", "vesper-engine", "--target-dir", hostDir.absolutePath
+}
+tasks.withType(Test).configureEach {
+    if (!suppliedEngine) dependsOn buildHostEngine
+    def executablePath = suppliedEngine ?: hostEngine.absolutePath
+    inputs.file(executablePath)
+    systemProperty "vesper.catalog.engine", executablePath
+}
+
+// Reject checked-in engines from before the browse protocol during packaging only.
+def verifyEngines = tasks.register("verifyCatalogEngines") {
+    def binaries = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"].collect { abi ->
+        file("src/main/jniLibs/" + abi + "/libvesper.so")
+    }
+    inputs.files(binaries)
+    doLast {
+        binaries.each { binary ->
+            if (!binary.isFile() || !new String(binary.bytes, "ISO-8859-1").contains("vesper-browse-v1")) {
+                throw new GradleException("Обновите " + binary + " через python3 engine/build-android.py")
+            }
+        }
+    }
+}
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("NativeLibs")) dependsOn verifyEngines
+}
+apply from: 'playback.gradle'

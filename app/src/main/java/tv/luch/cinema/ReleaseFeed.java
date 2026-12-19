@@ -84,15 +84,10 @@ final class ReleaseFeed {
         Matcher m=YEAR.matcher(term.trim());
         return m.find()&&m.start()>0?Integer.parseInt(m.group(1)):0;
     }
-    static List<Film> matches(List<Film> all,String term){
-        if(term.isEmpty())return all;
-        int year=queryYear(term);
-        String query=normalized(year==0?term:YEAR.matcher(term.trim()).replaceFirst(""));
-        List<Film> results=new ArrayList<>();
-        if(!query.isEmpty())for(Film f:all){
-            if((year==0||year==f.year)&&normalized(f.name).contains(query))results.add(f);
-        }
-        return results;
+    static List<Film> matches(List<Film> all,String term)throws JSONException{
+        if(term.isEmpty()||all.isEmpty())return all;
+        return CatalogCore.select(all,CatalogCore.call("tvFeed",new JSONObject()
+            .put("items",CatalogCore.titles(all)).put("query",term)));
     }
 
     // A name-only search also includes the smaller collections. A year selects one archive.
@@ -170,10 +165,7 @@ final class ReleaseFeed {
     private void feed(String address,Boolean series,String term,Luch.Answer<List<Film>> done){
         Luch.Answer<List<Film>> filter=rows->{
             if(rows==null||term.isEmpty()){done.accept(rows);return;}
-            app.io.execute(()->{
-                List<Film> hits=matches(rows,term);
-                app.ui.post(()->done.accept(hits));
-            });
+            app.browse(()->matches(rows,term),done);
         };
         List<Film> hit=lists.get(address);
         if(hit!=null&&android.os.SystemClock.elapsedRealtime()-fetched.get(address)<TTL){

@@ -34,6 +34,7 @@ public final class Watch extends Stage {
     private String animeFallbackSource;
     private RemoteStreams remote;
     private boolean remoteStarted,checkingAudio;
+    private long pendingTorrentSeek=-1;
     private static final String NO_AUDIO="Нет доступной русской озвучки. Выберите другую раздачу или источник.";
     boolean russianAudioOnly(){return release!=null;}
     boolean direct(){return "direct".equals(getIntent().getStringExtra("route"));}
@@ -46,6 +47,7 @@ public final class Watch extends Stage {
     }
     private int switchId;
     private Intent previousVideo;
+    private boolean directReady;
     private long previousPosition;
     void chooseVideo(DirectVideo.Option item){
         int token=++switchId;
@@ -101,12 +103,15 @@ public final class Watch extends Stage {
             previousPosition=position;
         }
         source=new Source(item.url,item.label(),item.height,-1);
-        getIntent().putExtra("source",item.url).putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label()).putExtra("hls",
+        directReady=false;
+        getIntent().putExtra("source",item.url).putExtra("videoPreference",item.preference())
+            .putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label()).putExtra("hls",
             item.provider==DirectVideo.Provider.RUTUBE||item.provider==DirectVideo.Provider.MOSFILM);
         setVideo(videoItem(),position);
         player.prepare();
     }
     private void restoreVideo(){
+        directReady=false;
         setIntent(previousVideo);
         previousVideo=null;
         source=new Source(getIntent().getStringExtra("source"),getIntent().getStringExtra("videoLabel"),0,-1);
@@ -132,9 +137,14 @@ public final class Watch extends Stage {
         boolean playWhenReady=true;
         float speed=1f;
         TrackSelectionParameters selection;
+        String torrentFile="",studio="";
+        int track;
         Session(Bundle state){
             if(state==null)return;
             position=state.getLong("resume",-1);
+            torrentFile=state.getString("torrentFile","");
+            studio=state.getString("studio","");
+            track=state.getInt("track",0);
             playWhenReady=state.getBoolean("continuePlaying",true);
             speed=state.getFloat("speed",1f);
             Bundle saved=state.getBundle("selection");
@@ -142,12 +152,16 @@ public final class Watch extends Stage {
         }
         void save(Bundle state){
             state.putLong("resume",position);
+            state.putString("torrentFile",torrentFile);
+            state.putString("studio",studio);
+            state.putInt("track",track);
             state.putBoolean("continuePlaying",playWhenReady);
             state.putFloat("speed",speed);
             if(selection!=null)state.putBundle("selection",selection.toBundle());
         }
         long startAt(boolean fromStart,long bookmark){
-            return position>=0?position:fromStart?0:bookmark;
+            return PlaybackCore.call("transport.resume","position",position,"restart",fromStart,
+                    "bookmark",bookmark).optLong("target");
         }
     }
     private Session session;
@@ -169,6 +183,13 @@ public final class Watch extends Stage {
         source=new Source(release==null?data.getStringExtra("source"):"","",0,data.getIntExtra("file",-1));
         queue=data.getStringArrayListExtra("queue");start=data.getBooleanExtra("start",false);
         session=new Session(b);
+        if(release!=null&&b==null){
+            session.studio=data.getStringExtra("studio");
+            if(data.getBooleanExtra("resumeFile",false)){
+                session.torrentFile=savedTorrentFile();
+                session.track=app.streamsHistory.getInt("track:"+id+":"+release,0);
+            }
+        }
         if(b!=null){
             Film current=app.byId.get(film);
             int height=b.getInt("mediaHeight",0);
@@ -199,7 +220,7 @@ public final class Watch extends Stage {
     }
     private void rememberSession(){
         if(player==null||finished||player.getCurrentMediaItem()==null)return;
-        session.position=player.getCurrentPosition();
+        session.position=pendingTorrentSeek>=0?pendingTorrentSeek:player.getCurrentPosition();
         // A temporary pause for audio verification must not become the user's pause.
         if(!checkingAudio){
             session.playWhenReady=player.getPlayWhenReady();
@@ -257,6 +278,7 @@ public final class Watch extends Stage {
         focus(btn(overlay,"Назад",BACK,null,49,342,132,this::finish));
         if(release!=null){
             remoteStarted=false;
+            pendingTorrentSeek=-1;
             openRemote();
         }else if(animeRoute()!=null){
             AnimeRoute route=animeRoute();
@@ -321,16 +343,21 @@ public final class Watch extends Stage {
     private void closePicker(){
         if(filePicker!=null){root.removeView(filePicker);filePicker=null;}
     }
+    private String savedTorrentFile(){
+        return app.streamsHistory.getString("torrentFile:"+id+":"+release,"");
+    }
+    private static String fileKey(EmbeddedStreams.VideoFile file){
+        return file.index+"|"+file.size+"|"+file.name;
+    }
     private int chooseTorrentFile(int run,List<EmbeddedStreams.VideoFile> files)throws InterruptedException{
-        String savedKey="torrentFile:"+id+":"+release;
-        String saved=getIntent().getBooleanExtra("resumeFile",false)?app.streamsHistory.getString(savedKey,""):"";
-        for(int i=0;i<files.size();i++){
-            EmbeddedStreams.VideoFile f=files.get(i);
-            if(saved.equals(f.index+"|"+f.size+"|"+f.name))return i;
-        }
         java.util.concurrent.ArrayBlockingQueue<Integer> answer=new java.util.concurrent.ArrayBlockingQueue<>(1);
         app.ui.post(()->{
             if(!valid(run)){answer.offer(-1);return;}
+            if(!session.torrentFile.isEmpty()){
+                for(int i=0;i<files.size();i++){
+                    if(session.torrentFile.equals(fileKey(files.get(i)))){answer.offer(i);return;}
+                }
+            }
             filePicker=put(root,frame(),0,0,960,540);
             filePicker.setBackgroundColor(INK);
             label(filePicker,"Выберите файл раздачи",52,26,855,45,24,PAPER,2);
@@ -358,8 +385,15 @@ public final class Watch extends Stage {
                 }
             });
             list.setOnItemClickListener((parent,view,i,key)->{
-                EmbeddedStreams.VideoFile file=files.get(i);
-                app.streamsHistory.edit().putString(savedKey,file.index+"|"+file.size+"|"+file.name).apply();
+                if(!valid(run)){answer.offer(-1);return;}
+                // Keep a tentative choice in this session until playback actually starts.
+                if(!session.torrentFile.isEmpty()){
+                    session.position=-1;
+                    session.selection=null;
+                    session.studio="";
+                    session.track=0;
+                }
+                session.torrentFile=fileKey(files.get(i));
                 closePicker();status.setText("Открываем файл…");answer.offer(i);
             });
             focus(list);
@@ -444,17 +478,19 @@ public final class Watch extends Stage {
         String what=code>0?"HTTP "+code:ex.errorCode>=4000&&ex.errorCode<5000?"кодек":"нет ответа";
         String format=published.get(variant).label.endsWith("HLS")?"HLS":"MP4";
         formatErrors+=(formatErrors.isEmpty()?"":"\u2003")+format+" "+what;
-        final long at=Math.max(player.getCurrentPosition(),session.position);
+        final long at=PlaybackCore.call("transport.resume","recover",true,
+            "position",player.getCurrentPosition(),"bookmark",session.position).optLong("target");
         if(++variant>=published.size()){publishedFailed(formatErrors);return;}
         overlay.setVisibility(View.VISIBLE);
         timer.post(()->{if(valid(run))selectPublished(at);});
     }
     void setup(){
+        directReady=false;
         animeFallbackSource=null;
         try {
             ExoPlayer.Builder builder=new ExoPlayer.Builder(this);
             checkingAudio=russianAudioOnly();
-            if(checkingAudio)builder.setTrackSelector(new RussianAudio.Selector(this,session.selection,getIntent().getStringExtra("studio")));
+            if(checkingAudio)builder.setTrackSelector(new RussianAudio.Selector(this,session.selection,session.studio,session.track));
             builder.setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000);
             builder.setLoadControl(app.rewind.buffers());
             player=builder.build();surface.setPlayer(player);
@@ -487,16 +523,6 @@ public final class Watch extends Stage {
                 }
                 @Override public void onIsPlayingChanged(boolean playing){
                     if(valid(run)&&playing&&release!=null)remoteStarted=true;
-                    if(valid(run)&&playing&&direct()&&app.video!=null&&app.video.target.key.equals(id)){
-                        for(DirectVideo.Option item:app.video.options)
-                            if(item.identity().equals(getIntent().getStringExtra("videoKey"))){
-                                app.video.saved=item.preference();
-                                app.prefs.edit().putString("lastDirect",app.video.saved)
-                                    .putString("directPick:"+id,item.preference())
-                                    .putString("directId:"+id,item.identity()).apply();
-                                break;
-                            }
-                    }
                     if(valid(run)&&controls!=null)controls.updateStatus();
                 }
                 @Override public void onPlaybackStateChanged(int state){
@@ -505,7 +531,18 @@ public final class Watch extends Stage {
                             &&!verifyAudio(player.getCurrentTracks()))return;
                     if(controls!=null)controls.updateStatus();
                     if(state==Player.STATE_READY){
+                        pendingTorrentSeek=-1;
                         previousVideo=null;
+                        // Switching while paused reaches READY without an isPlaying event.
+                        if(direct()&&!directReady){
+                            directReady=true;
+                            String preference=getIntent().getStringExtra("videoPreference");
+                            if(preference!=null){
+                                if(app.video!=null&&app.video.target.key.equals(id))app.video.saved=preference;
+                                app.prefs.edit().putString("lastDirect",preference).apply();
+                            }
+                            record(false);
+                        }
                         if(overlay.getVisibility()!=View.GONE){
                             overlay.setVisibility(View.GONE);focus(surface);
                             if(!player.getPlayWhenReady())controls.show();
@@ -548,7 +585,9 @@ public final class Watch extends Stage {
             }else{
                 setVideo(videoItem(),C.TIME_UNSET);
             }
-            long pos=session.startAt(start,release==null?app.pos(id):app.streamPos(id,release));
+            long bookmark=release==null?app.pos(id):PlaybackLibrary.torrentPosition(
+                savedTorrentFile(),session.torrentFile,app.streamPos(id,release));
+            long pos=session.startAt(start,bookmark);
             if(pos>0)player.seekTo(pos);
             player.prepare();
         }catch(Exception e){error("Не удалось запустить плеер");}
@@ -565,6 +604,18 @@ public final class Watch extends Stage {
         }
         return true;
     }
+    void rememberAudio(String label,int number){
+        // Keep oversized or URL-like metadata out of the system's saved instance state.
+        session.studio=label==null||label.length()>72||label.contains("://")||label.contains("magnet:")?"":label;
+        session.track=number;
+    }
+    void seekTo(long target){
+        // A restored paused session has no new isPlaying event. An explicit
+        // seek after track verification is a real action in that session.
+        if(release!=null&&!checkingAudio&&player.getPlaybackState()==Player.STATE_READY)remoteStarted=true;
+        player.seekTo(target);
+        if(release!=null)pendingTorrentSeek=player.getPlaybackState()==Player.STATE_BUFFERING?target:-1;
+    }
     void record(boolean ended){
         if(resolver!=null){
             if(resolver.duration>0)app.played(id,film,resolver.position,resolver.duration,ended,getIntent().getStringExtra("route"));
@@ -573,14 +624,18 @@ public final class Watch extends Stage {
         if(player==null)return;
         long duration=player.getDuration(),current=player.getCurrentPosition();
         if(release!=null){
-            if(remoteStarted&&(ended||player.getPlaybackState()==Player.STATE_READY)){
-                app.streamed(film,id,release,current,duration==C.TIME_UNSET?0:duration,ended);
-                String label=getIntent().getStringExtra("studio");
-                app.streamsHistory.edit().putString("studio:"+id+":"+release,label==null?"":label).apply();
-            }
+            int state=player.getPlaybackState();
+            app.saveStream(film,id,release,duration==C.TIME_UNSET?0:duration,
+                PlaybackLibrary.torrentCheckpoint(remoteStarted,state==Player.STATE_READY,
+                    state==Player.STATE_BUFFERING,current,pendingTorrentSeek,ended,
+                    session.torrentFile,session.studio,session.track));
             return;
         }
-        if(duration>0&&duration!=C.TIME_UNSET)app.played(id,film,current,duration,ended,getIntent().getStringExtra("route"));
+        if(duration<=0||duration==C.TIME_UNSET)return;
+        if(direct())app.saveLocal(id,film,duration,"direct",
+            PlaybackLibrary.directProgress(directReady,broken,current,duration,ended),
+            getIntent().getStringExtra("videoPreference"),getIntent().getStringExtra("videoKey"));
+        else app.played(id,film,current,duration,ended,getIntent().getStringExtra("route"));
     }
     void error(String reason){
         broken=true;stop();root.removeAllViews();

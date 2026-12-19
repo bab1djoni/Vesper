@@ -174,3 +174,43 @@ async fn renew_expired_playlist_once_and_validate_file() {
         }
     }
 }
+
+#[test]
+fn search_reads_video_props_and_checks_identity_and_duration() {
+    let q = Query {
+        season: 1,
+        episode: 2,
+        ..movie()
+    };
+    let title = "Кино. Сезон 1. Серия 2";
+    let row = json!({
+        "name":title,"openMovieLink":"/video/123?example",
+        "movie":{"id":"123","title":title,"duration":5342040,"blocked":false},
+        "warning":false,"loading":false,"wait":false
+    });
+    let props = |rows: Value| {
+        let data = json!({"videos":{"list":rows}})
+            .to_string()
+            .replace('"', "&quot;");
+        format!(r#"<video-search-result data-props="{data}"></video-search-result>"#)
+    };
+    let list = candidates(&q, &props(json!([row, row])));
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].key, "123");
+    assert_eq!(list[0].seconds, 5342);
+    for (field, invalid) in [
+        ("/openMovieLink", json!("https://example.test/video/123")),
+        ("/movie/id", json!("1234")),
+        ("/movie/blocked", json!(true)),
+        ("/movie/title", json!("Кино. Сезон 1. Серия 3")),
+        ("/movie/duration", json!(1000)),
+        ("/movie/duration", json!(4294972638000_u64)),
+        ("/warning", json!(true)),
+    ] {
+        let mut bad = row.clone();
+        *bad.pointer_mut(field).unwrap() = invalid;
+        assert!(candidates(&q, &props(json!([bad]))).is_empty(), "{field}");
+    }
+    let other = Query { episode: 3, ..q };
+    assert!(candidates(&other, &props(json!([row]))).is_empty());
+}

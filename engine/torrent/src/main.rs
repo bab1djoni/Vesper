@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod browse;
+mod catalog_session;
 mod release_feed;
 
 use std::process::ExitCode;
@@ -11,6 +13,16 @@ fn main() -> ExitCode {
             run_engine();
             ExitCode::SUCCESS
         }
+        (Some(command), None, None) if command == "catalog-v1" => {
+            match catalog_session::run(std::io::stdin().lock(), std::io::stdout().lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            }
+        }
+        (Some(command), None, None) if command == "browse" => match browse::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
         (Some(command), Some(mode), None) if command == "release-feed" => {
             let series = match mode.to_str() {
                 Some("movie") => Some(false),

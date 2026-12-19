@@ -2,6 +2,8 @@
 
 mod aniliberty;
 mod bencode;
+#[path = "playback/cache_policy.rs"]
+mod cache_policy;
 pub mod catalog;
 mod discovery;
 mod metadata;
@@ -9,8 +11,11 @@ mod peer;
 mod protocol;
 mod providers;
 mod stream;
+#[path = "playback/transfer.rs"]
+mod transfer;
 mod window;
 
+pub use aniliberty::valid_hls;
 pub use protocol::run;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{watch, Semaphore};

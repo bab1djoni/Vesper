@@ -35,8 +35,23 @@ public final class Luch extends Application {
     SharedPreferences prefs,streamsHistory;
     Typeface font,bold,display;
     int libraryVersion;
+    // Keep local catalog jobs ordered and independent of slow provider downloads.
+    private final Executor catalog=Executors.newSingleThreadExecutor();
+    interface CatalogJob<T>{ T run()throws JSONException; }
+    <T> void browse(CatalogJob<T> job,Answer<T> done){
+        catalog.execute(()->{
+            try{
+                T result=job.run();
+                ui.post(()->done.accept(result));
+            }catch(JSONException failure){
+                ui.post(()->done.accept(null));
+            }
+        });
+    }
+
     @Override public void onCreate(){
         super.onCreate();
+        CatalogCore.install(this);
         io.execute(rewind::initialize);
         prefs=getSharedPreferences("cinema",MODE_PRIVATE);
         streamsHistory=getSharedPreferences("stream_bookmarks",MODE_PRIVATE);
@@ -83,27 +98,34 @@ public final class Luch extends Application {
         if(f.media.isEmpty()&&(fav(f)||prefs.contains("last:"+f.id)||prefs.contains("link:"+f.id)))persist(f);
     }
     void persist(Film f){if(f.media.isEmpty())prefs.edit().putString("item:"+f.id,f.json).apply();}
+    private final PlaybackLibrary libraryLogic=new PlaybackLibrary(this);
     void toggle(Film f){
         remember(f);persist(f);
-        if(fav(f))prefs.edit().remove("fav:"+f.id).apply();
-        else prefs.edit().putLong("fav:"+f.id,System.currentTimeMillis()).apply();
+        if(PlaybackLibrary.toggleFavorite(f.id,fav(f)))prefs.edit().putLong("fav:"+f.id,System.currentTimeMillis()).apply();
+        else prefs.edit().remove("fav:"+f.id).apply();
         libraryVersion++;
     }
     void played(String item,String id,long pos,long dur,boolean ended,String route){
-        if(!ended&&pos<1200)return;
+        saveLocal(item,id,dur,route,PlaybackLibrary.progress(pos,dur,ended,false),null,null);
+    }
+    void saveLocal(String item,String id,long dur,String route,JSONObject update,String preference,String identity){
+        if(!update.optBoolean("save"))return;
         useLocalClock(id,LocalStream.itemBase(item));
         if(!prefs.contains("last:"+id)&&byId.containsKey(id))persist(byId.get(id));
-        long last=ended?0:pos;
-        prefs.edit().putLong("last:"+id,System.currentTimeMillis()).remove("hidden:"+id)
+        long last=update.optLong("resume");
+        SharedPreferences.Editor edit=prefs.edit().putLong("last:"+id,System.currentTimeMillis()).remove("hidden:"+id)
               .putString("route:"+id,route==null?"media":route).putString("ep:"+id,item)
               .putString("fileKey:"+LocalStream.itemBase(item),item)
-              .putLong("pos:"+item,last).putLong("dur:"+item,dur).putBoolean("done:"+item,ended).apply();
+              .putLong("pos:"+item,last).putLong("dur:"+item,dur).putBoolean("done:"+item,update.optBoolean("finished"));
+        if(preference!=null&&identity!=null)
+            edit.putString("directPick:"+item,preference).putString("directId:"+item,identity);
+        edit.apply();
         libraryVersion++;
     }
     // The site owns its seek position. A visit with no available clock must
     // never replace a file position or masquerade as a known playback time.
     void webPlayed(String id,long pos,long dur,boolean ended){
-        if(id==null||!byId.containsKey(id)||!ended&&pos>=0&&pos<1200)return;
+        if(id==null||!byId.containsKey(id)||!PlaybackLibrary.progress(pos,dur,ended,true).optBoolean("save"))return;
         useLocalClock(id,id);
         if(!prefs.contains("last:"+id))persist(byId.get(id));
         SharedPreferences.Editor ed=prefs.edit().putLong("last:"+id,System.currentTimeMillis())
@@ -117,29 +139,30 @@ public final class Luch extends Application {
             streamsHistory.edit().remove("active:"+film).remove("pick:"+item).apply();
     }
     void streamed(String film,String item,String release,long pos,long dur,boolean ended){
-        if(!ended&&pos<1200)return;
+        saveStream(film,item,release,dur,PlaybackLibrary.progress(pos,dur,ended,false));
+    }
+    void saveStream(String film,String item,String release,long dur,JSONObject update){
+        if(!update.optBoolean("save"))return;
         long stamp=System.currentTimeMillis();
         String version=item+":"+release;
-        streamsHistory.edit().putString("active:"+film,item).putLong("stamp:"+film,stamp)
-            .putString("pick:"+item,release).putLong("pos:"+version,ended?0:pos)
-            .putLong("dur:"+version,Math.max(0,dur)).putBoolean("done:"+version,ended).apply();
+        SharedPreferences.Editor edit=streamsHistory.edit().putString("active:"+film,item).putLong("stamp:"+film,stamp)
+            .putString("pick:"+item,release).putLong("pos:"+version,update.optLong("resume"))
+            .putLong("dur:"+version,Math.max(0,dur)).putBoolean("done:"+version,update.optBoolean("finished"));
+        String file=update.optString("file");
+        if(!file.isEmpty())edit.putString("torrentFile:"+version,file);
+        if(update.has("studio"))edit.putString("studio:"+version,update.optString("studio"))
+            .putInt("track:"+version,update.optInt("track"));
+        edit.apply();
         prefs.edit().putLong("last:"+film,stamp).remove("hidden:"+film).apply();
         libraryVersion++;
     }
     String streamPick(String key){return streamsHistory.getString("pick:"+key,"");}
     long streamPos(String key,String release){return streamsHistory.getLong("pos:"+key+":"+release,0);}
-    String streamItem(Film f){
-        if(streamsHistory.getLong("stamp:"+f.id,-1)!=prefs.getLong("last:"+f.id,0))return "";
-        return streamsHistory.getString("active:"+f.id,"");
-    }
-    String route(Film f){return streamItem(f).isEmpty()?prefs.getString("route:"+f.id,""):"remote";}
+    String streamItem(Film f){return libraryLogic.bookmark(f).optString("item");}
+    String route(Film f){return libraryLogic.bookmark(f).optString("route");}
     boolean fromSite(Film f){return "site".equals(route(f));}
     long webPos(String id){return prefs.getLong("webPos:"+id,0);}
-    long resumePos(Film f){
-        String item=streamItem(f);
-        if(!item.isEmpty())return streamPos(item,streamPick(item));
-        return fromSite(f)?webPos(f.id):pos(episode(f));
-    }
+    long resumePos(Film f){return libraryLogic.bookmark(f).optLong("position");}
     String mediaKey(String base){return prefs.getString("fileKey:"+base,base);}
     long mediaPos(String base){
         String pick=streamPick(base);
@@ -155,41 +178,17 @@ public final class Luch extends Application {
     }
     void resetHistory(Film f){
         SharedPreferences.Editor remote=streamsHistory.edit();
-        for(String key:streamsHistory.getAll().keySet()){
-            String item=key.substring(key.indexOf(':')+1);
-            if(item.equals(f.id)||item.startsWith(f.id+":"))remote.remove(key);
-        }
+        for(String key:HistoryKeys.matching(streamsHistory.getAll().keySet(),f.id,true))remote.remove(key);
         remote.apply();
         SharedPreferences.Editor ed=prefs.edit();
-        for(String key:prefs.getAll().keySet())if(HistoryKeys.belongsTo(key,f.id))ed.remove(key);
+        for(String key:HistoryKeys.matching(prefs.getAll().keySet(),f.id,false))ed.remove(key);
         ed.apply();libraryVersion++;
     }
     String episode(Film f){return prefs.getString("ep:"+f.id,f.id);}
-    boolean watched(Film f){
-        String item=streamItem(f);
-        return item.isEmpty()?prefs.getBoolean(fromSite(f)?"webDone:"+f.id:"done:"+episode(f),false):episodeDone(item);
-    }
+    boolean watched(Film f){return libraryLogic.bookmark(f).optBoolean("finished");}
     long pos(String id){return prefs.getLong("pos:"+id,0);}
-    float fraction(Film f){
-        String key=episode(f);
-        String item=streamItem(f);
-        long dur=item.isEmpty()?prefs.getLong(fromSite(f)?"webDur:"+f.id:"dur:"+key,0):
-            streamsHistory.getLong("dur:"+item+":"+streamPick(item),0);
-        return dur<=0?0:Math.min(1f,(float)resumePos(f)/dur);
-    }
-    ArrayList<Film> library(String prefix,boolean resume){
-        ArrayList<Film> items=new ArrayList<>();
-        Map<Film,Long> stamps=new HashMap<>();
-        for(Film f:byId.values()){
-            long stamp=prefs.getLong(prefix+f.id,0);
-            if(stamp>0&&(!prefix.equals("last:")||!prefs.getBoolean("hidden:"+f.id,false))&&
-                    (!resume||resumePos(f)>0||fromSite(f)&&!watched(f))){
-                items.add(f);stamps.put(f,stamp);
-            }
-        }
-        Collections.sort(items,(a,b)->Long.compare(stamps.get(b),stamps.get(a)));
-        return items;
-    }
+    float fraction(Film f){return (float)libraryLogic.bookmark(f).optDouble("fraction",0);}
+    ArrayList<Film> library(String prefix,boolean resume){return libraryLogic.list(prefix,resume);}
     static String time(long millis){
         int total=(int)Math.max(0,millis/1000);
         return String.format(Locale.ROOT,total>=3600?"%d:%02d:%02d":"%2$d:%3$02d",total/3600,total/60%60,total%60);

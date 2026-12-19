@@ -3,8 +3,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 
 namespace Vesper;
 
@@ -20,26 +18,20 @@ internal enum CatalogFetchKind
 /// HTTPS-only client for catalog sources. Bounds response size, concurrency and time;
 /// keeps fresh responses in memory/disk and falls back to stale cached data when offline.
 /// </summary>
-internal static class CatalogHttp
+internal static partial class CatalogHttp
 {
     private const int GateLimit = 16;
-    private const int RawDiskLimit = 320;
     private const int MemoryLimit = 384;
     private static readonly TimeSpan StaleRawAge = TimeSpan.FromDays(7);
 
     private static readonly HttpClient Client = CreateClient();
+    private static readonly SemaphoreSlim ShikiGate = new(1, 1);
+    private static long _lastShikiTicks;
     private static readonly SemaphoreSlim Gate = new(GateLimit, GateLimit);
     private static readonly ConcurrentDictionary<string, RawEntry> Memory = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, ImageEntry> Images = new(StringComparer.Ordinal);
     private static readonly object PruneSync = new();
     private static readonly UTF8Encoding Utf8NoBom = new(false);
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        PropertyNameCaseInsensitive = true
-    };
-    private static int _writes;
-
     private sealed record RawEntry(string Body, long Expires, long Saved);
 
     private sealed record ImageEntry(bool Ok, long Expires);
@@ -132,13 +124,40 @@ internal static class CatalogHttp
         if (TryReadDisk(url, out string diskBody, out long diskSaved))
         {
             long age = wall - diskSaved;
-            if (age >= 0 && age <= ttlMs)
+            if (!Refresh && age >= 0 && age <= ttlMs)
             {
                 Memory[url] = new RawEntry(diskBody, now + (ttlMs - age), diskSaved);
                 return diskBody;
             }
         }
 
+        if (!url.StartsWith(ShikimoriCatalog.Shiki + "/", StringComparison.Ordinal))
+            return await LoadAsync(url, kind, ttlMs, load, ct).ConfigureAwait(false);
+
+        await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (Memory.TryGetValue(url, out hit) && hit.Expires > Environment.TickCount64) return hit.Body;
+            long wait = _lastShikiTicks + 160 - Environment.TickCount64;
+            if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
+            try
+            {
+                return await LoadAsync(url, kind, ttlMs, load, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _lastShikiTicks = Environment.TickCount64;
+            }
+        }
+        finally
+        {
+            ShikiGate.Release();
+        }
+    }
+
+    private static async Task<string> LoadAsync(string url, CatalogFetchKind kind, long ttlMs,
+        Func<CancellationToken, Task<string>>? load, CancellationToken ct)
+    {
         try
         {
             string body;
@@ -161,7 +180,7 @@ internal static class CatalogHttp
             if (Memory.TryGetValue(url, out RawEntry? stale) && stale.Body.Length > 0) return stale.Body;
             if (TryReadDisk(url, out string oldBody, out long oldSaved))
             {
-                long age = wall - oldSaved;
+                long age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - oldSaved;
                 if (age <= (long)StaleRawAge.TotalMilliseconds)
                 {
                     Memory[url] = new RawEntry(oldBody, Environment.TickCount64 + 60_000, oldSaved);
@@ -357,6 +376,8 @@ internal static class CatalogHttp
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
+    static partial void AfterWrite();
+
     private static bool TryReadDisk(string url, out string body, out long saved)
     {
         body = string.Empty;
@@ -365,7 +386,7 @@ internal static class CatalogHttp
         {
             string path = Path.Combine(RawDir, Hash(url) + ".json");
             if (!File.Exists(path)) return false;
-            RawDisk? disk = JsonSerializer.Deserialize<RawDisk>(File.ReadAllText(path, Encoding.UTF8), JsonOptions);
+            RawDisk? disk = ReadRaw(File.ReadAllText(path, Encoding.UTF8));
             if (disk == null || !string.Equals(disk.Url, url, StringComparison.Ordinal)) return false;
             if (string.IsNullOrEmpty(disk.Body)) return false;
             body = disk.Body;
@@ -386,11 +407,11 @@ internal static class CatalogHttp
             Directory.CreateDirectory(RawDir);
             string path = Path.Combine(RawDir, Hash(url) + ".json");
             temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            string json = JsonSerializer.Serialize(new RawDisk { Url = url, Saved = saved, Body = body }, JsonOptions);
+            string json = WriteRaw(new RawDisk { Url = url, Saved = saved, Body = body });
             File.WriteAllText(temp, json, Utf8NoBom);
             File.Move(temp, path, true);
             temp = null;
-            if (Interlocked.Increment(ref _writes) % 24 == 0) Prune(RawDir, RawDiskLimit, 256);
+            AfterWrite();
         }
         catch (Exception)
         {

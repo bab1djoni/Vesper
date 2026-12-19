@@ -12,4 +12,8 @@
     <StackTraceSupport>false</StackTraceSupport>
     <EventSourceSupport>false</EventSourceSupport>
   </PropertyGroup>
+  <!-- Ignore files left behind in build folders staged by older versions. -->
+  <ItemGroup>
+    <Compile Remove="PlaybackBridge.cs;RewindSession.cs;RewindStore.cs;Downloads/SegmentedVideo.cs;Downloads/SegmentedMp4.cs;Downloads/SegmentedTs.cs" />
+  </ItemGroup>
 </Project>

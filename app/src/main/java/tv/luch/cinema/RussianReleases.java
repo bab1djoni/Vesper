@@ -32,32 +32,15 @@ final class RussianReleases {
             return new JSONObject(new String(Luch.read(c.getInputStream(),2048*1024),StandardCharsets.UTF_8)).getJSONArray("data");
         }finally{c.disconnect();}
     }
-    static boolean enough(boolean series,int episodes){return series?episodes>=2:episodes==1;}
-    private static boolean same(Film f,JSONObject r,int id){
-        return r!=null&&id>0&&r.optInt("id")==id&&r.optInt("isActive")==1&&r.optInt("isHentai",1)==0
-            &&r.optInt("myAnimeListId")==value(f,"shiki")&&r.optInt("year")==f.year
-            &&text(r,"type").equals(kind(f));
-    }
     private static String kind(Film f){
         try{return new JSONObject(f.json).getString("animeKind");}catch(JSONException e){return "";}
     }
-    static boolean confirmed(Film f,int id,JSONArray rows){
-        int max=value(f,"episodes"),first=0;
-        if(!enough(f.series,max)||value(f,"shiki")<=0)return false;
-        for(int i=0;i<rows.length();i++){
-            JSONObject t=rows.optJSONObject(i);
-            if(t==null||t.optInt("isActive")!=1||!"voiceRu".equals(text(t,"type"))
-                ||!"ru".equals(text(t,"typeLang"))||!"voice".equals(text(t,"typeKind"))
-                ||t.optInt("seriesId")!=id||!same(f,t.optJSONObject("series"),id))continue;
-            JSONObject ep=t.optJSONObject("episode");
-            if(ep==null||ep.optInt("id")<=0||ep.optInt("id")!=t.optInt("episodeId")||ep.optInt("seriesId")!=id
-                ||ep.optInt("isActive")!=1||!kind(f).equals(text(ep,"episodeType")))continue;
-            int n=ep.optInt("episodeInt");
-            if(n<1||n>max||n!=ep.optDouble("episodeInt",-1))continue;
-            if(!f.series||first!=0&&first!=n)return true;
-            first=n;
-        }
-        return false;
+    private static JSONObject credits(Film f,JSONArray rows)throws JSONException{
+        return new JSONObject().put("tv",true).put("body",rows).put("shiki",value(f,"shiki"))
+            .put("year",f.year).put("kind",kind(f)).put("series",f.series).put("episodes",value(f,"episodes"));
+    }
+    static boolean confirmed(Film f,int id,JSONArray rows)throws JSONException{
+        return CatalogCore.call("anime.voices",credits(f,rows).put("seriesId",id)).getBoolean("confirmed");
     }
     boolean verify(Film f)throws Exception{
         String key=f.id+"/"+f.year+"/"+kind(f)+"/"+value(f,"episodes");
@@ -68,10 +51,7 @@ final class RussianReleases {
         int id=value(f,"anime365");
         if(id<=0){
             JSONArray matches=read.get("series?myAnimeListId="+value(f,"shiki")+"&isHentai=0&limit=2");
-            for(int i=0;i<matches.length();i++){
-                JSONObject r=matches.optJSONObject(i);
-                if(r!=null&&same(f,r,r.optInt("id"))){id=r.optInt("id");break;}
-            }
+            id=CatalogCore.call("anime.series",credits(f,matches)).getInt("seriesId");
         }
         boolean ok=id>0&&confirmed(f,id,read.get("translations?type=voiceRu&seriesId="+id+"&limit="+(f.series?20:5)));
         synchronized(checked){

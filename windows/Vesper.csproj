@@ -54,4 +54,5 @@
     <Content Include="$(PkgMicrosoft_Web_WebView2)/NOTICE.txt" Link="NOTICE-WEBVIEW2.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Import Project="PlaybackCore.targets" />
 </Project>

@@ -6,12 +6,12 @@ import Foundation
         <a href="/tvseries/test-1"><div class="results-item-title" itemprop="name">Тест &amp; Я</div>
         <span class="results-item-rating"><span>8.2</span></span><span class="results-item-year">2026</span></a></li>
         """#
-        let list = Catalog.cards(snippet + snippet)
+        let list = try await Catalog.cards(snippet + snippet)
         precondition(list.count == 1 && list[0].title == "Тест & Я" && list[0].rating == "8.2")
         let series = list[0]
         precondition(series.player(season: 2, episode: 3)?.path == "/tvseries/test-1/season-2/episode-3")
         precondition(series.player(season: 0, episode: 1) == nil)
-        let detail = Catalog.parseDetail(#"<a href="/tvseries/test-1/season-2"><span class="entity-episode-link" data-episode="8">"#, film: series)
+        let detail = try await Catalog.parseDetail(#"<a href="/tvseries/test-1/season-2"><span class="entity-episode-link" data-episode="8">"#, film: series)
         precondition(detail.seasons == [2] && detail.episodes == [8])
         precondition(Catalog.trusted("https://aniliberty.top.example.org", ["aniliberty.top"]) == nil)
         precondition(Catalog.trusted("http://aniliberty.top", ["aniliberty.top"]) == nil)
@@ -28,12 +28,26 @@ import Foundation
         precondition(series.record.card.id == series.id)
         let anime = Film(id:"/anime/77",title:"Сериал",year:2026,poster:nil)
         precondition(anime.record.card.liberty == 77 && anime.record.card.multiple)
-        let episodes: [Catalog.Row] = [
+        let episodes: [[String:Any]] = [
             ["release_id": 77, "ordinal": 2], ["release_id": 77, "ordinal": 1],
             ["release_id": 77, "ordinal": 1], ["release_id": 77, "ordinal": 2.5],
             ["release_id": 67, "ordinal": 3], ["ordinal": 4], ["release_id": 77, "ordinal": 0]
         ]
-        precondition(Catalog.episodeNumbers(episodes, release: 77) == [1, 2])
+        let numbers = try await Catalog.episodeNumbers(JSONSerialization.data(withJSONObject:[
+            "id":77, "is_blocked_by_geo":false, "is_blocked_by_copyrights":false, "episodes":episodes
+        ] as [String:Any]),release:77)
+        precondition(numbers == [1, 2])
+        let earlier = Film(id:"/movies/earlier",title:"Фильм 10",year:2020,poster:nil,rating:"8.5")
+        let later = Film(id:"/movies/later",title:"Фильм 2",year:2023,poster:nil,rating:"7.5")
+        var criteria = Criteria(sort:1)
+        let newest = try await criteria.apply([earlier,later],watched:[])
+        precondition(newest == [later,earlier])
+        criteria.sort=3
+        let localized = try await criteria.apply([earlier,later],watched:[])
+        precondition(localized == [later,earlier])
+        criteria.fresh=true
+        let unseen = try await criteria.apply([earlier,later],watched:[later.id])
+        precondition(unseen == [earlier])
         print("Offline checks passed")
         guard CommandLine.arguments.contains("--live") else { return }
         await withTaskGroup(of: String.self) { group in

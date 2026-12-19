@@ -98,8 +98,48 @@ fn clock(text: &str) -> Option<i32> {
     (m < 60 && s < 60).then_some((h * 60 + m) * 60 + s)
 }
 
-fn candidates(q: &Query, body: &str) -> Vec<Source> {
-    let doc = Html::parse_document(body);
+fn candidate(q: &Query, title: &str, path: &str, seconds: i32) -> Option<Source> {
+    let key = path.strip_prefix("/video/")?.split('?').next()?;
+    if !digits(key) || key.len() > 20 || !matches(q, title, seconds) {
+        return None;
+    }
+    Some(Source {
+        provider: "ok".into(),
+        key: key.into(),
+        voice: voice(title).into(),
+        seconds,
+        ..Source::default()
+    })
+}
+
+fn video_props(q: &Query, doc: &Html) -> Option<Vec<Source>> {
+    let selector = Selector::parse("video-search-result[data-props]").unwrap();
+    let props = doc.select(&selector).next()?.attr("data-props")?;
+    let data: Value = serde_json::from_str(props).ok()?;
+    let rows = data["videos"]["list"].as_array()?;
+    Some(
+        rows.iter()
+            .take(23)
+            .filter_map(|row| {
+                let movie = &row["movie"];
+                if movie["blocked"] != false
+                    || row["warning"] == true
+                    || row["wait"] == true
+                    || row["loading"] == true
+                {
+                    return None;
+                }
+                let title = row["name"].as_str()?;
+                let path = row["openMovieLink"].as_str()?;
+                let seconds = i32::try_from(movie["duration"].as_u64()? / 1000).ok()?;
+                let source = candidate(q, title, path, seconds)?;
+                (movie["id"] == source.key && movie["title"] == title).then_some(source)
+            })
+            .collect(),
+    )
+}
+
+fn html_cards(q: &Query, doc: &Html) -> Vec<Source> {
     // In horizontal results the duration is inside the thumbnail, but the
     // title and link are in a sibling. Keep both bound to one search result.
     let wrapper = Selector::parse(".video_search_result_video-card").unwrap();
@@ -111,27 +151,21 @@ fn candidates(q: &Query, body: &str) -> Vec<Source> {
     let headline = Selector::parse("h3.video_search_result_name[title]").unwrap();
     let href = Selector::parse("a[href]").unwrap();
     let clock_text = Selector::parse(".video-card_duration").unwrap();
-    let mut list: Vec<_> = doc
-        .select(&cards)
+    doc.select(&cards)
         .take(23)
         .filter_map(|card| {
             let heading = card.select(&headline).next()?;
             let title = heading.attr("title")?;
             let path = heading.select(&href).next()?.attr("href")?;
-            let key = path.strip_prefix("/video/")?.split('?').next()?;
             let seconds = clock(&card.select(&clock_text).next()?.text().collect::<String>())?;
-            if !digits(key) || key.len() > 20 || !matches(q, title, seconds) {
-                return None;
-            }
-            Some(Source {
-                provider: "ok".into(),
-                key: key.into(),
-                voice: voice(title).into(),
-                seconds,
-                ..Source::default()
-            })
+            candidate(q, title, path, seconds)
         })
-        .collect();
+        .collect()
+}
+
+fn candidates(q: &Query, body: &str) -> Vec<Source> {
+    let doc = Html::parse_document(body);
+    let mut list = video_props(q, &doc).unwrap_or_else(|| html_cards(q, &doc));
     list.sort_by_key(|s| off_runtime(q, s.seconds));
     // Prefer a second voice before trying an alternative publication of the first.
     let mut ids = HashSet::new();

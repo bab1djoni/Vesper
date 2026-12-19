@@ -26,6 +26,7 @@ public partial class MainWindow
         public bool CompletedFirstLoad;
         public int LoadGeneration;
         public int FilterRevision;
+        public int RenderRevision;
         public double ScrollOffset;
         public string? FocusFilmId;
         public bool FocusInGrid;
@@ -193,7 +194,7 @@ public partial class MainWindow
                 _suppressGridReveal = sectionChanged;
                 try
                 {
-                    RenderBrowseList(state, preserveLivePosition: false);
+                    if (!await RenderBrowseListAsync(state, preserveLivePosition: false)) return;
                 }
                 finally
                 {
@@ -433,12 +434,19 @@ public partial class MainWindow
     {
         if (_currentBrowse is not { } state || !IsCurrentBrowse(state))
             return;
-        if (state.Pager.IsLoading || state.Pager.Finished)
+        if (state.Pager.IsLoading || state.Pager.Finished && !state.Pager.FilterFailed)
             return;
 
         var retryHadFocus = BrowseRetryButton.IsKeyboardFocusWithin;
         var grid = state.Section == "home" ? HomeGrid : CatalogGrid;
-        await RunBrowseLoadLoopAsync(state);
+        if (state.Pager.FilterFailed)
+        {
+            if (!await RenderBrowseListAsync(state, preserveLivePosition: true)) return;
+            SyncBrowseToolbar(state);
+            UpdateBrowseFooter(state);
+            KickBrowseFillFromViewport();
+        }
+        else await RunBrowseLoadLoopAsync(state);
         if (!retryHadFocus || !IsCurrentBrowse(state) || state.Pager.IsLoading)
             return;
         if (Keyboard.FocusedElement is FrameworkElement focused && focused.IsVisible)
@@ -569,7 +577,7 @@ public partial class MainWindow
 
                 var added = pager.ApplyPage(page);
                 state.CompletedFirstLoad = true;
-                RenderBrowseList(state, preserveLivePosition: true);
+                if (!await RenderBrowseListAsync(state, preserveLivePosition: true, cts.Token)) return;
                 UpdateBrowseFooter(state);
                 if (added > 0)
                     SyncBrowseToolbar(state);
@@ -609,12 +617,39 @@ public partial class MainWindow
         }
     }
 
-    private void RenderBrowseList(BrowseState state, bool preserveLivePosition)
+    private async Task<bool> RenderBrowseListAsync(BrowseState state, bool preserveLivePosition, CancellationToken ct = default)
     {
-        if (!IsCurrentBrowse(state))
-            return;
+        if (!IsCurrentBrowse(state)) return false;
+        var pager = state.Pager;
+        var revision = ++state.RenderRevision;
+        var filter = state.Filter;
+        bool Current() => !_isClosing && !ct.IsCancellationRequested && IsCurrentBrowse(state) &&
+            state.RenderRevision == revision && ReferenceEquals(state.Pager, pager) && state.Filter == filter;
 
-        var display = ApplyBrowseFilter(state);
+        IReadOnlyList<Film> display = pager.Films;
+        if (display.Count > 0 && (filter.Count != 0 || filter.Sort != 0))
+        {
+            var films = display.ToArray();
+            var watched = filter.Fresh
+                ? films.Where(StateStore.IsFilmWatched).Select(f => f.Id).ToHashSet(StringComparer.Ordinal)
+                : null;
+            try
+            {
+                display = await Task.Run(() => CatalogCore.FilterAsync(films, filter,
+                    watched == null ? null : watched.Contains, ct), ct);
+            }
+            catch (Exception)
+            {
+                if (Current())
+                {
+                    pager.FilterFailed = true;
+                    UpdateBrowseFooter(state);
+                }
+                return false;
+            }
+            if (!Current()) return false;
+        }
+        pager.FilterFailed = false;
         var isHome = state.Section == "home";
         var grid = isHome ? HomeGrid : CatalogGrid;
         IList<FilmCardVm> items = isHome ? _homeItems : _catalogItems;
@@ -668,25 +703,7 @@ public partial class MainWindow
             && !homeWasHidden;
         if (revealGrid)
             Motion.RevealWithShift(grid, Motion.GridShift, Motion.GridMs);
-    }
-
-    private static IReadOnlyList<Film> ApplyBrowseFilter(BrowseState state)
-    {
-        var films = state.Pager.Films;
-        if (films.Count == 0)
-            return Array.Empty<Film>();
-
-        var filter = state.Filter ?? new CatalogFilter();
-        if (!filter.Fresh)
-            return filter.Apply(films, StateStore.IsWatched);
-
-        var watched = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var film in films)
-        {
-            if (StateStore.IsFilmWatched(film))
-                watched.Add(film.Id);
-        }
-        return filter.Apply(films, id => watched.Contains(id));
+        return true;
     }
 
     private bool IsAppendOnlyUpdate(IList<FilmCardVm> items, IReadOnlyList<Film> display)
@@ -740,7 +757,7 @@ public partial class MainWindow
             BrowseFooter.Visibility = Visibility.Visible;
             BrowseSpinner.Visibility = Visibility.Collapsed;
             BrowseRetryButton.Visibility = Visibility.Visible;
-            BrowseFooterText.Text = hasItems
+            BrowseFooterText.Text = pager.FilterFailed ? "Не удалось применить фильтры каталога." : hasItems
                 ? "Не удалось загрузить продолжение. Уже загруженные карточки сохранены."
                 : "Не удалось загрузить каталог. Проверьте подключение и повторите попытку.";
             return;
@@ -1078,13 +1095,15 @@ public partial class MainWindow
         return null;
     }
 
-    private void RefreshBrowseAfterPlayback()
+    private void RefreshBrowseAfterPlayback() => _ = RefreshWatchedAsync();
+
+    private async Task RefreshWatchedAsync()
     {
         if (_currentBrowse is not { } state || !IsCurrentBrowse(state))
             return;
         if (!state.Filter.Fresh || state.Pager.Films.Count == 0)
             return;
-        RenderBrowseList(state, preserveLivePosition: true);
+        if (!await RenderBrowseListAsync(state, preserveLivePosition: true)) return;
         UpdateBrowseFooter(state);
         KickBrowseFillFromViewport();
     }

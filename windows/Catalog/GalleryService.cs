@@ -11,8 +11,6 @@ internal static class GalleryService
     private const int ImageGateLimit = 6;
 
     private static readonly TimeSpan LoadBudget = TimeSpan.FromSeconds(10);
-    private static readonly SemaphoreSlim ShikiGate = new(1, 1);
-    private static long _lastShikiTicks;
 
     private static readonly Regex FilmPathRx = new(
         @"\A/(?:movies|tvseries)/[a-z0-9][a-z0-9-]{0,110}\z",
@@ -164,7 +162,7 @@ internal static class GalleryService
         AddZonaFromHtml(html, film.Series, collector);
     }
 
-    private static async Task<string> ResolveZonaPathAsync(Film film, CancellationToken ct)
+    internal static async Task<string> ResolveZonaPathAsync(Film film, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(film.Id)) return string.Empty;
         if (film.Id.StartsWith("zona/", StringComparison.Ordinal))
@@ -313,7 +311,7 @@ internal static class GalleryService
     {
         string url = ShikimoriCatalog.Shiki + "/api/animes/" +
                      shikiId.ToString(CultureInfo.InvariantCulture) + "/screenshots";
-        string raw = await GetShikiAsync(url, ct).ConfigureAwait(false);
+        string raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, ct).ConfigureAwait(false);
         using JsonDocument document = JsonDocument.Parse(raw);
         if (document.RootElement.ValueKind != JsonValueKind.Array) return;
 
@@ -325,28 +323,6 @@ internal static class GalleryService
             string path = CatalogText.Str(row, "original");
             if (!ShikiScreenshotRx.IsMatch(path)) continue;
             collector.Add(ShikimoriCatalog.Shiki + path);
-        }
-    }
-
-    private static async Task<string> GetShikiAsync(string url, CancellationToken ct)
-    {
-        await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            long wait = _lastShikiTicks + 160 - Environment.TickCount64;
-            if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
-            try
-            {
-                return await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, ct).ConfigureAwait(false);
-            }
-            finally
-            {
-                _lastShikiTicks = Environment.TickCount64;
-            }
-        }
-        finally
-        {
-            ShikiGate.Release();
         }
     }
 

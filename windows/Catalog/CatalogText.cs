@@ -15,16 +15,8 @@ internal static class CatalogText
     private static readonly Regex Tag = new(@"<[^>]*>", RegexOptions.Compiled);
     private static readonly Regex Breaks = new(@"(?i)<br\s*/?>", RegexOptions.Compiled);
     private static readonly Regex BlockEnd = new(@"(?i)</(?:p|div|li|h[1-6])\s*>", RegexOptions.Compiled);
-    private static readonly Regex BbTag = new(@"\[/?[A-Za-z_]+(?:=[^\]]+)?\]", RegexOptions.Compiled);
     private static readonly Regex MultipleNewLines = new(@"\n{3,}", RegexOptions.Compiled);
     private static readonly Regex WebLink = new(@"(?i)https?://\S+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Season = new(
-        @"(?i)(?:^|\s)(?:сезон\s+(\d{1,2})|(\d{1,2})(?:-й|nd|rd|th|st)?\s+(?:сезон|season))(?:\s|$|[.:])",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex YearParen = new(
-        @"^(?<t>.+?)\s*\(\s*(?<y>(?:19|20)\d{2})\s*\)$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex YearSpace = new(
-        @"^(?<t>.+?\S)\s+(?<y>(?:19|20)\d{2})$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ZonaPosterRx = new(
         @"\Ahttps://img\d{1,3}\.zonapic\.com/images/film_240/\d{1,8}/\d{1,10}\.jpg\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -92,21 +84,9 @@ internal static class CatalogText
         return Overview(text, max);
     }
 
-    internal static string StripBb(string? raw, int max = 3000)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
-        string text = BbTag.Replace(raw, string.Empty).Replace("[[", string.Empty).Replace("]]", string.Empty);
-        return Overview(text, max);
-    }
-
     internal static int SeasonOf(string? text)
     {
-        if (string.IsNullOrEmpty(text)) return 1;
-        Match match = Season.Match(text);
-        if (!match.Success) return 1;
-        string digits = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
-        if (!int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int number)) return 1;
-        return number is >= 1 and <= 99 ? number : 1;
+        return CatalogCore.Call("anime.season", w => w.WriteString("title", text)).GetProperty("season").GetInt32();
     }
 
     /// <summary>
@@ -115,44 +95,21 @@ internal static class CatalogText
     /// </summary>
     internal static bool TryParseQuery(string? query, out string text, out int year)
     {
-        text = string.Empty;
-        year = 0;
+        (text, year) = ParseQueryAsync(query, CancellationToken.None).GetAwaiter().GetResult();
+        return text.Length > 0;
+    }
+
+    internal static async Task<(string Text, int Year)> ParseQueryAsync(string? query, CancellationToken ct)
+    {
         string raw = Clean(query);
         if (raw.Length > 120) raw = raw.Substring(0, 120).Trim();
-        if (raw.Length == 0) return false;
-
-        int latest = DateTime.Now.Year + 2;
-        foreach (Regex pattern in new[] { YearParen, YearSpace })
+        if (raw.Length == 0) return ("", 0);
+        var reply = await CatalogCore.CallAsync("query", w =>
         {
-            Match match = pattern.Match(raw);
-            if (!match.Success) continue;
-            string title = match.Groups["t"].Value.Trim();
-            if (!int.TryParse(match.Groups["y"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int y)) continue;
-            if (y < 1900 || y > latest || title.Length == 0) continue;
-            if (!title.Any(char.IsLetterOrDigit)) continue;
-            text = title;
-            year = y;
-            return true;
-        }
-        text = raw;
-        return true;
-    }
-
-    internal static List<string> Tokens(string? text)
-    {
-        string normalized = Normalized(text);
-        if (normalized.Length == 0) return new List<string>();
-        return normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Distinct(StringComparer.Ordinal).ToList();
-    }
-
-    internal static bool ContainsAll(string? haystackNormalized, IReadOnlyList<string> tokens)
-    {
-        if (tokens.Count == 0) return true;
-        string haystack = haystackNormalized ?? string.Empty;
-        foreach (string token in tokens)
-            if (!haystack.Contains(token, StringComparison.Ordinal)) return false;
-        return true;
+            w.WriteString("query", raw);
+            w.WriteNumber("latest", DateTime.Now.Year + 2);
+        }, ct).ConfigureAwait(false);
+        return (reply.GetProperty("title").GetString() ?? "", reply.GetProperty("year").GetInt32());
     }
 
     internal static bool IsZonaPoster(string? url)
