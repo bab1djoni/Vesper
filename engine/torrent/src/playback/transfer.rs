@@ -109,7 +109,13 @@ fn address(base: Option<&Url>, raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-pub(crate) async fn run(op: &str, origin: &str, budget: u64, height: u32) -> Result<()> {
+pub(crate) async fn run(
+    op: &str,
+    origin: &str,
+    budget: u64,
+    height: u32,
+    updates: tokio::sync::mpsc::Receiver<String>,
+) -> Result<()> {
     let source = address(None, origin)?;
     let path = percent_encoding::percent_decode_str(source.path())
         .decode_utf8()
@@ -147,9 +153,9 @@ pub(crate) async fn run(op: &str, origin: &str, budget: u64, height: u32) -> Res
         .dns_resolver(Arc::new(PublicDns))
         .connect_timeout(Duration::from_secs(10))
         .user_agent(if op == "save" {
-            "Vesper/2.5.1 Windows"
+            "Vesper/2.5.2 Windows"
         } else {
-            "Vesper/2.5.1"
+            "Vesper/2.5.2"
         })
         .build()
         .map_err(|_| "local")?;
@@ -166,7 +172,7 @@ pub(crate) async fn run(op: &str, origin: &str, budget: u64, height: u32) -> Res
                 || path.ends_with(".mp4")
                 || crate::stream::Source::movie(origin).is_ok() =>
         {
-            cache::serve(client, source, budget, playlist, webm).await
+            cache::serve(client, source, budget, playlist, webm, updates).await
         }
         _ => Err("url"),
     }

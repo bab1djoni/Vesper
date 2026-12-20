@@ -1,7 +1,9 @@
 use std::cmp::Reverse;
 
 pub(crate) const MIB: u64 = 1 << 20;
-pub(crate) const MAX_CACHE: u64 = 256 * MIB;
+pub(crate) const MAX_CACHE: u64 = 1536 * MIB;
+pub(crate) const AHEAD_MS: u64 = 300_000;
+pub(crate) const HISTORY_MS: u64 = 900_000;
 
 pub(crate) const HLS_LIMIT: u64 = 16 << 30;
 

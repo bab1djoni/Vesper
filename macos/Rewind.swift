@@ -3,7 +3,7 @@ import SwiftUI
 // Lifetime of the shared range cache follows the selected URL. Closing stdin
 // lets the helper dispose its listener and temporary file on every exit path.
 struct CachedMovie: View {
-    private struct CacheReply: Decodable { let url: URL? }
+    private struct CacheReply: Decodable { let url: URL?; let position: Int?; let end: Int? }
     let url: URL
     let start: Double
     let control: Transport
@@ -38,15 +38,30 @@ struct CachedMovie: View {
                     return
                 }
                 let worker = try EngineProcess(directory:root)
-                defer {worker.stop()}
+                let generation = control.generation
+                defer {
+                    worker.stop()
+                    if generation == control.generation { control.diskRange = nil }
+                }
                 try worker.send(["op":"rewind","origin":url.absoluteString,"budget":capacity])
                 for try await line in worker.output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let response = try JSONDecoder().decode(CacheReply.self,from:Data(line.utf8))
-                    guard let local=response.url,local.scheme=="http",local.host=="127.0.0.1",local.port != nil else {break}
-                    address = local
-                    while worker.process.isRunning { try await Task.sleep(for:.seconds(1)) }
-                    break
+                    guard generation == control.generation else { return }
+                    if address == nil {
+                        guard let local=response.url,local.scheme=="http",local.host=="127.0.0.1",local.port != nil else {break}
+                        address = local
+                    } else if let at=response.position, let end=response.end, end >= at {
+                        control.diskRange = Double(at)/1000 ... Double(end)/1000
+                    } else { break }
+                    while worker.process.isRunning {
+                        try await Task.sleep(for:.milliseconds(800))
+                        guard generation == control.generation else { return }
+                        let time = control.seconds, length = control.duration
+                        guard length > 0, length <= 604800, time >= 0, time < length else { continue }
+                        try worker.send(["position":Int(time*1000),"duration":Int(length*1000)])
+                        break
+                    }
                 }
             } catch {}
             if !Task.isCancelled { direct = true }

@@ -11,7 +11,7 @@
     </queries>
     <application android:name=".Luch" android:theme="@style/Theme.Vesper" android:icon="@drawable/icon"
         android:banner="${appBanner}" android:label="${appLabel}" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/private_data"
-        android:usesCleartextTraffic="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
+        android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config" android:supportsRtl="true" android:enableOnBackInvokedCallback="false">
         <activity android:name=".SitePlayer" android:exported="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode"/>
         <activity android:name=".Watch" android:exported="false" android:screenOrientation="landscape" android:configChanges="screenSize|orientation|keyboardHidden|navigation|uiMode"/>
         <activity android:name=".Main" android:theme="@style/Theme.Vesper.Start" android:exported="true" android:screenOrientation="landscape"

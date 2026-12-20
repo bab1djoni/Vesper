@@ -1,6 +1,6 @@
 use super::{address, get, read, Client, Result, Url};
 use crate::{
-    cache_policy::{block, check_range, same_entity, slot, MAX_CACHE},
+    cache_policy::{block, check_range, same_entity, slot, AHEAD_MS, HISTORY_MS, MAX_CACHE},
     protocol::send,
     stream::range,
 };
@@ -19,6 +19,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::sync::{mpsc, watch};
 use tokio::{net::TcpListener, sync::Mutex, time::timeout};
 
 struct Store {
@@ -80,17 +81,30 @@ impl Store {
 struct Direct {
     source: Url,
     client: Client,
-    store: Store,
+    store: Mutex<Store>,
+    pending: Vec<Mutex<()>>,
     length: u64,
     etag: Option<HeaderValue>,
 }
 
 impl Direct {
-    async fn part(&mut self, offset: u64) -> Result<(u64, Vec<u8>)> {
+    async fn part(&self, offset: u64) -> Result<(u64, Vec<u8>)> {
         let (start, end) = block(offset, self.length);
-        if let Some(data) = self.store.read(start) {
+        if let Some(data) = self.store.lock().await.read(start) {
             return Ok((start, data));
         }
+        // A slow speculative range must not block a seek into another part.
+        let _fetch = self.pending[(start >> 18) as usize % self.pending.len()]
+            .lock()
+            .await;
+        if let Some(data) = self.store.lock().await.read(start) {
+            return Ok((start, data));
+        }
+        let (_, _, bytes) = self.fetch(start, end).await?;
+        self.store.lock().await.write(start, &bytes);
+        Ok((start, bytes))
+    }
+    async fn fetch(&self, start: u64, end: u64) -> Result<(u64, Option<HeaderValue>, Vec<u8>)> {
         let response = get(
             &self.client,
             self.source.clone(),
@@ -112,22 +126,19 @@ impl Direct {
         ) {
             return Err("range");
         }
-        if self.length == 0 {
-            self.etag = tag.filter(|v| v.as_bytes().starts_with(b"\"")).cloned()
-        }
-        self.length = total;
+        let validator = tag.filter(|v| v.as_bytes().starts_with(b"\"")).cloned();
         let size = (end.min(total - 1) - start + 1) as usize;
         let bytes = read(response, size).await?;
         if bytes.len() != size {
             return Err("range");
         }
-        self.store.write(start, &bytes);
-        Ok((start, bytes))
+        Ok((total, validator, bytes))
     }
 }
 
 struct Playlist {
     manifest: Vec<u8>,
+    ends: Vec<u64>,
     urls: Vec<Url>,
     client: Client,
     store: Mutex<Store>,
@@ -175,7 +186,7 @@ impl Playlist {
 
 enum Stream {
     Playlist(Playlist),
-    Direct(Arc<Mutex<Direct>>, u64, &'static str),
+    Direct(Arc<Direct>, u64, &'static str),
 }
 
 impl Stream {
@@ -194,6 +205,7 @@ impl Stream {
             let (manifest, urls) =
                 rewrite(std::str::from_utf8(&text).map_err(|_| "playlist")?, &base)?;
             Ok(Self::Playlist(Playlist {
+                ends: segment_ends(&manifest, urls.len()),
                 manifest,
                 pending: urls.iter().map(|_| Mutex::new(())).collect(),
                 urls,
@@ -204,14 +216,17 @@ impl Stream {
             let mut direct = Direct {
                 source,
                 client,
-                store,
+                store: Mutex::new(store),
+                pending: (0..67).map(|_| Mutex::new(())).collect(),
                 length: 0,
                 etag: None,
             };
-            direct.part(0).await?;
-            let length = direct.length;
+            let (length, tag, probe) = direct.fetch(0, block(0, 0).1).await?;
+            direct.length = length;
+            direct.etag = tag;
+            direct.store.get_mut().write(0, &probe);
             Ok(Self::Direct(
-                Arc::new(Mutex::new(direct)),
+                Arc::new(direct),
                 length,
                 if webm { "video/webm" } else { "video/mp4" },
             ))
@@ -261,13 +276,9 @@ impl Stream {
                     if span.is_empty() {
                         return Ok::<_, io::Error>(None);
                     }
-                    let (start, mut bytes) = direct
-                        .lock()
-                        .await
-                        .part(span.start)
-                        .await
-                        .map_err(io::Error::other)?;
-                    bytes.truncate((span.end - start) as usize);
+                    let (start, mut bytes) =
+                        direct.part(span.start).await.map_err(io::Error::other)?;
+                    bytes.truncate((span.end - start).min(bytes.len() as u64) as usize);
                     let body = bytes.split_off((span.start - start) as usize);
                     span.start += body.len() as u64;
                     Ok(Some((body, (direct, span))))
@@ -280,12 +291,147 @@ impl Stream {
     }
 }
 
+// Playback time, never bytes read by a demuxer probing the tail, drives lookahead.
+#[derive(Clone, Copy, Default, serde::Deserialize)]
+struct Clock {
+    position: u64,
+    duration: u64,
+}
+impl Clock {
+    fn valid(self) -> bool {
+        self.position <= self.duration && self.duration > 0 && self.duration <= 7 * 86400_000
+    }
+}
+#[derive(Default)]
+struct Coverage {
+    end: u64,
+    next: Option<u64>,
+}
+
+fn segment_ends(manifest: &[u8], count: usize) -> Vec<u64> {
+    let mut time = 0.0;
+    let mut ends = Vec::new();
+    for line in String::from_utf8_lossy(manifest).lines() {
+        if let Some(value) = line.strip_prefix("#EXTINF:") {
+            let Ok(seconds) = value.split(',').next().unwrap_or("").trim().parse::<f64>() else {
+                return vec![];
+            };
+            if !(0.001..=86400.).contains(&seconds) {
+                return vec![];
+            }
+            time += seconds * 1000.;
+            ends.push(time.round() as u64);
+        }
+    }
+    if ends.len() == count {
+        ends
+    } else {
+        vec![]
+    }
+}
+
+fn scale(n: u64, from: u64, to: u64) -> u64 {
+    (u128::from(n) * u128::from(to) / u128::from(from)) as u64
+}
+impl Stream {
+    async fn coverage(&self, c: Clock) -> Coverage {
+        if !c.valid() || c.position >= c.duration {
+            return Coverage::default();
+        }
+        let (mut store, length, ends) = match self {
+            Self::Playlist(p) if !p.ends.is_empty() => (p.store.lock().await, 0, p.ends.as_slice()),
+            Self::Playlist(_) => return Coverage::default(),
+            Self::Direct(d, len, _) => (d.store.lock().await, *len, &[][..]),
+        };
+        let key_at = |ms| {
+            if length == 0 {
+                ends.partition_point(|end| *end <= ms) as u64
+            } else {
+                block(scale(ms, c.duration, length), length).0
+            }
+        };
+        let oldest = key_at(c.position.saturating_sub(HISTORY_MS));
+        // Retire old entries while retaining the fixed ring file for reuse.
+        if let Some(&first) = store.order.front() {
+            if first < oldest {
+                while store.order.front().is_some_and(|&key| key < oldest) {
+                    let key = store.order.pop_front().unwrap();
+                    store.records.remove(&key);
+                }
+            }
+        }
+        let mut key = key_at(c.position);
+        let mut end = c.position;
+        let mut size = 0u64;
+        let target = c.duration.min(c.position + AHEAD_MS);
+        while end < c.duration && (length != 0 || key < ends.len() as u64) {
+            let Some(&(_, bytes)) = store.records.get(&key) else {
+                // Leave room for history and the current frame. No chasing the
+                // tail around the ring when a high bitrate exhausts the budget.
+                let next = (end < target && size < store.capacity * 3 / 4).then_some(key);
+                return Coverage { end, next };
+            };
+            size += bytes as u64;
+            if length == 0 {
+                end = ends[key as usize];
+                key += 1;
+            } else {
+                key += bytes as u64;
+                end = scale(key, length, c.duration);
+                if key >= length {
+                    break;
+                }
+            }
+        }
+        Coverage {
+            end: end.min(c.duration),
+            next: None,
+        }
+    }
+
+    async fn prefetch(&self, mut rx: watch::Receiver<Clock>) {
+        while rx.changed().await.is_ok() {
+            let mut c = *rx.borrow_and_update();
+            let Some(mut key) = self.coverage(c).await.next else {
+                continue;
+            };
+            loop {
+                let fetch = async {
+                    match self {
+                        Self::Direct(d, ..) => d.part(key).await.map(|_| ()),
+                        Self::Playlist(p) => p.part(&format!("{key}.ts")).await.map(|_| ()),
+                    }
+                };
+                let result = tokio::select! {
+                    answer=fetch=>answer,
+                    _=rx.wait_for(|clock| clock.position.abs_diff(c.position)>5000 || clock.duration!=c.duration)=>break,
+                };
+                if result.is_err() {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    break;
+                }
+                // Yield bandwidth to the foreground reader between requests.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                c = *rx.borrow_and_update();
+                let Some(next) = self.coverage(c).await.next else {
+                    break;
+                };
+                if next <= key {
+                    break;
+                }
+                key = next;
+            }
+        }
+    }
+}
+
 pub(super) async fn serve(
     client: Client,
     source: Url,
     budget: u64,
     playlist: bool,
     webm: bool,
+    mut updates: mpsc::Receiver<String>,
 ) -> Result<()> {
     let stream = Arc::new(
         timeout(
@@ -304,9 +450,24 @@ pub(super) async fn serve(
     let prefix = format!("/{}/", data_encoding::HEXLOWER.encode(&nonce));
     let name = if playlist { "video.m3u8" } else { "video" };
     send(json!({"url":format!("http://{host}{prefix}{name}")}))?;
-    axum::serve(listener, router(stream, host, prefix))
-        .await
-        .map_err(|_| "local")
+    let (tx, rx) = watch::channel(Clock::default());
+    let control = async {
+        while let Some(line) = updates.recv().await {
+            let clock: Clock = serde_json::from_str(&line).map_err(|_| "clock")?;
+            if clock.valid() {
+                tx.send_replace(clock);
+            }
+            let coverage = stream.coverage(clock).await;
+            send(json!({"position":clock.position,"end":coverage.end}))?;
+        }
+        Ok(())
+    };
+    let serve = axum::serve(listener, router(stream.clone(), host, prefix));
+    tokio::select! {
+        result=async{serve.await}=>result.map_err(|_|"local"),
+        result=control=>result,
+        _=stream.prefetch(rx)=>Ok(())
+    }
 }
 
 fn router(stream: Arc<Stream>, host: String, prefix: String) -> Router {
@@ -360,6 +521,42 @@ mod tests {
         .is_err());
     }
     #[tokio::test]
+    async fn preload_uses_contiguous_segments_and_retires_old_history() {
+        let manifest = b"#EXTINF:4.125,\n0.ts\n#EXTINF:5.875,\n1.ts";
+        assert_eq!(segment_ends(manifest, 2), [4125, 10000]);
+        assert!(segment_ends(manifest, 3).is_empty());
+        let mut store = Store::new(32 << 20).unwrap();
+        for i in 0..=120 {
+            if i != 29 {
+                store.write(i, b"data");
+            }
+        }
+        let stream = Stream::Playlist(Playlist {
+            ends: (1..=180).map(|i| i * 10000).collect(),
+            manifest: vec![],
+            urls: vec![],
+            client: Client::new(),
+            pending: vec![],
+            store: Mutex::new(store),
+        });
+        let at = |position| Clock {
+            position,
+            duration: 1800000,
+        };
+        let gap = stream.coverage(at(0)).await;
+        assert_eq!((gap.end, gap.next), (290000, Some(29)));
+        assert_eq!(stream.coverage(at(300000)).await.next, None);
+        assert_eq!(stream.coverage(at(1000000)).await.next, Some(121));
+        let Stream::Playlist(p) = &stream else {
+            unreachable!()
+        };
+        assert!(p.store.lock().await.read(9).is_none());
+        assert_eq!(p.store.lock().await.read(10).unwrap(), b"data");
+        assert_eq!(stream.coverage(at(50000)).await.next, Some(5));
+        assert_eq!(stream.coverage(at(1800000)).await.next, None);
+    }
+
+    #[tokio::test]
     async fn cached_file_range_crosses_blocks_without_network() {
         let first = 256 << 10;
         let mut store = Store::new(32 << 20).unwrap();
@@ -369,11 +566,22 @@ mod tests {
         let direct = Direct {
             source: Url::parse("https://unused.invalid/").unwrap(),
             client: Client::new(),
-            store,
+            store: Mutex::new(store),
+            pending: vec![Mutex::new(())],
             length,
             etag: None,
         };
-        let stream = Stream::Direct(Arc::new(Mutex::new(direct)), length, "video/mp4");
+        let stream = Stream::Direct(Arc::new(direct), length, "video/mp4");
+        assert_eq!(
+            stream
+                .coverage(Clock {
+                    position: 0,
+                    duration: 10000
+                })
+                .await
+                .end,
+            10000
+        );
         let mut headers = HeaderMap::new();
         headers.insert(header::RANGE, "bytes=262142-262145".parse().unwrap());
         let reply = stream.response("video", Method::GET, &headers).await;
@@ -403,6 +611,7 @@ mod tests {
             .build()
             .unwrap();
         let stream = Stream::Playlist(Playlist {
+            ends: vec![5000],
             manifest,
             pending: urls.iter().map(|_| Mutex::new(())).collect(),
             urls,

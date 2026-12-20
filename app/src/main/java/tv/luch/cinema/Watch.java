@@ -18,8 +18,86 @@ public final class Watch extends Stage {
     PlayerView surface;
     ExoPlayer player;
     private final String playbackSession=UUID.randomUUID().toString();
+    private EmbeddedStreams.Channel buffer;
+    private MediaItem original;
+    private long diskAt,diskEnd;
+
+    private void stopBuffer(){
+        if(buffer!=null)buffer.stop();
+        buffer=null;
+        original=null;
+        diskAt=diskEnd=0;
+    }
+    long bufferedEnd(long position){
+        return position>=diskAt&&position<=diskEnd?diskEnd:position;
+    }
+    private void pollBuffer(EmbeddedStreams.Channel channel){
+        if(buffer!=channel||player==null)return;
+        long at=player.getCurrentPosition(),duration=player.getDuration();
+        if(at<0||duration<=at){
+            timer.postDelayed(()->pollBuffer(channel),800);
+            return;
+        }
+        app.io.execute(()->{
+            try{
+                long end=channel.buffered(at,duration);
+                app.ui.post(()->{
+                    if(channel!=buffer)return;
+                    diskAt=at;
+                    diskEnd=Math.min(duration,end);
+                    timer.postDelayed(()->pollBuffer(channel),800);
+                });
+            }catch(IOException ignored){
+                app.ui.post(()->fallbackBuffer(channel));
+            }
+        });
+    }
+    private void fallbackBuffer(EmbeddedStreams.Channel channel){
+        if(buffer!=channel||player==null||original==null)return;
+        MediaItem item=original;
+        long at=Math.max(0,player.getCurrentPosition());
+        stopBuffer();
+        attachVideo(item,at);
+    }
     void setVideo(MediaItem item,long at){
+        stopBuffer();
+        Uri uri=Objects.requireNonNull(item.localConfiguration).uri;
+        if(Build.VERSION.SDK_INT<24||!"https".equalsIgnoreCase(uri.getScheme())){
+            attachVideo(item,at);
+            return;
+        }
+        player.stop();
+        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(EmbeddedStreams.launcher(app));
+        buffer=channel;
+        app.io.execute(()->{
+            Uri local=null;
+            try{
+                long budget=app.rewind.capacity();
+                if(budget>0){
+                    org.json.JSONObject request=new org.json.JSONObject().put("op","rewind")
+                        .put("origin",uri.toString()).put("budget",budget);
+                    Uri reply=Uri.parse(channel.start(request,2800).getString("url"));
+                    if("http".equals(reply.getScheme())&&"127.0.0.1".equals(reply.getHost())&&reply.getPort()>0)
+                        local=reply;
+                }
+            }catch(Exception ignored){}
+            Uri ready=local;
+            app.ui.post(()->{
+                if(channel!=buffer||player==null){channel.stop();return;}
+                if(ready==null){
+                    stopBuffer();
+                    attachVideo(item,at);
+                    return;
+                }
+                original=item;
+                attachVideo(item.buildUpon().setUri(ready).build(),at);
+                timer.postDelayed(()->pollBuffer(channel),800);
+            });
+        });
+    }
+    private void attachVideo(MediaItem item,long at){
         player.setMediaSource(app.rewind.source(item,direct()||animeRoute()==AnimeRoute.ANIDUB||animeRoute()==AnimeRoute.ANIMEDIA,playbackSession),at);
+        player.prepare();
     }
     FrameLayout overlay;
     TextView status;
@@ -95,7 +173,6 @@ public final class Watch extends Stage {
         getIntent().putExtra("animeHeight",selected.height);
         app.prefs.edit().putInt("animeQuality",selected.height).putInt("animeHeight:"+id,selected.height).apply();
         setVideo(videoItem(),player.getCurrentPosition());
-        player.prepare();
     }
     private void switchVideo(DirectVideo.Option item){
         long position=player.getCurrentPosition();
@@ -109,7 +186,6 @@ public final class Watch extends Stage {
             .putExtra("videoKey",item.identity()).putExtra("videoLabel",item.label()).putExtra("hls",
             item.provider==DirectVideo.Provider.RUTUBE||item.provider==DirectVideo.Provider.MOSFILM);
         setVideo(videoItem(),position);
-        player.prepare();
     }
     private void restoreVideo(){
         directReady=false;
@@ -117,7 +193,6 @@ public final class Watch extends Stage {
         previousVideo=null;
         source=new Source(getIntent().getStringExtra("source"),getIntent().getStringExtra("videoLabel"),0,-1);
         setVideo(videoItem(),previousPosition);
-        player.prepare();
         message("Вариант недоступен. Возвращаемся к предыдущему видео.");
     }
     void refreshVideos(){
@@ -239,6 +314,7 @@ public final class Watch extends Stage {
         active=false;timer.removeCallbacksAndMessages(null);stop();super.onStop();
     }
     void stop(){
+        stopBuffer();
         closePicker();
         playbackScreen(false,false);
         gen++;
@@ -445,7 +521,6 @@ public final class Watch extends Stage {
         MediaItem media=new MediaItem.Builder().setUri(item.uri)
             .setMimeType(item.label.endsWith("HLS")?MimeTypes.APPLICATION_M3U8:MimeTypes.VIDEO_MP4).build();
         setVideo(media,Math.max(0,at));
-        player.prepare();
     }
     private static int httpCode(PlaybackException ex){
         for(Throwable cause=ex;cause!=null;cause=cause.getCause()){
@@ -473,7 +548,6 @@ public final class Watch extends Stage {
         MediaItem.Builder item=new MediaItem.Builder().setUri(Uri.parse(alternative.uri));
         if(online.progressive())item.setMimeType(MimeTypes.VIDEO_MP4);
         setVideo(item.build(),at);
-        player.prepare();
         player.setPlayWhenReady(play);
         session.position=at;
         session.playWhenReady=play;
@@ -559,6 +633,11 @@ public final class Watch extends Stage {
                 }
                 @Override public void onPlayerError(PlaybackException ex){
                     if(!valid(run))return;
+                    if(original!=null){
+                        EmbeddedStreams.Channel failed=buffer;
+                        timer.post(()->fallbackBuffer(failed));
+                        return;
+                    }
                     if(previousVideo!=null){
                         timer.post(()->{if(valid(run)&&previousVideo!=null)restoreVideo();});
                         return;
@@ -588,12 +667,11 @@ public final class Watch extends Stage {
                 long at=session.startAt(start,app.pos(id));
                 selectPublished(at);
                 return;
-            }else{
-                setVideo(videoItem(),C.TIME_UNSET);
             }
             long bookmark=release==null?app.pos(id):PlaybackLibrary.torrentPosition(
                 savedTorrentFile(),session.torrentFile,app.streamPos(id,release));
             long pos=session.startAt(start,bookmark);
+            if(release==null){setVideo(videoItem(),pos);return;}
             if(pos>0)player.seekTo(pos);
             player.prepare();
         }catch(Exception e){error("Не удалось запустить плеер");}
