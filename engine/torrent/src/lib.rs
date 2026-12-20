@@ -16,6 +16,16 @@ mod transfer;
 mod window;
 
 pub use aniliberty::valid_hls;
+
+/// Byte range of the season marker and its number. Sites may only strip a trailing marker.
+pub fn anime_season(title: &str) -> Option<(std::ops::Range<usize>, i32)> {
+    static SEASON: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:^|\s|[(\[])\s*(?:(?:сезон|season)\s+([0-9]{1,2})|([0-9]{1,2})(?:-й|st|nd|rd|th)?\s+(?:сезон|season))\s*[\])]?(?:$|[.:]|\s)").unwrap()
+    });
+    let m = SEASON.captures(title)?;
+    let n = m.get(1).or_else(|| m.get(2))?.as_str().parse().ok()?;
+    Some((m.get(0)?.range(), n))
+}
 pub use protocol::run;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{watch, Semaphore};

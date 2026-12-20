@@ -10,9 +10,9 @@ import static tv.luch.cinema.AnimeCatalog.*;
 final class AnimeBackup {
     static final String SITE="https://smotret-anime.org";
     private AnimeBackup(){}
-    static String url(boolean tv,int mode,int index,String term,int year,int currentYear)throws IOException{
+    static String url(boolean tv,int mode,int index,CatalogCore.Query term,int year,int currentYear)throws IOException{
         StringBuilder q=new StringBuilder(SITE+"/api/series?isHentai=0&isActive=1");
-        if(term.isEmpty()){
+        if(term==null){
             q.append("&type=").append(tv?"tv":"movie");
             if(tv&&mode==1)q.append("&isAiring=1");
             else if(mode!=0){
@@ -20,12 +20,12 @@ final class AnimeBackup {
                 year=currentYear;
             }
         }else{
-            year=queryYear(term);
-            String name=year==0?term.trim():term.trim().replaceFirst("(?:^|\\s*\\()\\d{4}\\)?$|\\s+\\d{4}$","").trim();
+            year=term.year;
+            String name=term.title;
             if(!name.isEmpty())q.append("&query=").append(URLEncoder.encode(name,"UTF-8").replace("+","%20"));
         }
         if(year>0)q.append("&year=").append(year);
-        q.append("&limit=").append(term.isEmpty()?28:40);
+        q.append("&limit=").append(term==null?28:40);
         if(index>0)q.append("&offset=").append(index*28);
         return q.toString();
     }

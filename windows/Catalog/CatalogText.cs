@@ -9,6 +9,17 @@ namespace Vesper;
 /// <summary>Text, URL, query and JSON helpers shared by the catalog sources.</summary>
 internal static class CatalogText
 {
+    internal static async Task<string?> GenreFilterAsync(CatalogFilter? filter,
+        Func<CancellationToken, Task> ensureGenres, IReadOnlyDictionary<string, string> ids, CancellationToken ct)
+    {
+        if (filter?.Include == null) return null;
+        string[] include = filter.Include.Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(Clean).Distinct(StringComparer.Ordinal).ToArray();
+        if (include.Length != 1) return null;
+        await ensureGenres(ct).ConfigureAwait(false);
+        return ids.TryGetValue(Fold(include[0]), out string? id) ? id : null;
+    }
+
     private static readonly Regex Control = new(@"[\p{Cc}]+", RegexOptions.Compiled);
     private static readonly Regex Space = new(@"\s+", RegexOptions.Compiled);
     private static readonly Regex Punctuation = new(@"[^\p{L}\p{Nd}]+", RegexOptions.Compiled);

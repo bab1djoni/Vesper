@@ -180,10 +180,10 @@ struct NavButton:View {
     private func preview(_ result:Lookup.Result, for request:UUID) {
         guard token==request && items.isEmpty && result.preview==true else {return}
         var seen=Set<String>()
-        items=(result.items ?? []).map(\.card).filter{seen.insert($0.id).inserted}
+        items=Film.newCards((result.items ?? []).map(\.card),seen:&seen)
     }
     func load(_ section:String,_ term:String,next:Bool=false) async {
-        let requestKey=section+"|"+term+"|"+String(filter.hashValue)
+        let requestKey=section+"|"+term+"|"+String(filter.pageRules.hashValue)
         let force=forceRefresh && !next
         if next {
             guard !busy && more && !failed && requestKey==key else{return}
@@ -207,12 +207,11 @@ struct NavButton:View {
                 if section=="search" {try await Task.sleep(for:.milliseconds(320))}
                 else if filter.count>0 {try await Task.sleep(for:.milliseconds(180))}
             }
-            var seen=next ? Set(items.map(\.id)) : []
             var nextPage=next ? loaded+1 : 1
             var unique=next ? names : []
             var visited=next ? signatures : []
             for attempt in 1...16 {
-                let r=try await Lookup(op:"catalog",section:section,query:term,page:nextPage,filter:filter,refresh:force).run { result in
+                let r=try await Lookup(op:"catalog",section:section,query:term,page:nextPage,filter:filter.pageRules,refresh:force).run { result in
                     if result.preview==true && !Task.isCancelled {await self.preview(result,for:current)}
                 }
                 guard r.preview != true else {throw URLError(.badServerResponse)}
@@ -220,7 +219,7 @@ struct NavButton:View {
                 guard token==current else{return}
                 let rows=r.items ?? []
                 let repeated = !rows.isEmpty && !visited.insert(rows.map(\.id)).inserted
-                let batch=rows.map(\.card).filter{seen.insert($0.id).inserted && unique.insert($0.catalogKey).inserted}
+                let batch=Film.newCards(rows.map(\.card),seen:&unique)
                 let canContinue=r.hasMore==true && nextPage<2000 && !repeated && (attempt<16 || !batch.isEmpty)
                 if !canContinue || !batch.isEmpty {
                     if !next {items=[];slide=0}
@@ -259,7 +258,7 @@ struct Browse:View {
         }
     }
     var local:Bool {shelf == .recent || shelf == .saved}
-    var requestID:String {"\(section)|\(query)|\(page.filter.hashValue)|\(page.revision)"}
+    var requestID:String {"\(section)|\(query)|\(page.filter.pageRules.hashValue)|\(page.revision)"}
     private struct Selection:Equatable {
         let films:[Film], filter:Criteria, watched:Set<String>, retry:Int
     }
@@ -268,8 +267,8 @@ struct Browse:View {
     @State private var filterRetry=0
     var body:some View {
         let films=shelf == .saved ? library.favorites : page.items
-        let active = !local && page.filter.count > 0
-        let selection = active ? Selection(films:films,filter:page.filter,
+        let active = !local && (page.filter.fresh || page.filter.sort != 0)
+        let selection = active ? Selection(films:films,filter:Criteria(sort:page.filter.sort,fresh:page.filter.fresh),
             watched:page.filter.fresh ? library.completedIDs(in:films) : [], retry:filterRetry) : nil
         let items=active ? filtered : films
         let saved=Set(library.favorites.map(\.id))

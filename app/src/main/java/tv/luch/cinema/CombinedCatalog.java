@@ -68,9 +68,7 @@ final class CombinedCatalog {
     List<Film> items(){return Collections.unmodifiableList(rows);}
 
     static List<Film> unique(List<Film> films)throws JSONException{
-        JSONArray rows=new JSONArray();
-        for(Film film:films)rows.put(new JSONObject().put("id",film.id));
-        return CatalogCore.select(films,CatalogCore.call("tvUnique",new JSONObject().put("items",rows)));
+        return CatalogCore.select(films,CatalogCore.call("tvUnique",new JSONObject().put("items",CatalogCore.titles(films))));
     }
 
     static List<Film> search(List<Film> catalog,List<Film> releases,String term)throws JSONException{

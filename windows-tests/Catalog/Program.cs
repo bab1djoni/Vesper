@@ -1027,6 +1027,7 @@ await Check("search combines providers, removes duplicates and honors the query 
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
     CatalogReleaseFeed.ClearMemory();
+    int firstPageRequests = 0;
     int outdatedDetails = 0;
     int rutubeYear = 2024;
     string Card(string slug, string title, int year = 2024) => $"""
@@ -1039,6 +1040,8 @@ await Check("search combines providers, removes duplicates and honors the query 
         """;
     CatalogHttp.NetworkOverride = (url, _, _) =>
     {
+        if (url == ZonaCatalog.SearchUrl("Ёж") || url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal))
+            Interlocked.Increment(ref firstPageRequests);
         if (url == ZonaCatalog.SearchUrl("Ёж"))
             return Task.FromResult(Card("woods", "Лесной ёж") + Card("other", "Лиса") + Card("old", "Ёж", 2021));
         if (url == ZonaCatalog.Base + "/movies/old") Interlocked.Increment(ref outdatedDetails);
@@ -1070,6 +1073,13 @@ await Check("search combines providers, removes duplicates and honors the query 
         Assert(result.Items.Select(row => row.Id).SequenceEqual(
             new[] { "rutube-11111111111111111111111111111111", "zona/movies/woods" }), "search order or duplicates");
         Assert(!result.HasMore, "complete search is not partial");
+        var resorted = await CatalogService.LoadPageAsync("search", "Ёж (2024)", 1, new() { Sort = 2, Fresh = true }, CancellationToken.None);
+        Assert(ReferenceEquals(result.Items, resorted.Items), "display options must reuse the fetched page");
+        Assert(firstPageRequests == 2, "first-page sources");
+        CatalogHttp.ClearMemory();
+        if (Directory.Exists(CatalogHttp.RawDir)) Directory.Delete(CatalogHttp.RawDir, true);
+        await CatalogService.LoadPageAsync("search", "Ёж (2024)", 2, new(), CancellationToken.None);
+        Assert(firstPageRequests == 2, "repeated first-page searches on page 2");
         rutubeYear = 0;
         var filtered = await CatalogService.LoadPageAsync("search", "Ёж", 1, new() { Start = 2024, End = 2024 }, CancellationToken.None);
         Assert(filtered.Items.Select(row => row.Id).SequenceEqual(result.Items.Select(row => row.Id)), "exact year filter");
@@ -1086,6 +1096,28 @@ await Check("search combines providers, removes duplicates and honors the query 
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
+});
+
+await Check("catalog pager shares keys across pages and stops repeated pages", () =>
+{
+    var pager = new CatalogPager();
+    Film film = new("a", "Лесной — ёж", "", 2024, false, false, "", "", "", 7);
+    Assert(pager.ApplyPage(new([film], true)) == 1, "first film");
+    Film[] rows = [
+        film with { Id = "b", Title = "Лесной еж" },
+        film with { Id = "c", Title = "Леснойеж" },
+        film with { Id = "d", Year = 2023 },
+        film with { Id = "e", Series = true }
+    ];
+    Assert(pager.ApplyPage(new(rows, true)) == 3 && pager.HasMore, "alias, punctuation, type and year");
+    Assert(pager.ApplyPage(new(rows, true)) == 0 && pager.Finished, "page cycle");
+    var reply = PlaybackCore.Call(new
+    {
+        op = "catalog.order", sort = 1,
+        rows = pager.Films.Select(f => new { f.Year, f.Rating, f.Title, watched = f.Id == "a" })
+    });
+    Assert(CatalogCore.Select(reply, pager.Films).Select(f => f.Id).SequenceEqual(["c", "e", "d"]), "global order");
+    return Task.CompletedTask;
 });
 
 await Check("catalog filter preserves records and uses watched flags only on request", async () =>
@@ -1162,6 +1194,59 @@ await Check("cancellation during network is prompt", async () =>
     }
 });
 
+await Check("offline fallback does not renew raw cache or mark a page fresh", async () =>
+{
+    string root = Path.Combine(Path.GetTempPath(), "vesper-ttl-" + Guid.NewGuid().ToString("N"));
+    string? previous = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
+    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    try
+    {
+        const string url = "https://example.test/ttl";
+        Directory.CreateDirectory(CatalogHttp.RawDir);
+        string file = Path.Combine(CatalogHttp.RawDir, CatalogHttp.Hash(url) + ".json");
+        void Seed(int days) => File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Url = url, Saved = DateTimeOffset.UtcNow.AddDays(-days).ToUnixTimeMilliseconds(), Body = "old"
+        }));
+        int calls = 0;
+        CatalogHttp.NetworkOverride = (_, _, _) => { calls++; throw new IOException("offline"); };
+        using var session = CatalogCore.BeginPage();
+        Seed(6);
+        for (int i = 0; i < 2; i++)
+            Assert(await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, default) == "old", "missing fallback");
+        Assert(CatalogCore.UsedStale && calls == 2, "stale treated as fresh");
+
+        string feed = CatalogReleaseFeed.NamedUrl("offline");
+        File.WriteAllText(Path.Combine(CatalogHttp.RawDir, CatalogHttp.Hash(feed) + ".json"),
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                Url = feed, Saved = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds(),
+                Body = """{"items":[{"id":7,"media_type":"tv","release_date":"02.09.2024","torrent":[{"name":"Сериал"}]}]}"""
+            }));
+        for (int i = 0; i < 2; i++)
+        {
+            var result = await CatalogReleaseFeed.GetNamedAsync("offline", true, default);
+            Assert(result.Ok && result.Items.Count == 1, "offline parsed feed");
+        }
+        Assert(calls == 4, "parsed feed extended the lifetime of a stale response");
+        Seed(7);
+        try
+        {
+            await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, default);
+            throw new Exception("expired fallback accepted");
+        }
+        catch (IOException) { }
+    }
+    finally
+    {
+        CatalogHttp.NetworkOverride = null;
+        CatalogHttp.ClearMemory();
+        CatalogReleaseFeed.ClearMemory();
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+    }
+});
+
 await Check("catalog cache keeps genres, countries and hasMore", () =>
 {
     string root = Path.Combine(Path.GetTempPath(), "vesper-cache-meta-" + Guid.NewGuid().ToString("N"));
@@ -1180,6 +1265,14 @@ await Check("catalog cache keeps genres, countries and hasMore", () =>
         Assert(loaded.Count == 1 && hasMore, "cache count/hasMore");
         Assert(loaded[0].Genres.SequenceEqual(film.Genres), "genres lost: " + string.Join(",", loaded[0].Genres));
         Assert(loaded[0].Countries.SequenceEqual(film.Countries), "countries lost: " + string.Join(",", loaded[0].Countries));
+        string path = CatalogCache.PathFor("movies", "scope-a");
+        var entry = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        long saved = DateTimeOffset.UtcNow.AddMinutes(-4).ToUnixTimeMilliseconds();
+        entry["Saved"] = saved;
+        File.WriteAllText(path, entry.ToJsonString());
+        Assert(CatalogCache.TryLoad("movies", "scope-a", TimeSpan.FromMinutes(5), out _, out _, out long original)
+            && original == saved, "disk age lost on promotion");
+        Assert(!CatalogCache.TryLoad("movies", "scope-a", TimeSpan.FromMinutes(3), out _), "expired page");
         Assert(!CatalogCache.TryLoad("movies", "scope-b", TimeSpan.FromMinutes(10), out _, out _), "other scope must miss");
     }
     finally

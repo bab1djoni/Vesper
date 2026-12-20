@@ -338,6 +338,11 @@ internal static class Program
                     "https://aniliberty.top/storage/releases/episodes/previews/9827/1/ep1.jpg",
                     "https://aniliberty.top/storage/releases/episodes/previews/9827/3/ep3.jpg"
                 };
+                using var document = System.Text.Json.JsonDocument.Parse(json);
+                var shared = System.Text.Encoding.UTF8.GetBytes(document.RootElement.GetProperty("data")[1].GetRawText());
+                CatalogHttp.NetworkOverride = (_, _, _) => { calls.Add("duplicate"); throw new IOException(); };
+                var reused = await GalleryService.LoadAsync(film, CancellationToken.None, shared);
+                Assert(reused.SequenceEqual(expected), "shared AniLiberty episode previews");
                 Assert(urls.SequenceEqual(expected), "aniliberty previews: " + string.Join(",", urls));
                 Assert(!urls.Contains(film.Backdrop), "backdrop preview repeated");
                 Assert(urls.All(url => url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal)), "foreign host");

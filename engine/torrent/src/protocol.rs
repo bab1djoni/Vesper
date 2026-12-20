@@ -30,6 +30,7 @@ struct Command {
     selection: Option<Release>,
     stream: bool,
     allow_file_choice: bool,
+    release_bytes: usize,
 }
 
 fn line(input: &mut impl BufRead) -> Option<String> {
@@ -56,22 +57,48 @@ pub async fn run() {
     }
 }
 
+// An optional AniLiberty document follows the command. Keep the 64 KiB command limit.
+fn release_document(cmd: &Command, input: impl Read) -> Reply<Option<serde_json::Value>> {
+    if cmd.release_bytes == 0 {
+        return Ok(None);
+    }
+    if cmd.release_bytes > 4 << 20
+        || !matches!(cmd.op.as_str(), "search" | "aniliberty")
+        || !cmd.query.anime
+        || cmd.query.liberty <= 0
+    {
+        return Err("generic");
+    }
+    let mut data = vec![0; cmd.release_bytes];
+    input
+        .take(cmd.release_bytes as u64)
+        .read_exact(&mut data)
+        .map_err(|_| "generic")?;
+    let value: serde_json::Value = serde_json::from_slice(&data).map_err(|_| "generic")?;
+    if crate::aniliberty::number(&value["id"]) != cmd.query.liberty {
+        return Err("generic");
+    }
+    Ok(Some(value))
+}
+
 async fn dispatch() -> Reply {
     let first = line(&mut io::stdin().lock()).ok_or("generic")?;
     let cmd: Command = serde_json::from_str(&first).map_err(|_| "generic")?;
+    let release = release_document(&cmd, io::stdin().lock())?;
     match cmd.op.as_str() {
         "health" => return send(json!({"ok":true})),
         "provider" => return crate::providers::run(&first).await,
         "aniliberty" => {
-            let streams = crate::aniliberty::streams(&cmd.query)
+            let streams = crate::aniliberty::streams(&cmd.query, release.as_ref())
                 .await
                 .map_err(|_| "network")?;
             return send(json!({"streams": streams}));
         }
         "search" => {
-            let (results, sources) = catalog::search(&cmd.origin, &cmd.query)
-                .await
-                .map_err(|_| "network")?;
+            let (results, sources) =
+                catalog::search_with_release(&cmd.origin, &cmd.query, release.as_ref())
+                    .await
+                    .map_err(|_| "network")?;
             return send(json!({"results":results,"sources":sources}));
         }
         "play" | "movie" | "rewind" | "save" => {}
@@ -337,4 +364,27 @@ async fn public_torrent() {
     .await
     .unwrap();
     assert_eq!(&digest.finalize()[..], &meta.hashes[..20]);
+}
+
+#[test]
+fn release_frame_is_bounded_and_bound_to_the_requested_title() {
+    let raw = br#"{"id":42}"#;
+    let mut cmd = Command {
+        op: "search".into(),
+        query: Query {
+            anime: true,
+            liberty: 42,
+            ..Default::default()
+        },
+        release_bytes: raw.len(),
+        ..Default::default()
+    };
+    assert_eq!(release_document(&cmd, &raw[..]).unwrap().unwrap()["id"], 42);
+    assert!(release_document(&cmd, &raw[1..]).is_err());
+    cmd.query.liberty = 13;
+    assert!(release_document(&cmd, &raw[..]).is_err());
+    cmd.release_bytes = (4 << 20) + 1;
+    assert!(release_document(&cmd, &raw[..]).is_err());
+    cmd.release_bytes = 0;
+    assert!(release_document(&cmd, &raw[..]).unwrap().is_none());
 }

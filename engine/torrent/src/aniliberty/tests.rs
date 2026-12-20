@@ -28,6 +28,22 @@ fn series() -> Value {
     ]})
 }
 
+#[tokio::test]
+async fn shared_release_checks_id_rights_and_episode() {
+    let mut q = query();
+    q.liberty = 8789;
+    let mut doc = series();
+    assert_eq!(streams(&q, Some(&doc)).await.unwrap().len(), 3);
+    q.liberty += 1;
+    assert!(streams(&q, Some(&doc)).await.unwrap().is_empty());
+    q.liberty -= 1;
+    doc["is_blocked_by_geo"] = json!(true);
+    assert!(streams(&q, Some(&doc)).await.unwrap().is_empty());
+    doc["is_blocked_by_geo"] = json!(false);
+    q.episode = 4;
+    assert!(streams(&q, Some(&doc)).await.unwrap().is_empty());
+}
+
 #[test]
 fn title_type_rights_and_year_must_match() {
     let q = query();

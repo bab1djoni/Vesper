@@ -34,6 +34,13 @@ internal static class CatalogCore
 
     private static readonly AsyncLocal<Session?> Current = new();
 
+    internal static void MarkStale()
+    {
+        if (Current.Value is { } session) session.Stale = true;
+    }
+
+    internal static bool UsedStale => Current.Value?.Stale == true;
+
     internal static IDisposable BeginPage()
     {
         var session = new Session(Current.Value);
@@ -57,6 +64,7 @@ internal static class CatalogCore
         private readonly SemaphoreSlim gate = new(1, 1);
         private readonly object sync = new();
         private Process? engine;
+        internal volatile bool Stale;
         private bool disposed;
 
         private async Task<Process> OpenAsync(CancellationToken ct)

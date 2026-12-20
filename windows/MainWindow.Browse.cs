@@ -627,16 +627,21 @@ public partial class MainWindow
             state.RenderRevision == revision && ReferenceEquals(state.Pager, pager) && state.Filter == filter;
 
         IReadOnlyList<Film> display = pager.Films;
-        if (display.Count > 0 && (filter.Count != 0 || filter.Sort != 0))
+        if (display.Count > 0 && (filter.Fresh || filter.Sort != 0))
         {
             var films = display.ToArray();
-            var watched = filter.Fresh
-                ? films.Where(StateStore.IsFilmWatched).Select(f => f.Id).ToHashSet(StringComparer.Ordinal)
-                : null;
             try
             {
-                display = await Task.Run(() => CatalogCore.FilterAsync(films, filter,
-                    watched == null ? null : watched.Contains, ct), ct);
+                display = await Task.Run(() =>
+                {
+                    var watched = filter.Fresh ? StateStore.CompletedIds(films) : null;
+                    var result = PlaybackCore.Call(new
+                    {
+                        op = "catalog.order", filter.Sort,
+                        rows = films.Select(f => new { f.Year, f.Rating, f.Title, watched = watched?.Contains(f.Id) == true })
+                    });
+                    return CatalogCore.Select(result, films);
+                }, ct);
             }
             catch (Exception)
             {

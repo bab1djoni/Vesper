@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 
 namespace Vesper;
 
-// One JSON line per process. Keep both limits in sync with engine/torrent/src/protocol.rs.
+// One JSON command, optionally followed by the AniLiberty document from the open card.
 internal static class ProviderEngine
 {
     internal static async Task<JsonDocument> CallAsync(JsonObject request, CancellationToken ct)
@@ -31,9 +31,16 @@ internal static class ProviderEngine
         throw new IOException("Не удалось получить видео");
     }
 
-    internal static async Task<string> ExchangeAsync(string request, CancellationToken ct, int timeoutSeconds)
+    internal static async Task<string> ExchangeAsync(string request, CancellationToken ct, int timeoutSeconds, byte[]? release = null)
     {
         ct.ThrowIfCancellationRequested();
+        if (release != null)
+        {
+            if (release.Length is 0 or > (4 << 20)) throw new InvalidDataException();
+            var command = JsonNode.Parse(request)!.AsObject();
+            command["releaseBytes"] = release.Length;
+            request = command.ToJsonString();
+        }
         if (Encoding.UTF8.GetByteCount(request) + Environment.NewLine.Length > 65536)
             throw new IOException("Слишком большой запрос к видеосервису");
         string name = OperatingSystem.IsWindows() ? "vesper-engine.exe" : "vesper-engine";
@@ -63,6 +70,11 @@ internal static class ProviderEngine
             using var stop = token.Register(Stop);
             engine.BeginErrorReadLine();
             await engine.StandardInput.WriteLineAsync(request.AsMemory(), token).ConfigureAwait(false);
+            if (release != null)
+            {
+                await engine.StandardInput.FlushAsync(token).ConfigureAwait(false);
+                await engine.StandardInput.BaseStream.WriteAsync(release, token).ConfigureAwait(false);
+            }
             engine.StandardInput.Close();
 
             const int maxReply = 256 << 10;

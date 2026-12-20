@@ -17,11 +17,6 @@ const BAND: &str = "https://sameband.studio";
 const MEDIA: &str = "https://amd.online";
 const DUB: &str = "https://anidub.com";
 
-static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-    r"(?i)(?:\s+|[(\[])\s*(?:сезон\s+([0-9]{1,2})|([0-9]{1,2})(?:-й|st|nd|rd|th)?\s+(?:сезон|season))\s*[\])]?$"
-).unwrap()
-});
 static RELEASE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A/(?:anime/)?[0-9]{1,9}-[a-z0-9_-]{1,220}\.html\z").unwrap());
 
@@ -47,18 +42,14 @@ impl<'a> Target<'a> {
         }
         let mut season = q.season.max(1);
         if q.series() {
-            if let Some(cap) = SUFFIX.captures(&title) {
-                let n = cap
-                    .get(1)
-                    .or_else(|| cap.get(2))?
-                    .as_str()
-                    .parse::<i32>()
-                    .ok()?;
+            if let Some((marker, n)) =
+                crate::anime_season(&title).filter(|(marker, _)| marker.end == title.len())
+            {
                 if n < 1 || season > 1 && n != season {
                     return None;
                 }
                 season = n;
-                title = title[..cap.get(0)?.start()]
+                title = title[..marker.start]
                     .trim_end_matches([' ', ':', '-'])
                     .to_owned();
             }

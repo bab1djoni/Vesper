@@ -43,7 +43,7 @@ internal static class GalleryService
         @"\A/system/screenshots/original/[0-9a-fA-F]{40}\.(?:jpg|jpeg|png)(?:\?[0-9]{1,12})?\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    internal static async Task<IReadOnlyList<string>> LoadAsync(Film film, CancellationToken ct)
+    internal static async Task<IReadOnlyList<string>> LoadAsync(Film film, CancellationToken ct, byte[]? release = null)
     {
         ct.ThrowIfCancellationRequested();
         if (film is null) return Array.Empty<string>();
@@ -58,7 +58,7 @@ internal static class GalleryService
             if (film.Liberty is > 0 and <= 99_999_999)
             {
                 await RunSafeAsync(
-                    t => AddAniLibertyAsync(film.Liberty, collector, t), ct, token).ConfigureAwait(false);
+                    t => AddAniLibertyAsync(film.Liberty, collector, t, release), ct, token).ConfigureAwait(false);
             }
             if (film.Shiki is > 0 and <= 99_999_999 && collector.Count < MaxItems)
             {
@@ -179,22 +179,11 @@ internal static class GalleryService
         string normalized = CatalogText.Normalized(film.Title);
         if (normalized.Length == 0) return string.Empty;
 
-        (List<ZonaCard> cards, bool ok, _) = await ZonaCatalog
-            .SearchPageAsync(film.Title, film.Year, 1, ct)
+        (ZonaCard? card, bool ok) = await ZonaCatalog
+            .ExactMatchAsync(film.Title, film.Year, film.Series, unique: true, ct)
             .ConfigureAwait(false);
-        if (!ok) return string.Empty;
-        string found = string.Empty;
-        foreach (ZonaCard card in cards)
-        {
-            if (card.Series != film.Series || card.Year != film.Year) continue;
-            if (!string.Equals(CatalogText.Normalized(card.Title), normalized, StringComparison.Ordinal)) continue;
-            if (!FilmPathRx.IsMatch(card.Path)) continue;
-            bool pathSeries = card.Path.StartsWith("/tvseries/", StringComparison.Ordinal);
-            if (pathSeries != film.Series) continue;
-            if (found.Length > 0 && !string.Equals(found, card.Path, StringComparison.Ordinal)) return string.Empty;
-            found = card.Path;
-        }
-        return found;
+        if (!ok || card == null || !FilmPathRx.IsMatch(card.Path)) return string.Empty;
+        return card.Path.StartsWith("/tvseries/", StringComparison.Ordinal) == film.Series ? card.Path : string.Empty;
     }
 
     private static void AddZonaFromHtml(string html, bool series, Collector collector)
@@ -255,8 +244,14 @@ internal static class GalleryService
         return path.Success && path.Groups["kind"].Value == "bigthumb0" && PrefixMatches(path);
     }
 
-    private static async Task AddAniLibertyAsync(int releaseId, Collector collector, CancellationToken ct)
+    private static async Task AddAniLibertyAsync(int releaseId, Collector collector, CancellationToken ct, byte[]? release)
     {
+        if (release is { Length: > 0 and <= (4 << 20) })
+        {
+            using var shared = JsonDocument.Parse(release);
+            AddPreviews(shared.RootElement, releaseId, collector);
+            if (collector.Count > 0) return;
+        }
         string id = releaseId.ToString(CultureInfo.InvariantCulture);
         string url = AniLibertyCatalog.Api + "anime/releases/list?ids=" + id +
                      "&include=id,episodes.ordinal,episodes.release_id,episodes.preview";
@@ -270,40 +265,43 @@ internal static class GalleryService
         int rowCount = Math.Min(rows.GetArrayLength(), 20);
         for (int rowIndex = 0; rowIndex < rowCount && collector.Count < MaxItems; rowIndex++)
         {
-            JsonElement row = rows[rowIndex];
-            if (row.ValueKind != JsonValueKind.Object || CatalogText.Int(row, "id") != releaseId) continue;
-            if (!CatalogText.TryProp(row, "episodes", out JsonElement episodes) ||
-                episodes.ValueKind != JsonValueKind.Array)
-                continue;
+            AddPreviews(rows[rowIndex], releaseId, collector);
+            if (collector.Count > 0) break;
+        }
+    }
 
-            List<(int Ordinal, string Url)> previews = new();
-            int count = Math.Min(episodes.GetArrayLength(), 500);
-            for (int i = 0; i < count; i++)
-            {
-                JsonElement episode = episodes[i];
-                if (episode.ValueKind != JsonValueKind.Object) continue;
-                if (CatalogText.Int(episode, "release_id") != releaseId) continue;
-                int ordinal = CatalogText.Int(episode, "ordinal");
-                double exact = CatalogText.Dbl(episode, "ordinal", -1);
-                if (ordinal < 1 || ordinal > 9999 || exact != ordinal) continue;
-                JsonElement? preview = CatalogText.Object(episode, "preview");
-                if (!preview.HasValue) continue;
-                string path = CatalogText.Str(preview.Value, "preview");
-                if (path.Length == 0) path = CatalogText.Str(preview.Value, "src");
-                if (!CatalogText.IsLibertyPreviewPath(releaseId, path)) continue;
-                string prefix = "/storage/releases/episodes/previews/" + id + "/" +
-                                ordinal.ToString(CultureInfo.InvariantCulture) + "/";
-                if (!path.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!FullPreviewExtensionRx.IsMatch(path)) continue;
-                previews.Add((ordinal, AniLibertyCatalog.Site + path));
-            }
-            previews.Sort((left, right) => left.Ordinal.CompareTo(right.Ordinal));
-            foreach ((int _, string previewUrl) in previews)
-            {
-                collector.Add(previewUrl);
-                if (collector.Count >= MaxItems) break;
-            }
-            return;
+    private static void AddPreviews(JsonElement row, int releaseId, Collector collector)
+    {
+        if (row.ValueKind != JsonValueKind.Object || CatalogText.Int(row, "id") != releaseId) return;
+        if (!CatalogText.TryProp(row, "episodes", out JsonElement episodes) ||
+            episodes.ValueKind != JsonValueKind.Array) return;
+        string id = releaseId.ToString(CultureInfo.InvariantCulture);
+        List<(int Ordinal, string Url)> previews = new();
+        int count = Math.Min(episodes.GetArrayLength(), 500);
+        for (int i = 0; i < count; i++)
+        {
+            JsonElement episode = episodes[i];
+            if (episode.ValueKind != JsonValueKind.Object) continue;
+            if (CatalogText.Int(episode, "release_id") != releaseId) continue;
+            int ordinal = CatalogText.Int(episode, "ordinal");
+            double exact = CatalogText.Dbl(episode, "ordinal", -1);
+            if (ordinal < 1 || ordinal > 9999 || exact != ordinal) continue;
+            JsonElement? preview = CatalogText.Object(episode, "preview");
+            if (!preview.HasValue) continue;
+            string path = CatalogText.Str(preview.Value, "preview");
+            if (path.Length == 0) path = CatalogText.Str(preview.Value, "src");
+            if (!CatalogText.IsLibertyPreviewPath(releaseId, path)) continue;
+            string prefix = "/storage/releases/episodes/previews/" + id + "/" +
+                            ordinal.ToString(CultureInfo.InvariantCulture) + "/";
+            if (!path.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            if (!FullPreviewExtensionRx.IsMatch(path)) continue;
+            previews.Add((ordinal, AniLibertyCatalog.Site + path));
+        }
+        previews.Sort((left, right) => left.Ordinal.CompareTo(right.Ordinal));
+        foreach ((int _, string previewUrl) in previews)
+        {
+            collector.Add(previewUrl);
+            if (collector.Count >= MaxItems) break;
         }
     }
 
