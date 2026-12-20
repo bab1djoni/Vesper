@@ -41,8 +41,11 @@ final class EngineProcess {
         process.standardError = FileHandle.nullDevice
         try process.run()
     }
-    func send(_ object: [String:Any]) throws {
-        try input.fileHandleForWriting.write(contentsOf:try JSONSerialization.data(withJSONObject:object) + Data([10]))
+    func send(_ object: [String:Any], release:Data?=nil) throws {
+        var command=object
+        if let release {command["releaseBytes"]=release.count}
+        try input.fileHandleForWriting.write(contentsOf:try JSONSerialization.data(withJSONObject:command) + Data([10]))
+        if let release {try input.fileHandleForWriting.write(contentsOf:release)}
     }
     func stop() {
         try? input.fileHandleForWriting.close()
@@ -123,10 +126,12 @@ final class EngineProcess {
         task = Task {
             defer { if !Task.isCancelled { busy = false; session = nil; openingPlayback = false } }
             do {
+                let document = release == nil && f.anime && f.liberty>0
+                    ? try? await ReleaseDocument.shared.load(f.liberty) : nil
                 try Task.checkCancellation()
                 let p = try EngineProcess()
                 session = p
-                try p.send(command)
+                try p.send(command,release:document)
                 for try await line in p.output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let data = Data(line.utf8)

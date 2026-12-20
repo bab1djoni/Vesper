@@ -50,15 +50,13 @@ final class AnimeCatalog {
             "kind="+(tv?"tv":"movie")+"&status="+(tv&&mode==1?"ongoing&order=popularity":"released&order=aired_on");
         return SHIKI+"/api/animes?"+query+"&page="+(index+1)+"&limit=28&censored=true";
     }
-    static int queryYear(String term){
-        String q=term.trim();
-        return q.matches("(?:19|20)[0-9]{2}")?Integer.parseInt(q):ReleaseFeed.queryYear(q);
-    }
-    static String searchUrl(String term)throws IOException{
-        int year=queryYear(term);
-        if(year!=0&&term.trim().equals(String.valueOf(year)))
+    static int queryYear(String term){return new CatalogCore.Query(term,true).year;}
+    static String searchUrl(String term)throws IOException{return searchUrl(new CatalogCore.Query(term,true));}
+    private static String searchUrl(CatalogCore.Query term)throws IOException{
+        int year=term.year;
+        String q=term.title;
+        if(year!=0&&q.isEmpty())
             return SHIKI+"/api/animes?season="+year+"&order=popularity&limit=40&censored=true";
-        String q=year==0?term.trim():term.trim().replaceFirst("\\s*\\(?\\d{4}\\)?$","").trim();
         if(q.isEmpty()||q.length()>150)throw new IOException();
         return SHIKI+"/api/animes?search="+URLEncoder.encode(q,"UTF-8").replace("+","%20")+
             "&limit=40&censored=true"+(year>0?"&season="+year:"");
@@ -97,9 +95,9 @@ final class AnimeCatalog {
         nextRequest=android.os.SystemClock.elapsedRealtime()+700;
         return new String(Luch.get(url,3*1024*1024),StandardCharsets.UTF_8);
     }
-    private List<Film> load(String url,boolean tv,int mode,int index,String term,int archiveYear,Luch.Answer<List<Film>> preview)throws Exception{
+    private List<Film> load(String url,boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview)throws Exception{
         if(url.startsWith(LIB+"/"))return VideoSearch.latest(read(url));
-        int year=term.isEmpty()?archiveYear:queryYear(term);
+        int year=term==null?archiveYear:term.year;
         if(android.os.SystemClock.elapsedRealtime()>=tryPrimaryAfter){
             List<Film> primary=null;
             try{primary=parse(read(url),false,year);}
@@ -110,17 +108,17 @@ final class AnimeCatalog {
         }
         int current=Calendar.getInstance().get(Calendar.YEAR);
         String other=AnimeBackup.url(tv,mode,index,term,archiveYear,current);
-        int exact=term.isEmpty()&&mode!=0&&!(tv&&mode==1)?current:year;
-        return russian.filter(AnimeBackup.parse(read(other),exact,term.isEmpty()?(tv?"tv":"movie"):""),preview);
+        int exact=term==null&&mode!=0&&!(tv&&mode==1)?current:year;
+        return russian.filter(AnimeBackup.parse(read(other),exact,term==null?(tv?"tv":"movie"):""),preview);
     }
-    void list(boolean tv,int mode,int index,String term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
+    void list(boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
         String url;
-        try{url=term.isEmpty()?page(tv,mode,index)+(archiveYear>0&&mode==0?"&season="+archiveYear:""):searchUrl(term);}
+        try{url=term==null?page(tv,mode,index)+(archiveYear>0&&mode==0?"&season="+archiveYear:""):searchUrl(term);}
         catch(IOException e){app.ui.post(()->done.accept(null));return;}
         cached(url,()->load(url,tv,mode,index,term,archiveYear,rows->app.ui.post(()->preview.accept(rows))),done);
     }
-    void videoSearch(String term,Luch.Answer<List<Film>> done){
-        cached("video:"+term,()->VideoSearch.search(term),done);
+    void videoSearch(CatalogCore.Query term,Luch.Answer<List<Film>> done){
+        cached("video:"+term.title+"|"+term.year,()->VideoSearch.search(term),done);
     }
     private void cached(String url,Callable<List<Film>> load,Luch.Answer<List<Film>> done){
         List<Film> hit=pages.get(url);

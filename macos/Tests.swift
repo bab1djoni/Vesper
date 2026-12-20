@@ -1,6 +1,32 @@
 import Foundation
 @main struct Checks {
     static func main() async throws {
+        let cache=ReleaseDocument()
+        actor Requests {
+            var count=0
+            func fetch(_ id:Int) async throws -> Data {
+                count+=1
+                try await Task.sleep(for:.milliseconds(15))
+                return Data(#"{"id":\#(id)}"#.utf8)
+            }
+        }
+        let requests=Requests()
+        let fetch:@Sendable (Int) async throws -> Data = {try await requests.fetch($0)}
+        async let detailDoc=cache.load(42,fetch:fetch)
+        async let playerDoc=cache.load(42,fetch:fetch)
+        async let torrentDoc=cache.load(42,fetch:fetch)
+        let docs=try await [detailDoc,playerDoc,torrentDoc]
+        let count=await requests.count
+        precondition(Set(docs).count==1 && count==1)
+        _=try await cache.load(42,refresh:true,fetch:fetch)
+        do {
+            _=try await cache.load(43) {_ in docs[0]}
+            preconditionFailure("Accepted unrelated release")
+        } catch is URLError {}
+        _=try await cache.load(43,fetch:fetch)
+        let total=await requests.count
+        precondition(total==3)
+        precondition(Criteria(start:2010,sort:2,fresh:true).pageRules == Criteria(start:2010))
         let snippet = #"""
         <li class="results-item-wrap"><meta itemprop="image" content="https://img2.zonapic.com/a.jpg">
         <a href="/tvseries/test-1"><div class="results-item-title" itemprop="name">Тест &amp; Я</div>
@@ -22,9 +48,12 @@ import Foundation
             precondition(!Catalog.allowsArtwork(URL(string:bad)!))
         }
         let same = Film(id:"num-tv-2",title:"ТЕСТ я",year:series.year,poster:nil,info:series.record)
-        precondition(series.catalogKey == same.catalogKey)
+        var seen=Set<String>()
+        precondition(Film.newCards([series,same],seen:&seen)==[series])
         let movie = Film(id:"/movies/test",title:same.title,year:same.year,poster:nil)
-        precondition(series.catalogKey != movie.catalogKey)
+        let spaced=Film(id:"a",title:"А Б",year:2024,poster:nil)
+        let joined=Film(id:"b",title:"АБ",year:2024,poster:nil)
+        precondition(Film.newCards([movie,spaced,joined],seen:&seen)==[movie,spaced,joined])
         precondition(series.record.card.id == series.id)
         let anime = Film(id:"/anime/77",title:"Сериал",year:2026,poster:nil)
         precondition(anime.record.card.liberty == 77 && anime.record.card.multiple)

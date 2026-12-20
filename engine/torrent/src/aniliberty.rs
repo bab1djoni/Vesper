@@ -135,6 +135,22 @@ fn episode(q: &Query, id: i32, detail: &Value) -> Vec<Stream> {
         .collect()
 }
 
+// Provider-specific matching stays separate. Ambiguous hits must never select a release.
+pub(crate) fn unique_id(
+    options: &Value,
+    accepts: impl Fn(&Value) -> bool,
+) -> Result<Option<i32>, ()> {
+    let mut id = None;
+    for card in options.as_array().ok_or(())?.iter().filter(|c| accepts(c)) {
+        let next = number(&card["id"]);
+        if next <= 0 || id.is_some_and(|prior| prior != next) {
+            return Ok(None);
+        }
+        id = Some(next);
+    }
+    Ok(id)
+}
+
 async fn resolve<F: Future<Output = Result<Value, ()>>>(
     q: &Query,
     fetch: impl Fn(String) -> F,
@@ -150,27 +166,22 @@ async fn resolve<F: Future<Output = Result<Value, ()>>>(
     if id <= 0 {
         let term = utf8_percent_encode(q.title.trim(), NON_ALPHANUMERIC);
         let options = fetch(format!("{API}/app/search/releases?query={term}")).await?;
-        for card in options
-            .as_array()
-            .ok_or(())?
-            .iter()
-            .filter(|c| matches(q, c))
-        {
-            let other = number(&card["id"]);
-            if id > 0 && id != other {
-                return Ok(vec![]);
-            }
-            id = other;
-        }
-        if id <= 0 {
+        let Some(found) = crate::aniliberty::unique_id(&options, |c| matches(q, c))? else {
             return Ok(vec![]);
-        }
+        };
+        id = found;
     }
     let release = fetch(format!("{API}/anime/releases/{id}")).await?;
     Ok(episode(q, id, &release))
 }
 
-pub(crate) async fn streams(q: &Query) -> Result<Vec<Stream>, ()> {
+pub(crate) async fn streams(q: &Query, release: Option<&Value>) -> Result<Vec<Stream>, ()> {
+    if let Some(detail) = release {
+        if !q.anime || !q.valid() || q.year == 0 || q.liberty <= 0 {
+            return Ok(vec![]);
+        }
+        return Ok(episode(q, q.liberty, detail));
+    }
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()

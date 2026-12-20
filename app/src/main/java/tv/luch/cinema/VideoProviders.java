@@ -32,9 +32,9 @@ final class VideoProviders {
         finally{channel.stop();}
     }
 
-    List<Film> catalog(String term)throws IOException,JSONException{
-        int year=ReleaseFeed.queryYear(term);
-        String title=year==0?term:term.replaceFirst("\\(?\\d{4}\\)?$","").trim();
+    List<Film> catalog(CatalogCore.Query term)throws IOException,JSONException{
+        int year=term.year;
+        String title=term.title;
         if(title.isEmpty())return Collections.emptyList();
         JSONObject query=new JSONObject().put("title",title).put("year",year);
         JSONArray rows=exchange("rutube","catalog",new JSONObject().put("query",query)).optJSONArray("films");

@@ -5,6 +5,16 @@ struct Stream: Codable, Identifiable, Hashable {
     let height: Int
     let url: URL
     var note:String?
+    var master:String?
+
+    func prepared(download:Bool=false) async throws -> Stream {
+        guard provider=="anidub",let master else {return self}
+        let result=try await Lookup(op:"prepare",selected:self,download:download).run()
+        guard let row=result.sources?.first,row.id==id,row.master==master,row.url.scheme=="https" else {
+            throw URLError(.badServerResponse)
+        }
+        return row
+    }
     var watchSource: WatchSource {
         .provider(name:provider, voice:voice, height:height, key:key == provider ? nil : key)
     }
@@ -42,6 +52,9 @@ struct Lookup: Encodable {
     var page=1
     var filter:Criteria?
     var refresh=false
+    var selected:Stream?
+    var download=false
+    var release:Data?
     struct Result:Decodable {
         var items:[FilmInfo]?
         var hasMore:Bool?
@@ -64,7 +77,11 @@ struct Lookup: Encodable {
         p.standardError=FileHandle.nullDevice
         p.currentDirectoryURL=root
         p.environment=["TMPDIR":root.path,"HOME":root.path,"VESPER_CATALOG_CACHE":cache.path,"LANG":"ru_RU.UTF-8"]
-        let data=try JSONEncoder().encode(self)+Data([10])
+        var request=self
+        if (op=="sources" || op=="gallery"),let film,film.anime,film.liberty>0 {
+            request.release=try? await ReleaseDocument.shared.load(film.liberty,refresh:refresh)
+        }
+        let data=try JSONEncoder().encode(request)+Data([10])
         try Task.checkCancellation()
         try p.run()
         return try await withTaskCancellationHandler {

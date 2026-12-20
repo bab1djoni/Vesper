@@ -186,17 +186,8 @@ internal static class AniLibertyCatalog
         }
     }
 
-    internal static async Task<string?> GenreFilterAsync(CatalogFilter? filter, CancellationToken ct)
-    {
-        if (filter?.Include == null) return null;
-        string[] include = filter.Include.Where(value => !string.IsNullOrWhiteSpace(value))
-            .Select(CatalogText.Clean)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        if (include.Length != 1) return null;
-        await EnsureGenresAsync(ct).ConfigureAwait(false);
-        return GenreIds.TryGetValue(CatalogText.Fold(include[0]), out string? id) ? id : null;
-    }
+    internal static Task<string?> GenreFilterAsync(CatalogFilter? filter, CancellationToken ct) =>
+        CatalogText.GenreFilterAsync(filter, EnsureGenresAsync, GenreIds, ct);
 
     internal static void ClearMemory()
     {

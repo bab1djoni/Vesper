@@ -8,15 +8,22 @@ namespace Vesper;
 internal static class CatalogCache
 {
     private const int Version = 3;
+#if VESPER_MACOS
+    private const int MaxResultFiles = 40;
+    private const int KeepResultFiles = 25;
+    private static System.Text.Json.Serialization.Metadata.JsonTypeInfo<ResultFile> JsonOptions => Wire.Default.ResultFile;
+#else
     private const int MaxResultFiles = 160;
     private const int KeepResultFiles = 110;
-    private static readonly UTF8Encoding Utf8NoBom = new(false);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         PropertyNameCaseInsensitive = true,
         WriteIndented = false
     };
+
+#endif
+    private static readonly UTF8Encoding Utf8NoBom = new(false);
 
     internal sealed class FilmDto
     {
@@ -63,6 +70,13 @@ internal static class CatalogCache
     internal static bool TryLoad(
         string section, string queryKey, TimeSpan maxAge, out IReadOnlyList<Film> films, out bool hasMore)
     {
+        return TryLoad(section, queryKey, maxAge, out films, out hasMore, out _);
+    }
+
+    internal static bool TryLoad(string section, string queryKey, TimeSpan maxAge,
+        out IReadOnlyList<Film> films, out bool hasMore, out long saved)
+    {
+        saved = 0;
         films = Array.Empty<Film>();
         hasMore = false;
         try
@@ -91,6 +105,7 @@ internal static class CatalogCache
             }
             if (list.Count == 0) return false;
             films = list.AsReadOnly();
+            saved = file.Saved;
             hasMore = file.HasMore;
             return true;
         }

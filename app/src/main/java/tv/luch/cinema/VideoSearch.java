@@ -11,11 +11,10 @@ final class VideoSearch {
         String s=new String(Luch.get(LIB+"/api/v1/"+path,4*1024*1024),StandardCharsets.UTF_8).trim();
         return s.startsWith("[")?new JSONArray(s):new JSONObject(s).getJSONArray("data");
     }
-    static List<Film> search(String term)throws Exception{
-        String q=term.trim();
-        if(q.isEmpty()||q.length()>150)return Collections.emptyList();
-        int year=queryYear(q);
-        if(year!=0)q=q.replaceFirst("\\s*\\(?\\d{4}\\)?$","").trim();
+    static List<Film> search(CatalogCore.Query term)throws Exception{
+        String q=term.title;
+        int year=term.year;
+        if((q.isEmpty()&&year==0)||q.length()>150)return Collections.emptyList();
         String path=q.isEmpty()?"anime/catalog/releases?limit=30&f%5Byears%5D%5Bfrom_year%5D="+year+
             "&f%5Byears%5D%5Bto_year%5D="+year:"app/search/releases?query="+URLEncoder.encode(q,"UTF-8").replace("+","%20");
         Map<Integer,JSONObject> rows=candidates(get(path),q,year);

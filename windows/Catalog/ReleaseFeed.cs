@@ -16,7 +16,6 @@ internal sealed record CatalogFeedItem(int Id, string Title, int Year, bool Seri
 internal static class CatalogReleaseFeed
 {
     private const string Base = "https://releases.yourok.ru/releases/";
-    private static readonly TimeSpan ParsedTtl = TimeSpan.FromMinutes(30);
     private const int MaxBytes = 4 * 1024 * 1024;
     private static readonly ConcurrentDictionary<(string Url, bool? Series), ParsedEntry> Parsed = new();
 
@@ -76,13 +75,14 @@ internal static class CatalogReleaseFeed
         ct.ThrowIfCancellationRequested();
         var key = (url, series);
         long now = Environment.TickCount64;
-        if (Parsed.TryGetValue(key, out ParsedEntry? hit) && hit.Expires > now) return (hit.Items, true);
+        if (!CatalogHttp.Refresh && Parsed.TryGetValue(key, out ParsedEntry? hit) && hit.Expires > now) return (hit.Items, true);
         try
         {
             string raw = await CatalogHttp.GetAsync(url, CatalogFetchKind.Feed, ct).ConfigureAwait(false);
             List<CatalogFeedItem> items = await ParseAsync(raw, series, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            Parsed[key] = new ParsedEntry(items, Environment.TickCount64 + (long)ParsedTtl.TotalMilliseconds);
+            long expires = CatalogHttp.FreshUntil(url, raw);
+            if (expires > Environment.TickCount64) Parsed[key] = new ParsedEntry(items, expires);
             return (items, true);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

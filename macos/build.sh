@@ -15,7 +15,7 @@ trap cleanup EXIT
 bash vlckit.sh
 bash engine.sh
 bash sources.sh
-bash swift.sh Catalog.swift Tests.swift -o "$work/catalog-tests"
+bash swift.sh Catalog.swift Library.swift Tests.swift -o "$work/catalog-tests"
 "$work/catalog-tests"
 bash swift.sh Catalog.swift Library.swift LibraryTests.swift -o "$work/library-tests"
 "$work/library-tests" "$work"

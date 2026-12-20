@@ -169,3 +169,31 @@ fn title_order_retains_platform_collation_and_input_order_on_ties() {
     r["tv"] = json!(true);
     assert_eq!(apply(r)["indices"], json!([0, 3, 2, 1]));
 }
+
+#[test]
+fn common_title_keys_and_season_markers() {
+    for label in [
+        "Звезда (2 сезон)",
+        "Звезда 2-й сезон",
+        "Star Season 2",
+        "Star 2nd Season",
+    ] {
+        assert_eq!(
+            apply(json!({"op":"anime.season","title":label}))["season"],
+            2
+        );
+    }
+    let rows = json!([
+        {"id":"1","title":"А Б","year":2024,"shiki":1},
+        {"id":"2","title":"АБ","year":2024},
+        {"id":"3","title":"А-Б","year":2024},
+        {"id":"4","title":"Иное","year":2024,"shiki":1},
+        {"id":"5","title":"А Б","year":2025},
+        {"id":"6","title":"А Б","year":2024,"series":true},
+        {"id":"7","title":"А Б"},{"id":"8","title":"А Б"}
+    ]);
+    assert_eq!(
+        apply(json!({"op":"tvUnique","items":rows}))["indices"],
+        json!([0, 1, 4, 5, 6, 7])
+    );
+}

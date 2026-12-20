@@ -12,7 +12,6 @@ final class ReleaseFeed {
     private static final String BASE="https://releases.yourok.ru/releases/";
     private static final int LIMIT=4*1024*1024;
     private static final Locale RU=Locale.forLanguageTag("ru");
-    private static final Pattern YEAR=Pattern.compile("(?:^|\\s|\\()((?:19|20)\\d{2})\\)?$");
     private static final Pattern PUNCT=Pattern.compile("[^\\p{L}\\p{Nd}]+");
     private final Luch app;
     private final java.util.concurrent.Executor extras=java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -43,12 +42,12 @@ final class ReleaseFeed {
             default->code.matches("[A-Z]{2}")?new Locale("",code).getDisplayCountry(RU):"";
         };
     }
-    static String mode(Boolean series){return series==null?"all":series?"tv":"movie";}
-    static List<Film> parse(byte[] raw,EmbeddedStreams.Launcher engine)throws IOException,JSONException{
+    interface Decoder {byte[] decode(byte[] raw)throws IOException;}
+    static List<Film> parse(byte[] raw,Decoder engine)throws IOException,JSONException{
         if(raw.length>LIMIT)throw new IOException("Слишком большая лента релизов");
         if(raw.length>2&&raw[0]==(byte)0x1f&&raw[1]==(byte)0x8b)
             raw=Luch.read(new GZIPInputStream(new ByteArrayInputStream(raw)),LIMIT);
-        byte[] reply=new EmbeddedStreams.Channel(engine).exchange(raw,LIMIT,10000);
+        byte[] reply=engine.decode(raw);
         JSONArray rows=new JSONArray(new String(reply,StandardCharsets.UTF_8));
         if(rows.length()>3000)throw new IOException("Слишком много релизов");
         List<Film> out=new ArrayList<>(rows.length());
@@ -80,14 +79,10 @@ final class ReleaseFeed {
         return out;
     }
     static String normalized(String name){return PUNCT.matcher(Film.fold(name)).replaceAll(" ").trim();}
-    static int queryYear(String term){
-        Matcher m=YEAR.matcher(term.trim());
-        return m.find()&&m.start()>0?Integer.parseInt(m.group(1)):0;
-    }
-    static List<Film> matches(List<Film> all,String term)throws JSONException{
-        if(term.isEmpty()||all.isEmpty())return all;
+    static List<Film> matches(List<Film> all,CatalogCore.Query query)throws JSONException{
+        if(query==null||all.isEmpty())return all;
         return CatalogCore.select(all,CatalogCore.call("tvFeed",new JSONObject()
-            .put("items",CatalogCore.titles(all)).put("query",term)));
+            .put("items",CatalogCore.titles(all)).put("query",query.title).put("year",query.year)));
     }
 
     // A name-only search also includes the smaller collections. A year selects one archive.
@@ -126,9 +121,9 @@ final class ReleaseFeed {
             });
         });
     }
-    void search(String term,Luch.Answer<List<Film>> partial,Runnable complete){
-        int year=queryYear(term);
-        String name=year==0?term:YEAR.matcher(term.trim()).replaceFirst("").trim();
+    void search(CatalogCore.Query term,Luch.Answer<List<Film>> partial,Runnable complete){
+        int year=term.year;
+        String name=term.title;
         suggest(name,rows->{
             List<Film> hits=new ArrayList<>();
             for(Film f:rows)if(year==0||year==f.year)hits.add(f);
@@ -136,8 +131,8 @@ final class ReleaseFeed {
             else{partial.accept(hits);complete.run();}
         });
     }
-    private void searchFeeds(String term,Luch.Answer<List<Film>> partial,Runnable complete){
-        int year=queryYear(term);
+    private void searchFeeds(CatalogCore.Query term,Luch.Answer<List<Film>> partial,Runnable complete){
+        int year=term.year;
         int[] left={2+(year==0?EXTRA.length:0)};
         Luch.Answer<List<Film>> reply=hits->{
             partial.accept(hits);
@@ -159,12 +154,12 @@ final class ReleaseFeed {
     }
     void clear(){lists.clear();fetched.clear();covers.clear();suggested.clear();posters.clear();}
     private static final long TTL=30*60*1000L;
-    void list(boolean series,int year,String term,Luch.Answer<List<Film>> done){
+    void list(boolean series,int year,CatalogCore.Query term,Luch.Answer<List<Film>> done){
         feed(url(series,year),series,term,done);
     }
-    private void feed(String address,Boolean series,String term,Luch.Answer<List<Film>> done){
+    private void feed(String address,Boolean series,CatalogCore.Query term,Luch.Answer<List<Film>> done){
         Luch.Answer<List<Film>> filter=rows->{
-            if(rows==null||term.isEmpty()){done.accept(rows);return;}
+            if(rows==null||term==null){done.accept(rows);return;}
             app.browse(()->matches(rows,term),done);
         };
         List<Film> hit=lists.get(address);
@@ -174,7 +169,7 @@ final class ReleaseFeed {
         if(!requests.first(address,filter))return;
         (series==null?extras:app.io).execute(()->{
             try{
-                List<Film> rows=parse(Luch.get(address,LIMIT),EmbeddedStreams.launcher(app,"release-feed",mode(series)));
+                List<Film> rows=parse(Luch.get(address,LIMIT),raw->CatalogCore.feed(series,raw,LIMIT));
                 app.ui.post(()->{
                     if(!rows.isEmpty())remember(address,rows);
                     requests.finish(address,rows);
