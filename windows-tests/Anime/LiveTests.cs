@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Vesper.Tests;
 
 /// <summary>
-/// Opt-in live checks (--live or --live-aniliberty). Place vesper-engine beside AnimeTests.
+/// Opt-in live checks (--live, --live-animego or --live-aniliberty). Place vesper-engine beside AnimeTests.
 /// Site checks also load public HLS manifests. They never start playback.
 /// </summary>
 internal static class LiveTests
@@ -11,6 +11,20 @@ internal static class LiveTests
     private static readonly Regex AniHost = new(@"\A(?:[a-zA-Z0-9-]+\.)*(?:libria\.fun|aniliberty\.top|anilibria\.top)\z", RegexOptions.Compiled);
     private static readonly Regex VostUrl = new(@"\Ahttps://video\.animetop\.info/(?:720/)?[1-9][0-9]{0,11}\.mp4\z", RegexOptions.Compiled);
     private static readonly Regex MirUrl = new(@"\Ahttps://nero\.studiomir\.club/animes/vids/encoded/[1-9][0-9]{0,7}/[1-9][0-9]{0,7}/hls/(720|1080|4k)/[0-9a-f]{32}_(720|1080|4k)\.m3u8\z", RegexOptions.Compiled);
+
+    internal static void RegisterAnimeGo(List<(string, Func<Task>)> tests)
+    {
+        tests.Add(("Live AnimeGO: switch from episode 1 to 2", async () =>
+        {
+            var film = Check.AnimeSeries("Драконий жемчуг: Супер — Бирус", "Dragon Ball Super: Beerus",
+                2026, id: "anime-go-3894");
+            var first = await AnimeService.ResolveAsync(film, 1, "animego", Token());
+            Check.True(first.Count > 0, "episode 1 unavailable");
+            var second = await AnimeService.ResolveAsync(film, 2, "animego", Token());
+            Check.True(second.Count > 0, "episode 2 unavailable");
+            Check.False(first.Any(a => second.Any(b => a.Url == b.Url)), "episodes share a playlist");
+        }));
+    }
 
     internal static void RegisterAniLiberty(List<(string, Func<Task>)> tests)
     {

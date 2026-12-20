@@ -154,18 +154,30 @@ fn menu(body: &str, episode: i32, known_total: Option<i32>) -> Result<Menu, Erro
         episode_id,
     })
 }
+// Retry only the failed GET. The caller's deadline still covers the full lookup.
+async fn playback_get(http: &Http, url: &str, limit: usize) -> Result<String, Error> {
+    match http.get(url, limit).await {
+        Err(Error::Network | Error::Status(408 | 500 | 502..=504)) => {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            http.get(url, limit).await
+        }
+        result => result,
+    }
+}
+
+fn player_url(id: u32) -> String {
+    format!("https://animego.me/player/{id}")
+}
+
 async fn player(http: &Http, id: u32, episode: i32) -> Result<Menu, Error> {
-    let body = http
-        .get(&format!("https://animego.me/player/{id}"), LIMIT)
-        .await?;
+    let body = playback_get(http, &player_url(id), LIMIT).await?;
     let initial = menu(&body, episode, None)?;
     // The title menu describes the first episode. Later episodes can have
     // different translators or no AniBoom entry at all.
     if episode > 1 && episode <= initial.total {
         if let Some(key) = initial.episode_id {
-            let body = http
-                .get(&format!("https://animego.me/player/videos/{key}"), LIMIT)
-                .await?;
+            let url = format!("https://animego.me/player/videos/{key}");
+            let body = playback_get(http, &url, LIMIT).await?;
             return menu(&body, episode, Some(initial.total));
         }
     }
@@ -204,7 +216,8 @@ pub(super) async fn catalog(
     });
     let mut pending = stream::iter(rows.map(|mut row| async move {
         let id = number(row["id"].as_str()?)?;
-        let info = player(http, id, 1).await.ok()?;
+        let body = http.get(&player_url(id), LIMIT).await.ok()?;
+        let info = menu(&body, 1, None).ok()?;
         if info.voices.is_empty() {
             return None;
         }
@@ -259,7 +272,7 @@ async fn release(http: &Http, q: &Query) -> Result<Option<u32>, Error> {
         if title.trim().is_empty() {
             continue;
         }
-        let rows = cards(&http.get(&search(title), LIMIT).await?);
+        let rows = cards(&playback_get(http, &search(title), LIMIT).await?);
         let mut matches = rows.iter().filter(|r| {
             r["series"] == q.series()
                 && (q.year == 0 || r["year"] == q.year)
@@ -286,11 +299,11 @@ pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error
     let episode = q.episode.max(1);
     let info = player(http, id, episode).await?;
     let results = stream::iter(info.voices.into_iter().map(|(voice, url)| async move {
-        let body = http.get(&url, LIMIT).await?;
+        let body = playback_get(http, &url, LIMIT).await?;
         let Some(url) = master(&body, episode, q.series()) else {
             return Ok(None);
         };
-        let playlist = http.get(&url, 256 << 10).await?;
+        let playlist = playback_get(http, &url, 256 << 10).await?;
         let height = sites::variants(&playlist).into_iter().map(|v| v.0).max();
         Ok(height.map(|h| Stream::new(h, url, voice)))
     }))
@@ -360,6 +373,47 @@ mod tests {
         q.episode = 13;
         assert!(resolve(&http, &q).await.unwrap().is_empty());
     }
+    #[tokio::test]
+    async fn second_episode_retries_only_the_failed_menu() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        let initial = AtomicUsize::new(0);
+        let attempts = AtomicUsize::new(0);
+        let http = Http::mock(move |url, _| match url {
+            "https://animego.me/player/3894" => {
+                assert_eq!(initial.fetch_add(1, Relaxed), 0);
+                Ok(options().replace("JAM CLUB", "First only"))
+            }
+            "https://animego.me/player/videos/56496" => match attempts.fetch_add(1, Relaxed) {
+                0 => Err(Error::Status(503)),
+                1 => Ok(options()),
+                _ => panic!("extra retry"),
+            },
+            _ => panic!("unexpected request"),
+        });
+        let info = player(&http, 3894, 2).await.unwrap();
+        assert_eq!(info.voices[0].0, "JAM CLUB");
+    }
+
+    #[tokio::test]
+    async fn retry_is_bounded_and_respects_denials() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering::Relaxed},
+            Arc,
+        };
+        for (status, expected) in [(408, 2), (403, 1), (429, 1), (451, 1), (404, 1)] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            let http = Http::mock(move |_, _| {
+                count.fetch_add(1, Relaxed);
+                Err(Error::Status(status))
+            });
+            assert!(
+                matches!(playback_get(&http, URL, LIMIT).await, Err(Error::Status(code)) if code == status)
+            );
+            assert_eq!(calls.load(Relaxed), expected);
+        }
+    }
+
     #[test]
     fn refuses_wrong_episode_video_and_untrusted_hosts() {
         assert_eq!(master(&video(URL), 1, true), None);

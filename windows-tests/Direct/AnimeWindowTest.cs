@@ -13,6 +13,8 @@ internal static class AnimeWindowTest
         var chips = window.ProviderPanel.Children.OfType<RadioButton>().ToDictionary(c => (string)c.Tag);
         var pending = new Dictionary<string, TaskCompletionSource<IReadOnlyList<StreamOption>>>();
         var tokens = new Dictionary<string, CancellationToken>();
+        var failures = new List<string>();
+        window.AnimeProbeFailed += failures.Add;
         int requests = 0;
         window.ResolveAnime = (_, episode, provider, ct) =>
         {
@@ -67,6 +69,8 @@ internal static class AnimeWindowTest
         chips["animedia"].IsChecked = true;
         await Until(() => window.OnlineErrorPanel.IsVisible);
         Check(AllSeriesButtons() && !window.OnlineEmptyPanel.IsVisible, "failed provider stays selectable");
+        Check(failures.Count == 1 && failures[0].StartsWith("anime provider=animedia reason=IOException elapsedMs=")
+            && !failures[0].Contains("unavailable"), "provider trace excludes exception details");
         chips["aniliberty"].IsChecked = true;
         Check(window.OnlineLoadingPanel.IsVisible && !window.OnlineErrorPanel.IsVisible,
             "a provider can be selected before its reply");
