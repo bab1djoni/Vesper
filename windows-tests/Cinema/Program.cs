@@ -111,6 +111,7 @@ internal static class Program
         try { _owner.Close(); } catch { }
         try { app.Shutdown(0); } catch { }
 
+        EngineWorker.StopIdleSessionsForTests();
         var enginesAfter = SnapshotEnginePids();
         var newEngines = enginesAfter.Where(id => !enginesBefore.Contains(id)).OrderBy(x => x).ToList();
         var newTorrentDirs = SnapshotTorrentDirs().Except(torrentDirsBefore, StringComparer.OrdinalIgnoreCase).ToList();

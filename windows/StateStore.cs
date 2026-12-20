@@ -98,12 +98,12 @@ internal static class StateStore
     private static bool _loaded;
     private static bool writable = true;
 
-    private static JsonElement Storage(string op, string? content = null)
+    private static JsonElement Storage(string op, byte[]? content = null)
     {
         var result = PlaybackCore.Call(new
         {
-            op = "storage." + op, directory = Path.GetFullPath(DataDirectory), name = "state", content
-        });
+            op = "storage." + op, directory = Path.GetFullPath(DataDirectory), name = "state"
+        }, content);
         if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
         return result;
     }
@@ -669,7 +669,7 @@ internal static class StateStore
             }
             try
             {
-                Storage("save", JsonSerializer.Serialize(_data, JsonOptions));
+                Storage("save", JsonSerializer.SerializeToUtf8Bytes(_data, JsonOptions));
                 LastError = null;
                 return true;
             }

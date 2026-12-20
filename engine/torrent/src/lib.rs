@@ -8,6 +8,8 @@ pub mod catalog;
 mod discovery;
 #[path = "playback/endpoints.rs"]
 pub mod endpoints;
+#[path = "playback/image_url.rs"]
+pub mod image_url;
 #[path = "playback/manifest.rs"]
 mod manifest;
 mod metadata;
@@ -21,7 +23,7 @@ mod providers;
 #[path = "playback/rewind.rs"]
 mod rewind;
 
-pub use providers::{anime_sources, lookup_value};
+pub use providers::{anime_sources, exact_mobile, lookup_value, mobile_search};
 mod stream;
 #[path = "playback/transfer.rs"]
 mod transfer;

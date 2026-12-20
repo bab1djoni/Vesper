@@ -5,12 +5,18 @@ enum PlaybackCore {
         Int64(exactly: (seconds * 1000).rounded()) ?? 0
     }
 
-    static func call(_ op: String, _ fields: [String: Any] = [:]) -> [String: Any] {
+    static func call(_ op: String, _ fields: [String: Any] = [:], content:Data? = nil) -> [String: Any] {
         var request = fields
         request["op"] = op
         guard let data = try? JSONSerialization.data(withJSONObject: request),
               let reply = data.withUnsafeBytes({ bytes in
-                  vesper_decide(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                  let input = bytes.bindMemory(to: UInt8.self).baseAddress
+                  if let content {
+                      return content.withUnsafeBytes { file in
+                          vesper_storage_save(input, bytes.count, file.bindMemory(to: UInt8.self).baseAddress, file.count)
+                      }
+                  }
+                  return vesper_decide(input, bytes.count)
               }) else {
             if op.hasPrefix("storage.") { return ["error":"storage"] }
             assertionFailure("Invalid playback request \(op)")

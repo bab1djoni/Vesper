@@ -35,7 +35,7 @@ fn image(id: i32, field: &Value, frame: bool, tv: bool) -> String {
         path.strip_prefix(&format!("/storage/releases/posters/{id}/"))
     };
     if file.is_some_and(|file| IMAGE.is_match(file) && (!tv || !file.ends_with(".jpeg"))) {
-        format!("https://aniliberty.top{path}")
+        format!("{LIB_IMAGES}{path}")
     } else {
         String::new()
     }
@@ -172,7 +172,7 @@ fn summary(row: &Value) -> Option<Card> {
     }
     let path = text(&row["poster"]["src"]);
     let poster = if path.starts_with(&format!("/storage/releases/posters/{liberty}/")) {
-        format!("https://aniliberty.top{path}")
+        format!("{LIB_IMAGES}{path}")
     } else {
         String::new()
     };

@@ -51,19 +51,32 @@ fn selected_path(body: &str, episode: i32) -> Option<String> {
     .map(str::to_owned)
 }
 
+// Only repeat the failed player request, never the title search. Refresh
+// already has its own budget for changing CDNs.
+pub(super) async fn player(http: &Http, url: &str) -> Result<String, Error> {
+    match get(http, url).await {
+        Err(Error::Network | Error::Status(408 | 500 | 502..=504)) => get(http, url).await,
+        result => result,
+    }
+}
+
 pub(super) async fn options(http: &Http, body: &str, episode: i32) -> Result<Vec<Stream>, Error> {
     let Some(path) = selected_path(body, episode) else {
         return Ok(vec![]);
     };
-    master(http, &path).await
+    master(http, &path, true).await
 }
 
-async fn master(http: &Http, path: &str) -> Result<Vec<Stream>, Error> {
+async fn master(http: &Http, path: &str, retry: bool) -> Result<Vec<Stream>, Error> {
     if !PATH.is_match(path) {
         return Ok(vec![]);
     }
     let url = format!("{PLAYER}/vid.php?v={}", path.replace('/', "%2F"));
-    let playlist = get(http, &url).await?;
+    let playlist = if retry {
+        player(http, &url).await?
+    } else {
+        get(http, &url).await?
+    };
     Ok(variants(&playlist)
         .into_iter()
         .filter_map(|(height, url)| {
@@ -83,7 +96,7 @@ pub(super) async fn refresh(http: &Http, path: &str, height: i32) -> Result<Vec<
     const MAX_MASTERS: usize = 4;
     let mut failed_cdn = None;
     for attempt in 0..MAX_MASTERS {
-        let rows = match master(http, path).await {
+        let rows = match master(http, path, false).await {
             Err(Error::Network | Error::Status(500..=599)) if attempt == 0 => continue,
             result => result?,
         };

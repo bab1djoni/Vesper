@@ -305,3 +305,28 @@ async fn dub_rejects_foreign_player_and_never_retries_denials() {
         assert_eq!(refresh(&http, PATH, 720).await, Err(denied));
     }
 }
+
+#[tokio::test]
+async fn dub_retries_only_transient_player_failures_once() {
+    let calls = AtomicUsize::new(0);
+    let http = Http::mock(move |url, _| {
+        assert_eq!(url, MASTER);
+        match calls.fetch_add(1, Ordering::Relaxed) {
+            0 => Err(Error::Network),
+            1 => Ok(playlist(1)),
+            2 | 3 => Err(Error::Status(503)),
+            4 => Err(Error::Legal),
+            _ => panic!("extra retry"),
+        }
+    });
+    let body = format!(r#"<option value="{PATH}">2 серия</option>"#);
+    assert_eq!(dub::options(&http, &body, 2).await.unwrap().len(), 1);
+    assert!(matches!(
+        dub::player(&http, MASTER).await,
+        Err(Error::Status(503))
+    ));
+    assert!(matches!(
+        dub::player(&http, MASTER).await,
+        Err(Error::Legal)
+    ));
+}

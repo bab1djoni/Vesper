@@ -41,7 +41,7 @@ internal sealed class SharedRequests<T>(string kind, Func<T, bool>? cacheable = 
     }
 
     internal async Task<T> ResolveAsync(string key, CancellationToken ct, Func<CancellationToken, Task<T>> load,
-        string? provider = null, long? ttl = null, int? capacity = null)
+        string? provider = null, long? ttl = null, int? capacity = null, Action? onReuse = null)
     {
         ct.ThrowIfCancellationRequested();
         long ticket;
@@ -77,6 +77,7 @@ internal sealed class SharedRequests<T>(string kind, Func<T, bool>? cacheable = 
             else detached.Cancel();
         });
         if (start) _ = RunAsync();
+        else onReuse?.Invoke();
         try
         {
             var result = await request.Reply.Task.WaitAsync(detached.Token).ConfigureAwait(false);
