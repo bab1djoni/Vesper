@@ -16,15 +16,16 @@ import Foundation
         let video = URL(fileURLWithPath:CommandLine.arguments[1])
         try await Transfers.validateRemux(video)
         let data = try Data(contentsOf:video)
+        let audio = try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
         let bad = video.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+".mp4")
         defer { try? FileManager.default.removeItem(at:bad) }
-        for bytes in [data.prefix(16),data.dropLast(),data + Data([0])] {
+        for bytes in [data.prefix(16),data.dropLast(),data + Data([0]),audio] {
             try bytes.write(to:bad)
             do {
                 try await Transfers.validateRemux(bad)
-                fatalError("Accepted incomplete MP4")
+                fatalError("Accepted invalid video")
             } catch is URLError {}
         }
-        print("PASS complete and truncated remux")
+        print("PASS complete, truncated and audio-only remux")
     }
 }
