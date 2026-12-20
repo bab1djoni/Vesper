@@ -6,7 +6,7 @@ namespace Vesper;
 /// <summary>Передача файла: строгая проверка ответа, запись в .part, проверка сигнатуры и длины.</summary>
 internal static class DownloadTransfer
 {
-    internal const long MaxDownloadBytes = 64L * 1024 * 1024 * 1024;
+    internal static readonly long MaxDownloadBytes = PlaybackCore.Call(new { op = "downloads.limits" }).GetProperty("direct").GetInt64();
     internal static TimeSpan HeaderTimeout = TimeSpan.FromSeconds(20);
     internal static TimeSpan DirectReadIdleTimeout = TimeSpan.FromSeconds(30);
     internal static TimeSpan TorrentReadIdleTimeout = TimeSpan.FromSeconds(45);
@@ -128,7 +128,7 @@ internal static class DownloadTransfer
     }
 
     internal static async Task<string> SegmentedAsync(Uri source, string directory, string baseName, DownloadBackend backend,
-        Action<long, long> onProgress, CancellationToken ct, int preferredHeight = 0)
+        Action<long, long> onProgress, CancellationToken ct, int preferredHeight = 0, Action? finalizing = null)
     {
         // SegmentedVideo создаёт новый файл строго по этому пути; путь уникален и ещё не существует.
         string partPath = DownloadFiles.CreateUniquePartPath(directory, baseName);
@@ -138,7 +138,8 @@ internal static class DownloadTransfer
             var progress = new DelegateProgress(bytes => onProgress(Math.Max(0, bytes), 0));
             try
             {
-                await backend.SaveSegmentedAsync(source, partPath, progress, ct, preferredHeight).ConfigureAwait(false);
+                await backend.SaveSegmentedAsync(source, partPath, progress, ct, preferredHeight, finalizing).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

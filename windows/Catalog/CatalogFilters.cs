@@ -41,10 +41,6 @@ internal static class CatalogFilterNames
         return CountryLabels.TryGetValue(normalized, out string? label) ? label : normalized;
     }
 
-    internal static bool SameGenre(string? left, string? right) => Same(left, right, false);
-
-    internal static bool SameCountry(string? left, string? right) => Same(left, right, true);
-
     internal static bool Same(string? left, string? right, bool country)
     {
         string a = Normalize(left, country);
@@ -83,15 +79,6 @@ internal static class CatalogFilterNames
             if (normalized.Length > 0) keys.Add(normalized);
         }
         return keys.Count;
-    }
-
-    internal static string[] Usable(string[]? values)
-    {
-        if (values is null || values.Length == 0) return Array.Empty<string>();
-        List<string> result = new(values.Length);
-        foreach (string value in values)
-            if (!string.IsNullOrWhiteSpace(value)) result.Add(value);
-        return result.ToArray();
     }
 
     private static string Clean(string? value) => string.IsNullOrWhiteSpace(value) ? string.Empty : value.Trim();

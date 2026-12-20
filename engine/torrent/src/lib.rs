@@ -6,6 +6,8 @@ mod bencode;
 mod cache_policy;
 pub mod catalog;
 mod discovery;
+#[path = "playback/manifest.rs"]
+mod manifest;
 mod metadata;
 mod peer;
 mod protocol;

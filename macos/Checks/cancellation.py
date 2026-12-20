@@ -33,7 +33,7 @@ def check(helper, op):
         record = dict(url=url, saved=int(time.time() * 1000), body="<html></html>")
         (raw / (hashlib.sha256(url.encode()).hexdigest() + ".json")).write_text(json.dumps(record))
         env = dict(HOME=td, TMPDIR=td, VESPER_CATALOG_CACHE=td)
-        film = dict(id="num-movie-12", title="Test", year=2020, series=False, anime=False,
+        film = dict(id="num-movie-12", title="Test", year=2020, series=False, anime=op == "sources",
                     original="", poster="", backdrop="", overview="", rating=1)
         request = dict(op=op, film=film, section="search", query="Test", page=1)
         marker = folder / "pids"
@@ -58,6 +58,8 @@ def check(helper, op):
 
 
 if __name__ == "__main__":
-    binary = Path(sys.argv[1]) / "Contents/MacOS/vesper-sources"
+    binary = Path(sys.argv[1])
+    if binary.is_dir():
+        binary = binary / "Contents/MacOS/vesper-sources"
     results = [check(binary, op) for op in ("path", "gallery", "catalog", "sources")]
     sys.exit(0 if all(results) else 1)

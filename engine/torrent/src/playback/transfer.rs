@@ -109,7 +109,7 @@ fn address(base: Option<&Url>, raw: &str) -> Result<Url> {
     Ok(url)
 }
 
-pub(crate) async fn run(op: &str, origin: &str, budget: u64) -> Result<()> {
+pub(crate) async fn run(op: &str, origin: &str, budget: u64, height: u32) -> Result<()> {
     let source = address(None, origin)?;
     let path = percent_encoding::percent_decode_str(source.path())
         .decode_utf8()
@@ -154,9 +154,12 @@ pub(crate) async fn run(op: &str, origin: &str, budget: u64) -> Result<()> {
         .build()
         .map_err(|_| "local")?;
     match op {
-        "save" if playlist => timeout(Duration::from_secs(21600), hls::save(client, source))
-            .await
-            .map_err(|_| "network")?,
+        "save" if playlist => timeout(
+            Duration::from_secs(21600),
+            hls::save(client, source, height),
+        )
+        .await
+        .map_err(|_| "network")?,
         "rewind"
             if playlist
                 || webm

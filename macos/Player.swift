@@ -2,22 +2,6 @@ import SwiftUI
 import AVKit
 @preconcurrency import WebKit
 
-struct Playback: Identifiable {
-    let id = UUID()
-    let mark: Mark
-    let url: URL
-    var engine: EngineProcess?
-    var studio: String?
-    var track: SavedAudio?
-    var variants: [Int:URL] = [:]
-    var streams:[Stream] = []
-    static func browserVideo(_ url:URL) -> Bool {
-        guard url.scheme=="https",let host=url.host else {return false}
-        return host=="upload.wikimedia.org" && url.pathExtension.lowercased()=="webm"
-    }
-    var web: Bool { engine == nil && url.host == "w1.zona.im" }
-}
-
 struct Track: Decodable, Identifiable, Equatable {
     let id: Int
     let label: String

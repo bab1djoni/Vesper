@@ -1,5 +1,21 @@
 import Foundation
 
+struct Playback: Identifiable {
+    let id = UUID()
+    let mark: Mark
+    let url: URL
+    var engine: EngineProcess?
+    var studio: String?
+    var track: SavedAudio?
+    var variants: [Int:URL] = [:]
+    var streams:[Stream] = []
+    static func browserVideo(_ url:URL) -> Bool {
+        guard url.scheme=="https",let host=url.host else {return false}
+        return host=="upload.wikimedia.org" && url.pathExtension.lowercased()=="webm"
+    }
+    var web: Bool { engine == nil && url.host == "w1.zona.im" }
+}
+
 struct Stream: Codable, Identifiable, Hashable {
     let provider, voice, key: String
     let height: Int
@@ -64,13 +80,66 @@ struct Lookup: Encodable {
         var path:String?
         var error:String?
     }
+    // Keep the engine command independent of the catalog helper's wire format.
+    private func providerCommand() throws -> Data? {
+        let request:[String:Any]
+        if op=="prepare" {
+            guard let selected,selected.provider=="anidub",let master=selected.master else {throw URLError(.badURL)}
+            request=["op":"provider","mode":"refresh","provider":"anidub","master":master,
+                     "height":selected.height,"userAgent":download ? "Vesper/1.8.6 Windows" : "Vesper/1.8.6"]
+        } else if op=="sources",let film,!film.anime {
+            let video:[String:Any]=["filmId":film.id,"title":film.title,"original":film.original,
+                "year":film.year,"poster":film.poster,"minutes":film.minutes,
+                "season":film.series ? season:0,"episode":film.series ? episode:0]
+            request=["op":"provider","mode":"resolve","provider":"desktop","query":video]
+        } else {return nil}
+        let data=try JSONSerialization.data(withJSONObject:request)
+        guard data.count < 65536 else {throw URLError(.dataLengthExceedsMaximum)}
+        return data
+    }
+
+    private func providerResult(_ data:Data) throws -> Result {
+        struct Reply:Decodable {
+            struct Row:Decodable {
+                let provider,voice,url:String
+                let height:Int
+                var key,master:String?
+                var rank,seconds:Int?
+            }
+            let streams:[Row]
+        }
+        let rows=try JSONDecoder().decode(Reply.self,from:data).streams
+        let names=["ok":"ОК","rutube":"RUTUBE","mosfilm":"Мосфильм","archive":"Internet Archive","commons":"Wikimedia Commons"]
+        guard rows.count<=64 else {throw URLError(.badServerResponse)}
+        let items=rows.compactMap { row -> Stream? in
+            guard let url=URL(string:row.url),url.scheme=="https",url.user==nil,url.password==nil,
+                  url.fragment==nil,(url.port ?? 443)==443,(1...4320).contains(row.height) else {return nil}
+            if let selected {
+                guard rows.count==1,row.provider=="anidub",row.master==selected.master,
+                      row.voice==selected.voice,row.height==selected.height,let master=row.master,
+                      master.range(of:#"^/s[0-9]{1,3}/[a-f0-9]{32}$"#,options:.regularExpression) != nil,
+                      row.url.range(of:"^https://cdn[0-9]+\\.anivids\\.link/vod[0-9]+\(master)/[a-z0-9]+\\.mp4/chunk\\.m3u8(?:\\?[^\\s#\\\\]*)?$",options:.regularExpression) != nil else {return nil}
+                return Stream(provider:row.provider,voice:row.voice,key:selected.key,height:row.height,url:url,master:master)
+            }
+            guard let provider=names[row.provider],let key=row.key,!key.isEmpty else {return nil}
+            var note:String?
+            if let film,row.rank==2,let seconds=row.seconds {
+                let minutes=(seconds+30)/60
+                note="\(minutes) мин вместо \(film.minutes) мин"
+            }
+            return Stream(provider:provider,voice:row.voice,key:key,height:row.height,url:url,note:note)
+        }
+        return Result(sources:items)
+    }
+
     func run(update:(@Sendable (Result) async -> Void)? = nil) async throws -> Result {
         let p=Process(), input=Pipe(), output=Pipe()
         let root=AppPaths.current.data
         let cache=AppPaths.current.cache
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         try FileManager.default.createDirectory(at:cache,withIntermediateDirectories:true)
-        guard let helper = Bundle.main.url(forAuxiliaryExecutable:"vesper-sources") else { throw URLError(.fileDoesNotExist) }
+        let command=try providerCommand()
+        guard let helper = Bundle.main.url(forAuxiliaryExecutable:command==nil ? "vesper-sources":"vesper-engine") else { throw URLError(.fileDoesNotExist) }
         p.executableURL = helper
         p.standardInput=input
         p.standardOutput=output
@@ -81,7 +150,7 @@ struct Lookup: Encodable {
         if (op=="sources" || op=="gallery"),let film,film.anime,film.liberty>0 {
             request.release=try? await ReleaseDocument.shared.load(film.liberty,refresh:refresh)
         }
-        let data=try JSONEncoder().encode(request)+Data([10])
+        let data=try (command ?? JSONEncoder().encode(request))+Data([10])
         try Task.checkCancellation()
         try p.run()
         return try await withTaskCancellationHandler {
@@ -92,7 +161,8 @@ struct Lookup: Encodable {
             var last:Result?
             for try await line in output.fileHandleForReading.bytes.lines {
                 try Task.checkCancellation()
-                let result=try JSONDecoder().decode(Result.self,from:Data(line.utf8))
+                let bytes=Data(line.utf8)
+                let result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
                 if result.error != nil {throw URLError(.badServerResponse)}
                 last=result
                 await update?(result)

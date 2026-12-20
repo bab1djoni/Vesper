@@ -3,6 +3,7 @@
 mod catalog;
 mod downloads;
 mod library;
+mod publications;
 mod selection;
 mod transport;
 
@@ -49,6 +50,19 @@ fn decide(bytes: &[u8]) -> Option<CString> {
             }
             _ => None,
         },
+        "provider" if input["op"] == "provider.order" => {
+            use serde::Deserialize;
+            let rows = Vec::<publications::Resolved>::deserialize(&input["rows"]).ok()?;
+            let minutes = input["minutes"].as_i64()?.try_into().ok()?;
+            Some(serde_json::json!({"indices":publications::order(&rows,minutes)}))
+        }
+        "provider" if input["op"] == "provider.plan" => {
+            use serde::Deserialize;
+            let rows = Vec::<publications::Candidate>::deserialize(&input["rows"]).ok()?;
+            let minutes = input["minutes"].as_i64()?.try_into().ok()?;
+            let groups = publications::plan(&rows, minutes, input["mobile"].as_bool()?);
+            Some(serde_json::json!({"groups":groups}))
+        }
         "downloads" => downloads::handle(&input),
         "library" => library::handle(&input),
         "selection" => selection::handle(&input),

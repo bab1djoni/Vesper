@@ -1126,14 +1126,15 @@ internal static class Program
             IReadOnlyList<VideoFileChoice> files, CancellationToken ct)
             => Task.FromResult<int?>(null);
 
-        internal override Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes,
-            CancellationToken ct, int preferredHeight)
+        internal override async Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes,
+            CancellationToken ct, int preferredHeight, Action? finalizing)
         {
             SegmentedCalls++;
             LastHeight = preferredHeight;
             LastSource = source;
             if (SaveHandler is null) throw new DownloadException("Сохранение HLS-видео недоступно");
-            return SaveHandler(source, tempPath, bytes, preferredHeight, ct);
+            await SaveHandler(source, tempPath, bytes, preferredHeight, ct);
+            finalizing?.Invoke();
         }
     }
 

@@ -205,7 +205,7 @@ fn cdn(raw: &str) -> Option<Url> {
     digits(node).then_some(url)
 }
 
-fn is_file(raw: &str) -> bool {
+pub(super) fn is_file(raw: &str) -> bool {
     let Some(url) = cdn(raw) else { return false };
     if url.path() != "/"
         || !raw.starts_with("https://")
