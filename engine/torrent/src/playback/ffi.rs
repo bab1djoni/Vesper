@@ -1,7 +1,9 @@
 //! Synchronous decisions only. Media bytes, network access, files and native
 //! player handles never cross this interface.
+mod artwork;
 mod catalog;
 mod downloads;
+mod endpoints;
 mod library;
 mod provider_policy;
 mod provider_url;
@@ -19,6 +21,20 @@ fn decide(bytes: &[u8]) -> Option<CString> {
     let input: Value = serde_json::from_slice(bytes).ok()?;
     let result = match input["op"].as_str()?.split_once('.')?.0 {
         "catalog" => match input["op"].as_str()? {
+            "catalog.plan" => endpoints::plan(input),
+            "catalog.match" => artwork::artwork(&input),
+            "catalog.bookmark" => {
+                let keys = catalog::keys(
+                    input["id"].as_str()?,
+                    input["title"].as_str()?,
+                    input["year"].as_i64()?.try_into().ok()?,
+                    input["series"] == true,
+                    false,
+                    0,
+                    0,
+                );
+                Some(serde_json::json!({"key":keys.last()?}))
+            }
             "catalog.query" => catalog::query(&input).ok(),
             "catalog.order" => {
                 let rows = input["rows"].as_array()?;

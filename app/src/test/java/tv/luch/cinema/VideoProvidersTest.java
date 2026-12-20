@@ -53,7 +53,7 @@ public class VideoProvidersTest {
 
     @Test public void allStudiosUseTheSameEpisodeContractAndCacheOnlyTheirOwnResult()throws Exception{
         Queue<Reply> replies=new ArrayDeque<>();
-        VideoProviders videos=new VideoProviders(replies::remove);
+        VideoProviders videos=ProviderStub.videos(replies::remove);
         StreamTarget episode=target("anime-53",3);
         for(AnimeRoute route:AnimeRoute.values()){
             String url=switch(route){
@@ -96,21 +96,21 @@ public class VideoProvidersTest {
     @Test public void dubRefreshSendsOnlyTheSelectedMasterAndHeight()throws Exception{
         Source selected=new Source(DUB,"720p",720,-1,PATH);
         Reply reply=new Reply(anime("anidub",DUB.replace("cdn1","cdn2")));
-        Source fresh=new VideoProviders(()->reply).prepare(selected);
+        Source fresh=ProviderStub.videos(()->reply).prepare(selected);
         assertEquals(DUB.replace("cdn1","cdn2"),fresh.uri);
         JSONObject request=reply.request("anidub","refresh");
         assertEquals(PATH,request.getString("master"));
         assertEquals(720,request.getInt("height"));
         assertFalse(request.toString().contains("temporary"));
         for(String bad:new String[]{anime("anidub",DUB).replace("720","480"),anime("anidub",DUB).replace("/s1/","/s2/")}){
-            assertThrows(IOException.class,()->new VideoProviders(()->new Reply(bad)).prepare(selected));
+            assertThrows(IOException.class,()->ProviderStub.videos(()->new Reply(bad)).prepare(selected));
         }
     }
 
     @Test public void mobileForwardsExactPublicationToOwningProviderForRefresh()throws Exception{
         Reply lookup=new Reply(OK),renew=new Reply(OK.replace("temporary","fresh"));
         Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(lookup,renew,new Reply(OK.replace("23","24"))));
-        VideoProviders videos=new VideoProviders(replies::remove);
+        VideoProviders videos=ProviderStub.videos(replies::remove);
         StreamTarget target=target("show",7);
         Option option=videos.direct(Provider.MOBILE,target,null).get(0);
         assertEquals(7,lookup.request("mobile","resolve").getJSONObject("query").getInt("episode"));
@@ -135,7 +135,7 @@ public class VideoProvidersTest {
             anime("anidub",DUB).replace("720","'720'"),anime("anidub",DUB.replace("https:","http:")),
             anime("anidub",DUB.replace("cdn1","info@cdn1")),anime("anidub",DUB.replace(".m3u8",".mp4"))}){
             Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(new Reply(bad),new Reply(anime("anidub",DUB))));
-            VideoProviders videos=new VideoProviders(replies::remove);
+            VideoProviders videos=ProviderStub.videos(replies::remove);
             StreamTarget t=target("anime-53",2);
             IOException error=assertThrows(IOException.class,()->videos.anime(AnimeRoute.ANIDUB,t));
             assertFalse(error.getMessage().contains("temporary"));
@@ -144,7 +144,7 @@ public class VideoProvidersTest {
     }
 
     @Test public void conflictingCardSeasonDoesNotLaunchTheProvider()throws Exception{
-        VideoProviders video=new VideoProviders(()->{throw new AssertionError("Unexpected launch");});
+        VideoProviders video=ProviderStub.videos(()->{throw new AssertionError("Unexpected launch");});
         StreamTarget t=StreamTarget.of(target("anime-53",2).film,"anime-53:3:2");
         assertTrue(video.anime(AnimeRoute.ANIMEVOST,t).isEmpty());
         assertTrue(video.anime(AnimeRoute.TSM,t).isEmpty());
@@ -153,7 +153,7 @@ public class VideoProvidersTest {
     @Test public void clearWhileInFlightDoesNotRestoreAnOldResult()throws Exception{
         CountDownLatch started=new CountDownLatch(1),resume=new CountDownLatch(1);
         Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(new Reply(anime("anidub",DUB)),new Reply("{'streams':[]}")));
-        VideoProviders videos=new VideoProviders(()->{
+        VideoProviders videos=ProviderStub.videos(()->{
             started.countDown();
             try{if(!resume.await(3,TimeUnit.SECONDS))throw new IOException();}
             catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new InterruptedIOException();}
@@ -171,15 +171,46 @@ public class VideoProvidersTest {
         }finally{resume.countDown();worker.shutdownNow();}
     }
 
-    @Test public void engineResolvesTwoSameBandEpisodesWithoutPlayback()throws Exception{
-        String binary=System.getenv("VESPER_TEST_ENGINE");
-        Assume.assumeTrue(binary!=null&&!binary.isEmpty());
+    @Test public void sessionReusesOneEngineAndRecoversAfterAnInvalidCommand()throws Exception{
+        String binary=System.getProperty("vesper.catalog.engine");
         List<Process> children=new ArrayList<>();
-        VideoProviders videos=new VideoProviders(()->{
-            Process child=new ProcessBuilder(binary).start();
+        ProviderSession pool=new ProviderSession.Pool(()->{
+            Process child=new ProcessBuilder(binary,"session-v1").start();
             children.add(child);
             return child;
         });
+        try{
+            byte[] data=java.nio.file.Files.readAllBytes(new File(System.getProperty("vesper.session.cases")).toPath());
+            JSONArray cases=new JSONArray(new String(data,UTF_8));
+            for(int i=0;i<cases.length();i++){
+                JSONObject item=cases.getJSONObject(i);
+                JSONObject expected=item.getJSONObject("reply");
+                JSONObject actual=pool.exchange(item.getJSONObject("request"),5000);
+                assertEquals(expected.length(),actual.length());
+                for(Iterator<String> it=expected.keys();it.hasNext();){
+                    String key=it.next();
+                    assertEquals(expected.get(key),actual.get(key));
+                }
+            }
+            JSONObject request=new JSONObject().put("op","health");
+            assertTrue(pool.exchange(request,5000).getBoolean("ok"));
+            assertTrue(pool.exchange(request,5000).getBoolean("ok"));
+            assertEquals(1,children.size());
+            assertThrows(IOException.class,()->pool.exchange(new JSONObject().put("op","invalid"),5000));
+            assertTrue(pool.exchange(request,5000).getBoolean("ok"));
+            assertEquals(2,children.size());
+        }finally{for(Process child:children)child.destroy();}
+    }
+
+    @Test public void engineResolvesTwoSameBandEpisodesWithoutPlayback()throws Exception{
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE"))&&binary!=null&&!binary.isEmpty());
+        List<Process> children=new ArrayList<>();
+        VideoProviders videos=new VideoProviders(new ProviderSession.Pool(()->{
+            Process child=new ProcessBuilder(binary,"session-v1").start();
+            children.add(child);
+            return child;
+        }));
         Film film=new Film("{'id':'anime-63293','name':'Свадьба светлячков','original':'Hotaru no Yomeiri',"+
             "'year':2026,'type':'series','season':1}");
         StreamTarget first=StreamTarget.of(film,film.id+":1:1");
@@ -190,15 +221,15 @@ public class VideoProvidersTest {
         List<Source> next=videos.anime(AnimeRoute.SAMEBAND,second);
         assertFalse(next.isEmpty());
         assertFalse(rows.get(0).uri.equals(next.get(0).uri));
-        assertEquals(2,children.size());
-        for(Process process:children)assertTrue(process.waitFor(3,TimeUnit.SECONDS));
+        assertEquals(1,children.size());
+        children.get(0).destroy();
     }
 
     @Test public void catalogRequestsMetadataOnly()throws Exception{
         String id="rutube-"+"aF".repeat(16);
         Reply reply=new Reply("{'films':[{'id':'"+id+"','name':'Кино','year':2020,'type':'movie',"+
             "'poster':'https://pic.rtbcdn.ru/star.jpg','imdbRating':7.4}]}");
-        Film film=new VideoProviders(()->reply).catalog(new CatalogCore.Query("Кино (2020)",false)).get(0);
+        Film film=ProviderStub.videos(()->reply).catalog(new CatalogCore.Query("Кино (2020)",false)).get(0);
         assertEquals(id,film.id);
         assertTrue(film.media.isEmpty());
         JSONObject query=reply.request("rutube","catalog").getJSONObject("query");

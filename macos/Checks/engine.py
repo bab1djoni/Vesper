@@ -6,19 +6,18 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 
 
-def engine():
+def engine(request):
     folder = Path(__file__).resolve().parent
-    line = sys.stdin.buffer.readline()
-    request = json.loads(line)
     if (folder / "delay").exists():
         (folder / "pid").write_text(str(os.getpid()))
         time.sleep(20)
         return
-    if sys.argv[1:] == ["desktop-v1"]:
+    if request["op"] in ("sources", "gallery"):
         if request["op"] == "sources":
             assert request["film"]["anime"]
             request = dict(provider="anidub", mode="resolve")
@@ -65,6 +64,9 @@ def check(binary, driver):
             output = subprocess.check_output([swift], cwd=td, input=json.dumps(request) + "\n",
                                              env=env, text=True, timeout=8)
             return output.strip()
+        fixture = Path(__file__).resolve().parents[2] / "engine/session-v1.json"
+        subprocess.run([swift, fixture], cwd=td, env=env, timeout=8, check=True)
+        print("PASS shared session fixtures")
         assert run(op="path") == "/movies/test"
         scope = "q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n"
         key = hashlib.sha256(("movies|" + scope).encode()).hexdigest()
@@ -76,9 +78,10 @@ def check(binary, driver):
         results = Path(td) / "results"
         results.mkdir()
         (results / (key+".json")).write_text(json.dumps(record))
-        response = subprocess.check_output([child,"desktop-v1"], input=b'{"op":"catalog","section":"movies"}',
-                                           env=env, timeout=3)
-        assert json.loads(response)["items"] == [film]
+        request = b'{"op":"catalog","section":"movies"}'
+        response = subprocess.check_output([child,"session-v1"], input=struct.pack("!II",0,len(request))+request,
+                                           env=env, timeout=3).splitlines()
+        assert len(response) == 2 and json.loads(response[0])["items"] == [film] and json.loads(response[1]) == {"end": True}
         print("PASS real engine, path and v3 catalog cache")
         child.unlink()
         child.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
@@ -132,6 +135,11 @@ def check(binary, driver):
 
 
 if Path(__file__).name == "vesper-engine":
-    engine()
+    assert sys.argv[1:] == ["session-v1"]
+    while header := sys.stdin.buffer.read(8):
+        tag, size = struct.unpack("!II", header)
+        assert tag == 0
+        engine(json.loads(sys.stdin.buffer.read(size)))
+        print('{"end":true}', flush=True)
 else:
     check(sys.argv[1], sys.argv[2])

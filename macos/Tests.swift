@@ -1,6 +1,14 @@
 import Foundation
 
 extension Catalog {
+    static func parseDetail(_ html: String, film: Film) async throws -> Detail {
+        struct Request:Encodable {let op="zona.detail", profile="swift", html:String, path:String, series:Bool}
+        struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
+        let row:Result=try await call(Request(html:html,path:film.id,series:film.serial))
+        return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
+                      seasons:row.seasons,episodes:row.numbers)
+    }
+
     static func cards(_ html: String) async throws -> [Film] {
         struct Request:Encodable {let op="zona.list", profile="swift", html:String}
         struct Card:Decodable {let path:String, title:String, year:Int, poster:String, ratingText:String}
@@ -92,20 +100,37 @@ extension Catalog {
         precondition(unseen == [earlier])
         print("Offline checks passed")
         guard CommandLine.arguments.contains("--live") else { return }
-        await withTaskGroup(of: String.self) { group in
+        let passed = await withTaskGroup(of: (String,Bool).self) { group in
             for section in ["movies", "series", "anime", "search"] {
                 group.addTask {
                     do {
                         let page = try await Lookup(op:"catalog", section:section,
                             query:section == "search" ? "Москва" : "", refresh:true).run()
                         let films = (page.items ?? []).map(\.card)
-                        guard let first = films.first else { return section + " empty" }
-                        let detail = try await Catalog.detail(first)
-                        return "\(section) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)"
-                    } catch { return "\(section) \(error.localizedDescription)" }
+                        guard !films.isEmpty else { throw URLError(.zeroByteResource) }
+                        guard var card = films.first(where: { $0.valid || $0.anime || $0.id.hasPrefix("num-") }) else {
+                            return ("\(section) \(films.count), no catalog detail", section == "search")
+                        }
+                        if !card.valid, !card.anime {
+                            guard let path = try await Lookup(op:"path",film:card.record).run().path else {
+                                throw URLError(.cannotParseResponse)
+                            }
+                            card = Film(id:path,title:card.title,year:card.year,poster:card.poster)
+                        }
+                        let detail = try await Catalog.detail(card)
+                        return ("\(section) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)", true)
+                    } catch {
+                        return ("\(section) failed \(error)", false)
+                    }
                 }
             }
-            for await status in group { print(status) }
+            var ok = true
+            for await (status, success) in group {
+                print(status)
+                ok = ok && success
+            }
+            return ok
         }
+        if !passed { exit(1) }
     }
 }

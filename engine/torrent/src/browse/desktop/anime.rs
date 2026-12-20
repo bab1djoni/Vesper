@@ -44,7 +44,7 @@ pub async fn liberty(
         if q.is_empty() {
             return Ok(Page::good(vec![], false));
         }
-        (format!("{LIB}/app/search/releases?query={}", escape(q)), 50)
+        (endpoints::search(q), 50)
     } else {
         let types = if series == Some(true) {
             "TV&f%5Btypes%5D%5B1%5D=ONA&f%5Btypes%5D%5B2%5D=OVA"
@@ -61,17 +61,12 @@ pub async fn liberty(
     };
     let body = s.json(&url).await?;
     let choice = dispatch(
-        &json!({"op":"anime.liberty","body":body,"page":page,"limit":limit,"series":series,"query":query.map(|q|q.0),"year":query.map_or(0,|q|q.1)}),
+        &json!({"op":"anime.batches","body":body,"page":page,"limit":limit,"series":series,"query":query.map(|q|q.0),"year":query.map_or(0,|q|q.1)}),
     )?;
-    let selected = pages::select(array(data(&body)), &choice);
     let mut rows = vec![];
-    for batch in selected.chunks(50) {
-        let ids = batch
-            .iter()
-            .map(|r| num(&r["id"]).to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        let body=s.json(&format!("{LIB}/anime/releases/list?ids={ids}&include=id,episodes.ordinal,episodes.release_id,episodes.hls_480,episodes.hls_720,episodes.hls_1080,episodes.preview,members.role,genres")).await?;
+    for group in array(&choice["batches"]) {
+        let batch = pages::select(array(data(&body)), group);
+        let body = s.json(text(&group["url"])).await?;
         let verified = dispatch(&json!({"op":"anime.verify","body":body,"candidates":batch}))?;
         for row in array(&verified["items"]) {
             let mut film = card(row.clone());
@@ -92,27 +87,27 @@ async fn verify(s: &Session, row: &Value) -> Result<Option<Value>, ()> {
     let mut v = row.clone();
     v["op"] = json!("anime.series");
     let body = s
-        .json(&format!(
-            "https://smotret-anime.org/api/series?myAnimeListId={id}&isHentai=0&limit=2"
-        ))
+        .json(&format!("{}/{}", endpoints::BACKUP, endpoints::series(id)))
         .await?;
     v["body"] = data(&body).clone();
     let series = num(&dispatch(&v)?["seriesId"]);
     if series <= 0 {
         return Ok(None);
     }
-    let limit = if row["series"] == true { 20 } else { 5 };
-    let body=s.json(&format!("https://smotret-anime.org/api/translations?type=voiceRu&seriesId={series}&limit={limit}")).await?;
+    let body = s
+        .json(&format!(
+            "{}/{}",
+            endpoints::BACKUP,
+            endpoints::voices(series, row["series"] == true)
+        ))
+        .await?;
     v["op"] = json!("anime.voices");
     v["seriesId"] = json!(series);
     v["body"] = data(&body).clone();
     if dispatch(&v)?["confirmed"] != true {
         return Ok(None);
     }
-    let info = s
-        .json(&format!("{SHIKI}/api/animes/{id}"))
-        .await
-        .unwrap_or_default();
+    let info = s.json(&endpoints::shiki(id)).await.unwrap_or_default();
     let mut labels: Vec<_> = array(&info["genres"])
         .iter()
         .take(40)

@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 
 mod anime;
 mod desktop;
-pub(super) use desktop::run as desktop;
+pub(super) use desktop::run as session;
 mod pages;
 mod tv;
 mod zona;

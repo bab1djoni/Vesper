@@ -241,7 +241,27 @@ pub fn run(series: Option<bool>) -> io::Result<()> {
     io::stdout().lock().write_all(&output)
 }
 
-pub(super) fn reply(mut data: Vec<u8>, series: Option<bool>) -> io::Result<Vec<u8>> {
+// Some endpoints serve a gzip file without Content-Encoding. Apply the
+// size cap to both the wire representation and the decoded document.
+pub(super) fn unpack(data: Vec<u8>, limit: usize) -> io::Result<Vec<u8>> {
+    if data.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    if !data.starts_with(&[0x1f, 0x8b]) {
+        return Ok(data);
+    }
+    let mut plain = Vec::new();
+    flate2::read::MultiGzDecoder::new(data.as_slice())
+        .take(limit as u64 + 1)
+        .read_to_end(&mut plain)?;
+    if plain.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(plain)
+}
+
+pub(super) fn reply(data: Vec<u8>, series: Option<bool>) -> io::Result<Vec<u8>> {
+    let mut data = unpack(data, MAX_BYTES)?;
     let items = parse(&data, series)?;
     data.clear();
     serde_json::to_writer(&mut data, &items)?;
@@ -254,6 +274,18 @@ pub(super) fn reply(mut data: Vec<u8>, series: Option<bool>) -> io::Result<Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gzip_is_bounded_and_verified() {
+        let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        let data = [b' '; 4096];
+        zip.write_all(&data).unwrap();
+        let mut bytes = zip.finish().unwrap();
+        assert_eq!(unpack(bytes.clone(), 4096).unwrap(), data);
+        assert!(unpack(bytes.clone(), 4095).is_err());
+        bytes.pop();
+        assert!(unpack(bytes, 4096).is_err());
+        assert!(unpack(data.to_vec(), 4095).is_err());
+    }
     #[test]
     fn calendar_dates_and_fallback() {
         assert_eq!(date_ticks("01.01.0001"), Some(0));

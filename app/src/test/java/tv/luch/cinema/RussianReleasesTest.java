@@ -52,7 +52,7 @@ public class RussianReleasesTest {
         JSONObject episode=new JSONObject("{'release_id':7,'ordinal':1,'hls_480':'https://cdn.libria.fun/test.m3u8'}");
         assertNull(AniLiberty.latest(row.put("latest_episode",episode)));
         JSONObject release=new JSONObject("{'id':7,'members':[{'role':{'value':'voicing'}}]}").put("episodes",new JSONArray().put(episode));
-        assertTrue(VideoSearch.films(Collections.singletonMap(7,row),new JSONArray().put(release)).isEmpty());
+        assertTrue(VideoSearch.films(new JSONArray().put(row),new JSONArray().put(release),false).isEmpty());
     }
     public static void main(String[] args)throws Exception{
         RussianReleases filter=new RussianReleases();

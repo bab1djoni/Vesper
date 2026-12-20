@@ -19,11 +19,11 @@ final class StillGallery {
         Set<String> urls=new LinkedHashSet<>();
         int liberty=AnimeCatalog.value(film,"liberty"),shiki=AnimeCatalog.value(film,"shiki");
         if(liberty>0)try{
-            String url=AnimeCatalog.LIB+"/api/v1/anime/releases/list?ids="+liberty+"&include=id,episodes.ordinal,episodes.release_id,episodes.preview";
+            String url=CatalogPlan.detail(liberty,"previews");
             addImages(urls,"aniliberty",liberty,http.get(url));
         }catch(Exception ignored){}
         if(shiki>0&&urls.size()<12)try{
-            addImages(urls,"shiki",shiki,http.get(AnimeCatalog.SHIKI+"/api/animes/"+shiki+"/screenshots"));
+            addImages(urls,"shiki",shiki,http.get(CatalogPlan.detail(shiki,"images")));
         }catch(Exception ignored){}
         return new ArrayList<>(urls);
     }

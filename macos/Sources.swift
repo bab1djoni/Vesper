@@ -13,7 +13,9 @@ struct Playback: Identifiable {
         guard url.scheme=="https",let host=url.host else {return false}
         return host=="upload.wikimedia.org" && url.pathExtension.lowercased()=="webm"
     }
-    var web: Bool { engine == nil && url.host == "w1.zona.im" }
+    private static let playerHost = (PlaybackCore.call("provider.catalog")["player"] as? String)
+        .flatMap { URL(string:$0)?.host }
+    var web: Bool { engine == nil && url.host != nil && url.host == Self.playerHost }
 }
 
 struct Stream: Codable, Identifiable, Hashable {
@@ -133,45 +135,21 @@ struct Lookup: Encodable {
     }
 
     func run(update:(@Sendable (Result) async -> Void)? = nil) async throws -> Result {
-        let p=Process(), input=Pipe(), output=Pipe()
-        let root=AppPaths.current.data
-        let cache=AppPaths.current.cache
-        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
-        try FileManager.default.createDirectory(at:cache,withIntermediateDirectories:true)
         let command=try providerCommand()
-        guard let helper = Bundle.main.url(forAuxiliaryExecutable:"vesper-engine") else { throw URLError(.fileDoesNotExist) }
-        p.executableURL = helper
-        if command==nil {p.arguments=["desktop-v1"]}
-        p.standardInput=input
-        p.standardOutput=output
-        p.standardError=FileHandle.nullDevice
-        p.currentDirectoryURL=root
-        p.environment=["TMPDIR":root.path,"HOME":root.path,"VESPER_CATALOG_CACHE":cache.path,"LANG":"ru_RU.UTF-8"]
         var request=self
         if (op=="sources" || op=="gallery"),let film,film.anime,film.liberty>0 {
             request.release=try? await ReleaseDocument.shared.load(film.liberty,refresh:refresh)
         }
-        let data=try (command ?? JSONEncoder().encode(request))+Data([10])
-        try Task.checkCancellation()
-        try p.run()
-        return try await withTaskCancellationHandler {
-            defer { if p.isRunning { p.terminate() } }
-            try Task.checkCancellation()
-            try input.fileHandleForWriting.write(contentsOf:data)
-            try input.fileHandleForWriting.close()
-            var last:Result?
-            for try await line in output.fileHandleForReading.bytes.lines {
-                try Task.checkCancellation()
-                let bytes=Data(line.utf8)
-                let result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
-                if result.error != nil {throw URLError(.badServerResponse)}
-                last=result
-                await update?(result)
-            }
-            try Task.checkCancellation()
-            guard let last,last.preview != true else {throw URLError(.cannotParseResponse)}
-            return last
-        } onCancel: {if p.isRunning {p.terminate()} }
+        let data=try command ?? JSONEncoder().encode(request)
+        var last:Result?
+        try await EngineSession.request(data) { bytes in
+            let result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
+            if result.error != nil {throw URLError(.badServerResponse)}
+            last=result
+            await update?(result)
+        }
+        guard let last,last.preview != true else {throw URLError(.cannotParseResponse)}
+        return last
     }
 }
 

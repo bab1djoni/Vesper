@@ -2,6 +2,7 @@ package tv.luch.cinema;
 
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.*;
 import org.json.*;
 import org.junit.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -15,27 +16,27 @@ public class AniLibertyStreamsTest {
 
     @Test public void liveEngineResolvesEpisodeAndReusesCache()throws Exception{
         String binary=System.getenv("VESPER_TEST_ENGINE");
-        Assume.assumeTrue(binary!=null&&!binary.isEmpty());
+        Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE"))&&binary!=null&&!binary.isEmpty());
         Film film=new Film("{'id':'anime-40748','type':'series','name':'Магическая битва','year':2020,'shiki':40748,'liberty':8789}");
         StreamTarget target=StreamTarget.of(film,"anime-40748:1:2");
         List<Process> children=new ArrayList<>();
-        AniLiberty online=new AniLiberty(()->{
-            Process child=new ProcessBuilder(binary).start();
+        AniLiberty online=new AniLiberty(new ProviderSession.Pool(()->{
+            Process child=new ProcessBuilder(binary,"session-v1").start();
             children.add(child);
             return child;
-        });
+        }));
         List<Source> streams=online.resolve(target);
         assertFalse(streams.isEmpty());
         assertSame(streams,online.resolve(target));
         assertEquals(1,children.size());
-        assertTrue(children.get(0).waitFor(3,java.util.concurrent.TimeUnit.SECONDS));
+        children.get(0).destroy();
     }
 
     @Test public void onlineRequestUsesOneLineAndCachesOnlyTheSelectedEpisode()throws Exception{
         Film film=new Film("{'id':'anime-40','name':'Тест','type':'series','year':2023,'shiki':40,'liberty':73}");
         StreamTarget episode=StreamTarget.of(film,"anime-40:2:7");
         List<Reply> starts=new ArrayList<>();
-        AniLiberty online=new AniLiberty(()->{
+        AniLiberty online=ProviderStub.liberty(()->{
             Reply reply=new Reply(STREAMS);
             starts.add(reply);
             return reply;
@@ -68,9 +69,47 @@ public class AniLibertyStreamsTest {
         assertEquals(3,starts.size());
     }
 
+    @Test public void cancelledWaiterDoesNotStartOrStopTheSharedLookup()throws Exception{
+        CountDownLatch started=new CountDownLatch(1),resume=new CountDownLatch(1);
+        EpisodeCache cache=new EpisodeCache();
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        EpisodeCache.Loader unexpected=()->{throw new AssertionError("Unexpected second lookup");};
+        try{
+            Future<List<Source>> first=worker.submit(()->cache.resolve("a",30,()->{
+                started.countDown();
+                try{if(!resume.await(3,TimeUnit.SECONDS))throw new IOException();}
+                catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+                return Collections.singletonList(new Source(VIDEO,"1080p",1080,-1));
+            }));
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            try{
+                Thread.currentThread().interrupt();
+                assertThrows(InterruptedIOException.class,()->cache.resolve("a",30,unexpected));
+                assertTrue(Thread.currentThread().isInterrupted());
+            }finally{Thread.interrupted();}
+            resume.countDown();
+            assertSame(first.get(3,TimeUnit.SECONDS),cache.resolve("a",30,unexpected));
+        }finally{resume.countDown();worker.shutdownNow();}
+    }
+
+    @Test public void resetDuringLookupDoesNotRestoreTheOldStream()throws Exception{
+        Film film=new Film("{'id':'anime-40','name':'Тест','year':2024,'shiki':40,'liberty':73}");
+        StreamTarget target=StreamTarget.of(film,film.id);
+        int[] calls={0};
+        AniLiberty[] online=new AniLiberty[1];
+        online[0]=new AniLiberty((request,timeout)->{
+            if(++calls[0]==1)online[0].clear();
+            try{return new JSONObject(STREAMS);}
+            catch(JSONException e){throw new IOException(e);}
+        });
+        assertEquals(2,online[0].resolve(target).size());
+        assertEquals(2,online[0].resolve(target).size());
+        assertEquals(2,calls[0]);
+    }
+
     @Test public void correctedReleaseDoesNotReuseStreamsFromTheOldId()throws Exception{
         Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(new Reply(STREAMS),new Reply("{\"streams\":[]}")));
-        AniLiberty online=new AniLiberty(replies::remove);
+        AniLiberty online=ProviderStub.liberty(replies::remove);
         Film before=new Film("{'id':'anime-40','name':'Тест','year':2024,'shiki':40,'liberty':73}");
         Film after=new Film("{'id':'anime-40','name':'Тест','year':2024,'shiki':40,'liberty':74}");
         assertFalse(online.resolve(StreamTarget.of(before,before.id)).isEmpty());
@@ -82,7 +121,7 @@ public class AniLibertyStreamsTest {
         StreamTarget movie=StreamTarget.of(film,film.id);
         Reply empty=new Reply("{\"streams\":[]}");
         Queue<Reply> replies=new ArrayDeque<>(Arrays.asList(empty,new Reply("{\"error\":\"network\"}"),new Reply(STREAMS)));
-        AniLiberty online=new AniLiberty(replies::remove);
+        AniLiberty online=ProviderStub.liberty(replies::remove);
         assertTrue(online.resolve(movie).isEmpty());
         JSONObject query=new JSONObject(empty.sent.toString("UTF-8")).getJSONObject("query");
         for(String key:new String[]{"season","episode","shiki"})assertEquals(0,query.getInt(key));
@@ -99,7 +138,7 @@ public class AniLibertyStreamsTest {
                 STREAMS.replace("480","720").replace("1080","480"),STREAMS.replace(VIDEO,"https://cache.libria.fun.example.com/x.m3u8"),
                 STREAMS.replace(VIDEO,"http://cache.libria.fun/x.m3u8"),STREAMS.replace(VIDEO,"https://other.net/x.m3u8"),
                 STREAMS.replace(VIDEO,"https://cache.libria.fun@other.net/x.m3u8"),STREAMS.replace(VIDEO,"https://cache.libria.fun/x.mp4")}){
-            AniLiberty online=new AniLiberty(()->new Reply(bad));
+            AniLiberty online=ProviderStub.liberty(()->new Reply(bad));
             IOException error=assertThrows(IOException.class,()->online.resolve(target));
             assertFalse(error.getMessage().contains("://"));
             assertNull(error.getCause());

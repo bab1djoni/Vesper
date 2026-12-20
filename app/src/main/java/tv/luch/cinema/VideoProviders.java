@@ -6,13 +6,16 @@ import java.util.*;
 import org.json.*;
 import static tv.luch.cinema.DirectVideo.*;
 
-/** One channel per lookup. Only the current anime episode for each studio is kept in memory. */
+/** Only the current anime episode for each studio is kept in memory. */
 final class VideoProviders {
     private static final int EXCHANGE_MS=PlaybackCore.call("provider.policy").optInt("exchange")*1000;
-    private final EmbeddedStreams.Launcher launcher;
-    private final Map<AnimeRoute,Cached> cache=new EnumMap<>(AnimeRoute.class);
+    private final ProviderSession session;
+    private final Map<AnimeRoute,EpisodeCache> cache=new EnumMap<>(AnimeRoute.class);
 
-    VideoProviders(EmbeddedStreams.Launcher launcher){this.launcher=launcher;}
+    VideoProviders(ProviderSession session){
+        this.session=session;
+        for(AnimeRoute route:AnimeRoute.values())cache.put(route,new EpisodeCache());
+    }
 
     private static JSONObject query(StreamTarget t)throws JSONException{
         Film film=t.film;
@@ -28,9 +31,7 @@ final class VideoProviders {
     private JSONObject exchange(String provider,String mode,JSONObject args)throws IOException,JSONException{
         if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         args.put("op","provider").put("provider",provider).put("mode",mode).put("userAgent",VideoHttp.AGENT);
-        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(launcher);
-        try{return channel.start(args,EXCHANGE_MS);}
-        finally{channel.stop();}
+        return session.exchange(args,EXCHANGE_MS);
     }
 
     List<Film> catalog(CatalogCore.Query term)throws IOException,JSONException{
@@ -102,14 +103,7 @@ final class VideoProviders {
         return result;
     }
 
-    private static final class Cached {
-        final String key;
-        List<Source> rows;
-        long expires;
-        Cached(String key){this.key=key;}
-    }
-
-    void clear(AnimeRoute route){synchronized(cache){cache.remove(route);}}
+    void clear(AnimeRoute route){cache.get(route).clear();}
 
     List<Source> anime(AnimeRoute route,StreamTarget target)throws IOException,JSONException{
         if(target==null||!route.available(target.film)||route==AnimeRoute.ANILIBERTY)return Collections.emptyList();
@@ -119,13 +113,10 @@ final class VideoProviders {
         JSONObject policy=route.policy(target.film.series,target.season,declared,0);
         if(!policy.optBoolean("allowed"))return Collections.emptyList();
         query.put("declaredSeason",declared);
-        String key=query.toString();
-        Cached entry=new Cached(key);
-        synchronized(cache){
-            Cached hit=cache.get(route);
-            if(hit!=null&&key.equals(hit.key)&&hit.rows!=null&&System.nanoTime()<hit.expires)return hit.rows;
-            cache.put(route,entry);
-        }
+        return cache.get(route).resolve(query.toString(),policy.getLong("ttl"),()->resolveAnime(route,query));
+    }
+
+    private List<Source> resolveAnime(AnimeRoute route,JSONObject query)throws IOException,JSONException{
         JSONArray rows=request(route.route,"resolve",new JSONObject().put("query",query));
         List<Source> result=new ArrayList<>(rows.length());
         for(int i=0;i<rows.length();i++){
@@ -133,16 +124,7 @@ final class VideoProviders {
             if(i>0&&source.height>result.get(i-1).height)throw invalid();
             result.add(source);
         }
-        List<Source> options=Collections.unmodifiableList(result);
-        if(!options.isEmpty())synchronized(cache){
-            // A clear or a newer lookup during the request must win.
-            if(cache.get(route)==entry){
-                entry.rows=options;
-                long ttl=policy.getLong("ttl");
-                entry.expires=System.nanoTime()+ttl*1_000_000_000L;
-            }
-        }
-        return options;
+        return result;
     }
 
     private static boolean allowed(String provider,String url,String master){

@@ -8,16 +8,10 @@ import static tv.luch.cinema.AnimeCatalog.*;
 
 /** Resolve a public, available AniLiberty episode on demand. No playback URLs on disk. */
 final class AniLiberty {
-    private final EmbeddedStreams.Launcher launcher;
-    private volatile Cached last;
-    AniLiberty(EmbeddedStreams.Launcher launcher){this.launcher=launcher;}
-    private static final class Cached {
-        final String key;
-        final List<Source> options;
-        final long time=System.nanoTime();
-        Cached(String key,List<Source> options){this.key=key;this.options=options;}
-    }
-    void clear(){last=null;}
+    private final ProviderSession session;
+    private final EpisodeCache cache=new EpisodeCache();
+    AniLiberty(ProviderSession session){this.session=session;}
+    void clear(){cache.clear();}
     static Film latest(JSONObject row)throws JSONException{
         List<Film> items=parse(new JSONArray().put(row).toString(),true,0);
         return items.isEmpty()?null:items.get(0);
@@ -40,7 +34,7 @@ final class AniLiberty {
         }
         return options;
     }
-    synchronized List<Source> resolve(StreamTarget target)throws IOException,JSONException{
+    List<Source> resolve(StreamTarget target)throws IOException,JSONException{
         if(target==null||!owns(target.film))return Collections.emptyList();
         if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         RemoteStreams.Query q=target.query();
@@ -49,14 +43,9 @@ final class AniLiberty {
         // A catalog refresh can correct the provider ID for the same card.
         String key=query.toString();
         JSONObject policy=PlaybackCore.call("provider.policy","provider","aniliberty");
-        Cached cache=last;
-        if(cache!=null&&cache.key.equals(key)&&System.nanoTime()-cache.time<policy.getLong("ttl")*1_000_000_000L)return cache.options;
-        JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
-        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(launcher);
-        try{
-            List<Source> options=streams(channel.start(request,policy.getInt("seconds")*1000));
-            if(!options.isEmpty())last=new Cached(key,options);
-            return options;
-        }finally{channel.stop();}
+        return cache.resolve(key,policy.getLong("ttl"),()->{
+            JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
+            return streams(session.exchange(request,policy.getInt("seconds")*1000));
+        });
     }
 }

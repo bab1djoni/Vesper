@@ -24,7 +24,7 @@ public class DirectLiveTest {
         StreamTarget t=StreamTarget.of(f,series?"sample:1:1":"sample");
         String binary=System.getenv("VESPER_TEST_ENGINE");
         Assume.assumeTrue(binary!=null&&!binary.isEmpty());
-        VideoProviders video=new VideoProviders(()->new ProcessBuilder(binary).start());
+        VideoProviders video=new VideoProviders(new ProviderSession.Pool(()->new ProcessBuilder(binary,"session-v1").start()));
         List<Option> rows=video.direct(p,t,null);
         System.out.println(p+" rows="+rows.size());
         if(p!=Provider.MOBILE)Assert.assertFalse(p.label,rows.isEmpty());

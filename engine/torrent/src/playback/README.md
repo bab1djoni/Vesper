@@ -40,6 +40,6 @@
 cargo test --manifest-path engine/torrent/Cargo.toml --workspace --locked --features loopback-test
 ```
 
-- **macOS**. `macos/engine.sh` собирает движок и статическую библиотеку. `macos/swift.sh` подключает заголовок и архив при сборке с `Library.swift`. Каталог, галерею, поиск страницы и источники аниме обслуживает `vesper-engine desktop-v1`.
+- **macOS**. `macos/engine.sh` собирает движок и статическую библиотеку. `macos/swift.sh` подключает заголовок и архив при сборке с `Library.swift`. Каталог, галерею, поиск страницы и источники аниме обслуживает `vesper-engine session-v1`.
 - **Windows x64**. `windows/build.ps1` собирает DLL для той же цели Rust, что и движок. Обычный `dotnet build` вызывает Cargo для текущей системы. При кросс-сборке передайте полный путь к собранной DLL в свойстве MSBuild `VESPER_PLAYBACK_LIB`.
 - **Android TV**. Сначала пересоберите `libvesper.so` командой `python3 engine/build-android.py` по [инструкции движка](../../../README.md). Gradle собирает отдельную `libvesper_playback.so` для тех же четырёх ABI. Нужны Python 3, Rust с целями Android и NDK. Путь к NDK можно задать в `ANDROID_NDK_HOME`. Задача `:app:testDebugUnitTest` использует JDK 17, Cargo и компилятор C на компьютере, без эмулятора.

@@ -18,15 +18,14 @@ import org.json.*;
 public final class Luch extends Application {
     final RewindCache rewind=new RewindCache(this);
     final ReleaseFeed feed=new ReleaseFeed(this);
-    final VideoProviders videos=new VideoProviders(EmbeddedStreams.launcher(this));
+    final ProviderSession providers=new ProviderSession.Pool(EmbeddedStreams.launcher(this,"session-v1"));
+    final VideoProviders videos=new VideoProviders(providers);
     final AnimeCatalog anime=new AnimeCatalog(this);
     private static final int PICTURE_SLOTS=3;
     final ExecutorService io=Executors.newFixedThreadPool(4), pictures=Executors.newFixedThreadPool(PICTURE_SLOTS);
     final Handler ui=new Handler(Looper.getMainLooper());
     final HashMap<String,Film> byId=new HashMap<>();
-    final Map<String,List<Film>> pages=new LinkedHashMap<String,List<Film>>(24,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,List<Film>> e){return size()>24;}
-    };
+    final CatalogCache<List<Film>> pages=new CatalogCache<>("Listing",24);
     final LruCache<String,Bitmap> images=new LruCache<String,Bitmap>((int)Math.min(40*1024*1024,Runtime.getRuntime().maxMemory()/5)){
         protected int sizeOf(String key,Bitmap b){return b.getByteCount();}
     };

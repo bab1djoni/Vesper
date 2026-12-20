@@ -1,4 +1,4 @@
-//! macOS keeps the v3 page keys and the raw documents of earlier installations.
+//! Desktop clients share the v3 page keys and the raw documents of earlier installations.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,12 +14,66 @@ use std::{
 use tokio::sync::{OnceCell, Semaphore};
 
 use vesper_torrent::provider_policy::{self as rules, CatalogKind as Kind};
+// Windows v3 used PascalCase. New writes share the same camelCase schema.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedPage {
+    #[serde(alias = "Version")]
+    version: u8,
+    #[serde(alias = "Section")]
+    section: String,
+    #[serde(alias = "Query")]
+    query: String,
+    #[serde(alias = "Saved")]
+    saved: u64,
+    #[serde(alias = "HasMore")]
+    has_more: bool,
+    #[serde(alias = "Items")]
+    items: Vec<Value>,
+}
+
+fn cached_card(row: Value) -> Option<Value> {
+    let mut fields = serde_json::Map::new();
+    for (name, value) in row.as_object()? {
+        let mut key = name.clone();
+        key.get_mut(..1)?.make_ascii_lowercase();
+        fields.insert(key, value.clone());
+    }
+    let card = pages::card(Value::Object(fields));
+    if ["id", "title"]
+        .iter()
+        .any(|k| text(&card[*k]).trim().is_empty())
+        || ["original", "poster", "backdrop", "overview"]
+            .iter()
+            .any(|k| !card[*k].is_string())
+        || ["year", "episodes", "season", "minutes", "shiki", "liberty"]
+            .iter()
+            .any(|k| {
+                card[*k]
+                    .as_i64()
+                    .and_then(|i| i32::try_from(i).ok())
+                    .is_none()
+            })
+        || !card["rating"].is_number()
+        || !card["anime"].is_boolean()
+        || !card["series"].is_boolean()
+        || ["genres", "countries"].iter().any(|k| {
+            !card[*k]
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string))
+        })
+    {
+        return None;
+    }
+    Some(card)
+}
+
 type Pending = Arc<OnceCell<Result<Arc<str>, ()>>>;
 pub(super) struct Session {
     client: reqwest::Client,
     bridge: Option<super::bridge::Bridge>,
     root: Option<PathBuf>,
-    provider_cache: Option<PathBuf>,
+    client_cards: bool,
     pub refresh: bool,
     dirty: AtomicBool,
     loads: Mutex<HashMap<String, Pending>>,
@@ -38,6 +92,15 @@ fn path(root: &Path, kind: &str, key: &str) -> PathBuf {
     root.join(kind)
         .join(format!("{:x}.json", Sha256::digest(key.as_bytes())))
 }
+fn decode(bytes: Vec<u8>, limit: usize) -> Result<String, ()> {
+    let mut s = String::from_utf8(crate::release_feed::unpack(bytes, limit).map_err(|_| ())?)
+        .map_err(|_| ())?;
+    if s.starts_with('\u{feff}') {
+        s.drain(..s.len() - s.trim_start_matches('\u{feff}').len());
+    }
+    Ok(s)
+}
+
 fn read(file: &Path, limit: usize) -> Option<Value> {
     let f = fs::File::open(file).ok()?;
     if f.metadata().ok()?.len() > limit as u64 {
@@ -84,8 +147,13 @@ fn prune(dir: &Path, max: usize, keep: usize) {
 impl Drop for Session {
     fn drop(&mut self) {
         if let Some(root) = &self.root {
-            prune(&root.join("raw"), 64, 44);
-            prune(&root.join("results"), 40, 25)
+            if self.bridge.is_some() {
+                prune(&root.join("raw"), 320, 256);
+                prune(&root.join("results"), 160, 110)
+            } else {
+                prune(&root.join("raw"), 64, 44);
+                prune(&root.join("results"), 40, 25)
+            }
         }
     }
 }
@@ -101,7 +169,7 @@ impl Session {
         Ok(Self {
             client,
             bridge: None,
-            provider_cache: None,
+            client_cards: false,
             root: std::env::var_os("VESPER_CATALOG_CACHE")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute()),
@@ -114,11 +182,9 @@ impl Session {
             offline: false,
         })
     }
-    pub fn use_client(&mut self) {
-        // Ordinary HTTP and page caches belong to the client. A provider with
-        // its own protocol (RUTUBE) must not spawn a second engine on a miss.
-        self.provider_cache = self.root.take();
-        self.bridge = Some(super::bridge::Bridge::start());
+    pub fn use_client(&mut self, bridge: super::bridge::Bridge, client_cards: bool) {
+        self.client_cards = client_cards;
+        self.bridge = Some(bridge);
     }
     pub fn cacheable(&self) -> bool {
         !self.dirty.load(Ordering::Relaxed)
@@ -132,17 +198,21 @@ impl Session {
             "results",
             &format!("{section}|{scope}"),
         );
-        let v = read(&file, super::super::LIMIT)?;
-        if v["version"] != 3
-            || v["section"] != section
-            || v["query"] != scope
-            || !v["hasMore"].is_boolean()
-            || array(&v["items"]).is_empty()
-            || now().checked_sub(v["saved"].as_u64()?)? > age * 1000
+        let page: CachedPage = serde_json::from_value(read(&file, super::super::LIMIT)?).ok()?;
+        let time = now();
+        if page.version != 3
+            || page.section != section
+            || page.query != scope
+            || page.saved > time + 60_000
+            || time.saturating_sub(page.saved) > age * 1000
         {
             return None;
         }
-        Some(json!({"items":v["items"],"hasMore":v["hasMore"]}))
+        let items: Vec<_> = page.items.into_iter().filter_map(cached_card).collect();
+        if items.is_empty() {
+            return None;
+        }
+        Some(json!({"items":items,"hasMore":page.has_more}))
     }
     pub fn save(&self, section: &str, scope: &str, page: &Value) {
         if self.dirty.load(Ordering::Relaxed) || array(&page["items"]).is_empty() {
@@ -167,35 +237,17 @@ impl Session {
             .clone();
         cell.get_or_init(|| self.fetch(url, kind)).await.clone()
     }
+    pub async fn release(&self, id: i64) -> Result<Value, ()> {
+        vesper_torrent::release_document(&self.client, id).await
+    }
+
     pub async fn json(&self, url: &str) -> Result<Value, ()> {
         serde_json::from_str(&self.get(url, Api).await?).map_err(|_| ())
     }
     async fn fetch(&self, url: &str, kind: Kind) -> Result<Arc<str>, ()> {
         let (ttl, seconds, limit) = kind.limits();
         let cards = url.starts_with("https://rutube.ru/api/search/video/?vesper=cards-v1&");
-        if let Some(bridge) = self
-            .bridge
-            .as_ref()
-            .filter(|_| !cards || self.provider_cache.is_none())
-        {
-            let _permit = self.gate.acquire().await.map_err(|_| ())?;
-            let label = match kind {
-                Listing => "Listing",
-                Feed => "Feed",
-                Api => "Api",
-                Detail => "Detail",
-            };
-            let body = bridge.fetch(url, label).await?;
-            if body.len() > limit {
-                return Err(());
-            }
-            return Ok(body.into());
-        }
-        let file = self
-            .root
-            .as_ref()
-            .or(self.provider_cache.as_ref())
-            .map(|root| path(root, "raw", url));
+        let file = self.root.as_ref().map(|root| path(root, "raw", url));
         let cached = file
             .as_ref()
             .and_then(|p| read(p, limit * 6 + 1024))
@@ -214,7 +266,7 @@ impl Session {
         if !self.refresh && age <= ttl * 1000 {
             return Ok(text(&cached.unwrap()["body"]).into());
         }
-        let _shiki = if url.starts_with("https://shikimori.io/") {
+        let _shiki = if self.bridge.is_none() && url.starts_with("https://shikimori.io/") {
             let mut next = self.shiki.lock().await;
             tokio::time::sleep_until(*next).await;
             *next = tokio::time::Instant::now() + Duration::from_millis(rules::SHIKI_DELAY_MS);
@@ -228,11 +280,20 @@ impl Session {
             if self.offline {
                 return Err(());
             }
+            if let Some(bridge) = self.bridge.as_ref().filter(|_| !cards || self.client_cards) {
+                let label = match kind {
+                    Listing => "Listing",
+                    Feed => "Feed",
+                    Api => "Api",
+                    Detail => "Detail",
+                };
+                return decode(bridge.fetch(url, label).await?, limit);
+            }
             if cards {
                 let u = url::Url::parse(url).map_err(|_| ())?;
                 let params: HashMap<_, _> = u.query_pairs().collect();
-                let rsp=vesper_torrent::lookup(&json!({"provider":"rutube","mode":"catalog","query":{
-                    "title":params.get("query"),"year":params.get("year").and_then(|s|s.parse::<i32>().ok()).unwrap_or_default()}}).to_string()).await.map_err(|_|())?;
+                let rsp=vesper_torrent::lookup_value(json!({"provider":"rutube","mode":"catalog","query":{
+                    "title":params.get("query"),"year":params.get("year").and_then(|s|s.parse::<i32>().ok()).unwrap_or_default()}})).await.map_err(|_|())?;
                 return Ok(rsp["films"].to_string());
             }
             let mut rsp = self
@@ -252,9 +313,7 @@ impl Session {
                 }
                 bytes.extend_from_slice(&chunk)
             }
-            String::from_utf8(bytes)
-                .map(|s| s.trim_start_matches('\u{feff}').to_owned())
-                .map_err(|_| ())
+            decode(bytes, limit)
         };
         match timeout(Duration::from_secs(seconds), result).await {
             Ok(Ok(body)) if !body.trim().is_empty() => {
@@ -275,7 +334,7 @@ impl Session {
             return false;
         }
         if let Some(bridge) = &self.bridge {
-            return bridge.fetch(url, "Image").await.is_ok_and(|s| s == "1");
+            return bridge.fetch(url, "Image").await.is_ok_and(|s| s == b"1");
         }
         #[cfg(test)]
         if self.offline {
@@ -329,6 +388,23 @@ mod tests {
             &json!({"url":url,"body":body,"saved":now()-age}),
         )
         .unwrap();
+    }
+    #[test]
+    fn windows_pages_keep_metadata_scope_and_original_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = offline(dir.path());
+        let file = path(dir.path(), "results", "movies|key");
+        let mut record = json!({"Version":3,"Section":"movies","Query":"key","Saved":now()-240_000,
+            "HasMore":true,"Items":[{"Id":"id","Title":"Тест","Genres":["Драма"],"Countries":["Канада"]}]});
+        write(&file, &record).unwrap();
+        let page = s.cached("movies", "key", 300).unwrap();
+        assert_eq!(page["items"][0]["genres"][0], "Драма");
+        assert_eq!(page["items"][0]["countries"][0], "Канада");
+        assert_eq!(page["hasMore"], true);
+        assert!(s.cached("movies", "key", 180).is_none());
+        record["Query"] = json!("other");
+        write(&file, &record).unwrap();
+        assert!(s.cached("movies", "key", 300).is_none());
     }
     #[tokio::test]
     async fn stale_fallback_never_renews_page_or_raw_ttl() {

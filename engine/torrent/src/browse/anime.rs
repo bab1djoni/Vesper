@@ -144,6 +144,7 @@ pub(super) fn handle(op: &str, request: &Value) -> Result<Value, ()> {
         "anime.series" | "anime.voices" => shiki::credits(op, body, request, tv),
         "anime.shiki" => shiki::page(body, request, tv),
         "anime.backup" => shiki::backup(body, request),
+        "anime.batches" => liberty::batches(body, request, tv),
         "anime.liberty" => liberty::page(body, request, tv),
         "anime.verify" => liberty::verify(body, request, tv),
         "anime.detail" => liberty::detail(body, int(&request["liberty"])),

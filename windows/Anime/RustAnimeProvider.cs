@@ -40,13 +40,11 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
                 ["liberty"] = film.Liberty
             }
         };
-        string key = request.ToJsonString();
-        if (cache.TryGet(key, out var saved)) return saved;
-        using var reply = await exchange(request, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        var rows = ParseStreams(reply.RootElement, provider);
-        cache.Set(key, rows);
-        return rows;
+        return await cache.ResolveAsync(request.ToJsonString(), ct, async () =>
+        {
+            using var reply = await exchange(request, ct).ConfigureAwait(false);
+            return ParseStreams(reply.RootElement, provider);
+        }).ConfigureAwait(false);
     }
 
     internal async Task<StreamOption?> PrepareAniDubAsync(StreamOption selected, string userAgent, CancellationToken ct)
