@@ -97,26 +97,19 @@ struct Criteria: Codable, Hashable {
     }
 }
 
-// Share responses in RAM across helpers, including overlapping preview and foreground loads.
-actor ReleaseDocument {
+// Swift retains the native tasks while Rust assigns each release a ticket.
+// A refresh can supersede an earlier lookup without cancelling its readers.
+final class ReleaseDocument: Sendable {
     static let shared = ReleaseDocument()
-    private var documents:[Int:(started:ContinuousClock.Instant,task:Task<Data,Error>)]=[:]
+    private let requests = RequestPool<Data>()
 
     func load(_ id:Int,refresh:Bool=false,fetch:@Sendable @escaping (Int) async throws -> Data = { id in
         struct Release:Encodable { let op="release", id:Int }
         return try await EngineSession.single(Release(id:id))
     }) async throws -> Data {
         guard id>0 else {throw URLError(.badURL)}
-        let started=ContinuousClock.now
-        let policy=PlaybackCore.call("provider.policy",["provider":"aniliberty"])
-        guard let ttl=policy["ttl"] as? Int else {throw URLError(.cannotParseResponse)}
-        documents=documents.filter { $0.value.started.duration(to:started) < .seconds(ttl) }
-        if !refresh,let current=documents[id] {return try await current.task.value}
-        if documents[id]==nil,documents.count>=3,
-           let oldest=documents.min(by:{$0.value.started<$1.value.started})?.key {
-            documents[oldest]=nil
-        }
-        let task=Task {
+        return try await requests.load(String(id),refresh:refresh,kind:"release",
+            decode:{ Data($0.utf8) },encode:{ String(decoding:$0,as:UTF8.self) }) {
             let data=try await fetch(id)
             struct Release:Decodable {let id:Int}
             guard data.count <= 4<<20,try JSONDecoder().decode(Release.self,from:data).id==id else {
@@ -124,15 +117,8 @@ actor ReleaseDocument {
             }
             return data
         }
-        documents[id]=(started,task)
-        do {return try await task.value}
-        catch {
-            if documents[id]?.started==started {documents[id]=nil}
-            throw error
-        }
     }
 }
-
 enum Catalog {
     static func trusted(_ raw: String?, _ domains: [String]) -> URL? {
         guard let raw, let u = URL(string: raw), u.scheme == "https", u.port == nil || u.port == 443,

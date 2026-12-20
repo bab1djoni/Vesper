@@ -14,7 +14,7 @@ final class VideoProviders {
 
     VideoProviders(ProviderSession session){
         this.session=session;
-        for(AnimeRoute route:AnimeRoute.values())cache.put(route,new EpisodeCache());
+        for(AnimeRoute route:AnimeRoute.values())cache.put(route,new EpisodeCache(route.name().toLowerCase(Locale.ROOT)));
     }
 
     private static JSONObject query(StreamTarget t)throws JSONException{
@@ -113,7 +113,7 @@ final class VideoProviders {
         JSONObject policy=route.policy(target.film.series,target.season,declared,0);
         if(!policy.optBoolean("allowed"))return Collections.emptyList();
         query.put("declaredSeason",declared);
-        return cache.get(route).resolve(query.toString(),policy.getLong("ttl"),()->resolveAnime(route,query));
+        return cache.get(route).resolve(query.toString(),()->resolveAnime(route,query));
     }
 
     private List<Source> resolveAnime(AnimeRoute route,JSONObject query)throws IOException,JSONException{

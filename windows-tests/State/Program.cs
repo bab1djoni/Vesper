@@ -43,6 +43,38 @@ internal static class Program
 
         try
         {
+            Test("poster bridge reuses legacy Windows cache names", () =>
+            {
+                string hash = new string('a', 64);
+                var request = new { op = "poster.lookup", directory = root, hash };
+                byte[] bytes = [0, 255, 10];
+                if (!PlaybackCore.StorePoster(request, bytes) ||
+                    !PlaybackCore.Call(request).GetProperty("fresh").GetBoolean() ||
+                    !File.ReadAllBytes(Path.Combine(root, hash + ".img")).SequenceEqual(bytes))
+                    throw new Exception("Poster was not saved under its original name.");
+            });
+
+            Test("a damaged file is backed up before the first save", () =>
+            {
+                foreach (string original in new[] { "{broken", "null", "   " })
+                {
+                    string dir = Path.Combine(root, Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(dir);
+                    string file = Path.Combine(dir, "state.json");
+                    File.WriteAllText(file, original);
+                    RunPhase(dir, "broken");
+                    string copy = Directory.GetFiles(dir, "state.corrupt-*.json").Single();
+                    if (File.ReadAllText(copy) != original) throw new Exception("backup changed");
+                    using var restored = JsonDocument.Parse(File.ReadAllText(file));
+                }
+            });
+            Test("read failure protects the original state", () =>
+            {
+                string dir = Path.Combine(root, "blocked");
+                Directory.CreateDirectory(Path.Combine(dir, "state.json"));
+                RunPhase(dir, "blocked");
+            });
+
             Test("legacy state keeps favorites and progress, completed history survives restart", () =>
             {
                 string dataDir = Path.Combine(root, "legacy");
@@ -280,6 +312,15 @@ internal static class Program
         {
             switch (scenario)
             {
+                case "broken":
+                    StateStore.EnsureLoaded();
+                    if (StateStore.LoadWarning == null || !StateStore.SaveNow(out _)) throw new Exception("backup failed");
+                    break;
+                case "blocked":
+                    StateStore.EnsureLoaded();
+                    Directory.Delete(StateStore.StateFile);
+                    if (StateStore.SaveNow(out _) || File.Exists(StateStore.StateFile)) throw new Exception("state overwritten");
+                    break;
                 case "legacy-read": LegacyRead(); break;
                 case "legacy-verify": LegacyVerify(); break;
                 case "completion-seed": CompletionSeed(); break;

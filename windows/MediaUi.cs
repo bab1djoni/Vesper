@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -19,16 +18,11 @@ namespace Vesper;
 /// <summary>Загрузка и кэширование постеров и кадров. Поддерживаются только HTTP/HTTPS.</summary>
 internal static class PosterImageLoader
 {
-    private const long MaxImageBytes = 14L * 1024 * 1024;
-    private const int SmallCacheLimit = 220;
-    private const int LargeCacheLimit = 10;
-
+    private static readonly long MaxImageBytes = PlaybackCore.Call(new { op = "poster.policy" }).GetProperty("maxBytes").GetInt64();
     private static readonly HttpClient Http = CreateHttpClient();
     private static readonly SemaphoreSlim Gate = new(4, 4);
-    private static readonly object MemoryGate = new();
-    private static readonly Dictionary<string, BitmapImage> SmallCache = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, BitmapImage> LargeCache = new(StringComparer.Ordinal);
-    private static int _writesSinceTrim;
+    private static readonly SharedRequests<BitmapImage?> Small = new("poster.small", image => image != null);
+    private static readonly SharedRequests<BitmapImage?> Large = new("poster.large", image => image != null);
 
     private static HttpClient CreateHttpClient()
     {
@@ -59,58 +53,38 @@ internal static class PosterImageLoader
         ct.ThrowIfCancellationRequested();
         decodeWidth = Math.Clamp(decodeWidth, 64, 2400);
         var key = url + "\n" + decodeWidth;
-        var large = decodeWidth > 600;
+        var requests = decodeWidth > 600 ? Large : Small;
+        return await requests.ResolveAsync(key, ct, token =>
+            Task.Run(() => FetchAsync(uri, url, decodeWidth, token), token)).ConfigureAwait(false);
+    }
 
-        if (TryGetMemory(key, large, out var memoryBitmap))
-            return memoryBitmap;
-
-        var cachePath = CachePath(url);
-
-        if (TryReadCachedBytes(cachePath, out var diskBytes))
+    private static async Task<BitmapImage?> FetchAsync(Uri uri, string url, int width, CancellationToken ct)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url))).ToLowerInvariant();
+        var request = new { op = "poster.lookup", directory = System.IO.Path.GetFullPath(StateStore.CacheDirectory), hash };
+        var cache = PlaybackCore.Call(request);
+        if (cache.GetProperty("fresh").GetBoolean())
         {
-            var cached = await TryDecodeAsync(diskBytes, decodeWidth, ct).ConfigureAwait(false);
-            if (cached is not null)
+            try
             {
-                PutMemory(key, large, cached);
-                return cached;
+                var bytes = await File.ReadAllBytesAsync(cache.GetProperty("path").GetString()!, ct).ConfigureAwait(false);
+                var cached = await TryDecodeAsync(bytes, width, ct).ConfigureAwait(false);
+                if (cached != null) return cached;
             }
-            TryDeleteFile(cachePath);
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A concurrent trim can remove this file between lookup and read.
+            }
         }
 
-        ct.ThrowIfCancellationRequested();
         byte[] downloaded;
         await Gate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (TryGetMemory(key, large, out var secondChance))
-                return secondChance;
+        try { downloaded = await DownloadAsync(uri, ct).ConfigureAwait(false); }
+        finally { Gate.Release(); }
 
-            downloaded = await DownloadAsync(uri, ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            Gate.Release();
-        }
-
-        var bitmap = await TryDecodeAsync(downloaded, decodeWidth, ct).ConfigureAwait(false);
-        if (bitmap is null)
-            return null;
-
-        PutMemory(key, large, bitmap);
-
-        try
-        {
-            Directory.CreateDirectory(StateStore.CacheDirectory);
-            await File.WriteAllBytesAsync(cachePath, downloaded, CancellationToken.None).ConfigureAwait(false);
-            if (Interlocked.Increment(ref _writesSinceTrim) % 40 == 0)
-                _ = Task.Run(TrimDiskCache);
-        }
-        catch
-        {
-            // Кэш на диске не обязателен: картинка уже показана.
-        }
-
-        return bitmap;
+        var image = await TryDecodeAsync(downloaded, width, ct).ConfigureAwait(false);
+        if (image != null) PlaybackCore.StorePoster(request, downloaded);
+        return image;
     }
 
     public static bool TryGetHttpUri(string? value, out Uri uri)
@@ -190,94 +164,6 @@ internal static class PosterImageLoader
         }
     }
 
-    private static bool TryReadCachedBytes(string path, out byte[] bytes)
-    {
-        bytes = Array.Empty<byte>();
-        try
-        {
-            var info = new FileInfo(path);
-            if (!info.Exists)
-                return false;
-            if (info.Length <= 0 || info.Length > MaxImageBytes)
-            {
-                TryDeleteFile(path);
-                return false;
-            }
-            bytes = File.ReadAllBytes(path);
-            return bytes.Length > 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static string CachePath(string url)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(url));
-        return System.IO.Path.Combine(StateStore.CacheDirectory, Convert.ToHexString(hash).ToLowerInvariant() + ".img");
-    }
-
-    private static bool TryGetMemory(string key, bool large, out BitmapImage bitmap)
-    {
-        lock (MemoryGate)
-        {
-            return (large ? LargeCache : SmallCache).TryGetValue(key, out bitmap!);
-        }
-    }
-
-    private static void PutMemory(string key, bool large, BitmapImage bitmap)
-    {
-        lock (MemoryGate)
-        {
-            var cache = large ? LargeCache : SmallCache;
-            var limit = large ? LargeCacheLimit : SmallCacheLimit;
-            if (cache.Count >= limit)
-                cache.Clear();
-            cache[key] = bitmap;
-        }
-    }
-
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch
-        {
-            // Ничего страшного: файл будет перезаписан при следующей загрузке.
-        }
-    }
-
-    private static void TrimDiskCache()
-    {
-        try
-        {
-            var directory = new DirectoryInfo(StateStore.CacheDirectory);
-            if (!directory.Exists)
-                return;
-            var files = directory.GetFiles("*.img");
-            if (files.Length <= 700)
-                return;
-            foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Length - 450))
-            {
-                try
-                {
-                    file.Delete();
-                }
-                catch
-                {
-                    // Пропускаем занятый файл.
-                }
-            }
-        }
-        catch
-        {
-            // Очистка кэша не должна влиять на интерфейс.
-        }
-    }
 }
 
 /// <summary>

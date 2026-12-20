@@ -17,7 +17,7 @@ internal static class AniLibertyTests
         tests.Add(("AniLiberty: sends anime identifiers and maps engine qualities", ContractAsync));
         tests.Add(("AniLiberty: invalid input never starts the engine", GuardsAsync));
         tests.Add(("AniLiberty: caches by request and clears", CacheAsync));
-        tests.Add(("AniLiberty: a waiting caller retries after owner cancellation", RetryAfterCancellationAsync));
+        tests.Add(("AniLiberty: owner cancellation keeps the waiting caller connected", ContinueAfterCancellationAsync));
         tests.Add(("AniLiberty: coalesces requests and discards results cleared in flight", ConcurrentAsync));
         tests.Add(("AniLiberty: filters malformed and unsafe replies", InvalidRepliesAsync));
         tests.Add(("AniLiberty: propagates failures and cancellation without caching", FailuresAsync));
@@ -77,7 +77,7 @@ internal static class AniLibertyTests
         Check.Empty(await provider.ResolveAsync(series with { Title = new string('a', 181) }, 1, default));
     }
 
-    private static async Task RetryAfterCancellationAsync()
+    private static async Task ContinueAfterCancellationAsync()
     {
         int calls = 0;
         var response = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -90,8 +90,9 @@ internal static class AniLibertyTests
         Check.Equal(1, calls);
         cancel.Cancel();
         await Check.ThrowsAsync<OperationCanceledException>(() => first);
+        response.SetResult(Streams);
         Check.Count(3, await second.WaitAsync(TimeSpan.FromSeconds(2)));
-        Check.Equal(2, calls);
+        Check.Equal(1, calls);
     }
 
     private static async Task ConcurrentAsync()

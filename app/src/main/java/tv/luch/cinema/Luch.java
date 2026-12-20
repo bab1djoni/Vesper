@@ -108,52 +108,17 @@ public final class Luch extends Application {
         saveLocal(item,id,dur,route,PlaybackLibrary.progress(pos,dur,ended,false),null,null);
     }
     void saveLocal(String item,String id,long dur,String route,JSONObject update,String preference,String identity){
-        if(!update.optBoolean("save"))return;
-        useLocalClock(id,LocalStream.itemBase(item));
-        if(!prefs.contains("last:"+id)&&byId.containsKey(id))persist(byId.get(id));
-        long last=update.optLong("resume");
-        SharedPreferences.Editor edit=prefs.edit().putLong("last:"+id,System.currentTimeMillis()).remove("hidden:"+id)
-              .putString("route:"+id,route==null?"media":route).putString("ep:"+id,item)
-              .putString("fileKey:"+LocalStream.itemBase(item),item)
-              .putLong("pos:"+item,last).putLong("dur:"+item,dur).putBoolean("done:"+item,update.optBoolean("finished"));
-        if(preference!=null&&identity!=null)
-            edit.putString("directPick:"+item,preference).putString("directId:"+item,identity);
-        edit.apply();
-        libraryVersion++;
+        libraryLogic.write("local",id,item,dur,update,route,null,preference,identity);
     }
-    // The site owns its seek position. A visit with no available clock must
-    // never replace a file position or masquerade as a known playback time.
     void webPlayed(String id,long pos,long dur,boolean ended){
-        if(id==null||!byId.containsKey(id)||!PlaybackLibrary.progress(pos,dur,ended,true).optBoolean("save"))return;
-        useLocalClock(id,id);
-        if(!prefs.contains("last:"+id))persist(byId.get(id));
-        SharedPreferences.Editor ed=prefs.edit().putLong("last:"+id,System.currentTimeMillis())
-            .remove("hidden:"+id).putString("route:"+id,"site").putBoolean("webDone:"+id,ended);
-        if(ended)ed.remove("webPos:"+id).remove("webDur:"+id);
-        else if(pos>=0)ed.putLong("webPos:"+id,pos).putLong("webDur:"+id,Math.max(0,dur));
-        ed.apply();libraryVersion++;
-    }
-    private void useLocalClock(String film,String item){
-        if(streamsHistory.contains("active:"+film)||streamsHistory.contains("pick:"+item))
-            streamsHistory.edit().remove("active:"+film).remove("pick:"+item).apply();
+        if(id==null||!byId.containsKey(id))return;
+        libraryLogic.write("site",id,id,dur,PlaybackLibrary.progress(pos,dur,ended,true),null,null,null,null);
     }
     void streamed(String film,String item,String release,long pos,long dur,boolean ended){
         saveStream(film,item,release,dur,PlaybackLibrary.progress(pos,dur,ended,false));
     }
     void saveStream(String film,String item,String release,long dur,JSONObject update){
-        if(!update.optBoolean("save"))return;
-        long stamp=System.currentTimeMillis();
-        String version=item+":"+release;
-        SharedPreferences.Editor edit=streamsHistory.edit().putString("active:"+film,item).putLong("stamp:"+film,stamp)
-            .putString("pick:"+item,release).putLong("pos:"+version,update.optLong("resume"))
-            .putLong("dur:"+version,Math.max(0,dur)).putBoolean("done:"+version,update.optBoolean("finished"));
-        String file=update.optString("file");
-        if(!file.isEmpty())edit.putString("torrentFile:"+version,file);
-        if(update.has("studio"))edit.putString("studio:"+version,update.optString("studio"))
-            .putInt("track:"+version,update.optInt("track"));
-        edit.apply();
-        prefs.edit().putLong("last:"+film,stamp).remove("hidden:"+film).apply();
-        libraryVersion++;
+        libraryLogic.write("remote",film,item,dur,update,null,release,null,null);
     }
     String streamPick(String key){return streamsHistory.getString("pick:"+key,"");}
     long streamPos(String key,String release){return streamsHistory.getLong("pos:"+key+":"+release,0);}
@@ -223,15 +188,20 @@ public final class Luch extends Application {
     // Both registration and delivery run on the UI thread. Clear the entry
     // before notifying observers so a retry can start from inside a callback.
     static final class Requests<T>{
-        private final Map<String,List<Answer<T>>> pending=new HashMap<>();
+        private final long scope=PlaybackCore.call("request.open").optLong("scope");
+        private final Map<Long,List<Answer<T>>> pending=new HashMap<>();
         boolean first(String key,Answer<T> callback){
-            List<Answer<T>> group=pending.get(key);
-            if(group==null){group=new ArrayList<>();pending.put(key,group);}
-            group.add(callback);
-            return group.size()==1;
+            JSONObject request=PlaybackCore.call("request.begin","scope",scope,"key",key);
+            long ticket=request.optLong("ticket");
+            boolean start="start".equals(request.optString("status"));
+            if(start)pending.put(ticket,new ArrayList<>());
+            pending.get(ticket).add(callback);
+            return start;
         }
         void finish(String key,T result){
-            for(Answer<T> callback:pending.remove(key))callback.accept(result);
+            long ticket=PlaybackCore.call("request.finish","scope",scope,"key",key).optLong("ticket");
+            List<Answer<T>> group=pending.remove(ticket);
+            if(group!=null)for(Answer<T> callback:group)callback.accept(result);
         }
     }
     final Requests<List<Film>> listings=new Requests<>();
@@ -251,7 +221,21 @@ public final class Luch extends Application {
         json(endpoint,obj->done.accept(obj==null?null:Source.unpack(obj)));
     }
     // Only the main thread touches views and the pending queues.
-    private final Map<String,ArtJob> pending=new HashMap<>();
+    private final long artwork=PlaybackCore.call("request.open").optLong("scope");
+    private final Map<Long,ArtJob> pending=new HashMap<>();
+    private ArtJob requestArt(String uri,String key,boolean wide){
+        long ticket=PlaybackCore.call("request.begin","scope",artwork,"key",key).optLong("ticket");
+        ArtJob job=pending.get(ticket);
+        if(job==null){
+            job=new ArtJob(uri,key,wide);
+            pending.put(ticket,job);
+            localArt.execute(job::local);
+        }
+        return job;
+    }
+    private void finishArt(String key){
+        pending.remove(PlaybackCore.call("request.finish","scope",artwork,"key",key).optLong("ticket"));
+    }
     private final ArrayDeque<ArtJob> downloads=new ArrayDeque<>();
     private final Set<String> upcoming=new HashSet<>();
     void preparePosters(List<Film> films,int start,int count){
@@ -260,10 +244,7 @@ public final class Luch extends Application {
             String uri=feed.poster(films.get(i)),key="p"+uri;
             if(uri.isEmpty()||images.get(key)!=null)continue;
             upcoming.add(key);
-            if(pending.containsKey(key))continue;
-            ArtJob job=new ArtJob(uri,key,false);
-            pending.put(key,job);
-            localArt.execute(job::local);
+            requestArt(uri,key,false);
         }
     }
     private final ExecutorService localArt=Executors.newSingleThreadExecutor();
@@ -299,12 +280,7 @@ public final class Luch extends Application {
         String key=(wide?"w":"p")+uri;
         Bitmap hit=images.get(key);
         if(hit!=null){target.setImageBitmap(hit);return;}
-        ArtJob job=pending.get(key);
-        if(job==null){
-            job=new ArtJob(uri,key,wide);
-            pending.put(key,job);
-            localArt.execute(job::local);
-        }
+        ArtJob job=requestArt(uri,key,wide);
         for(WeakReference<ImageView> ref:job.targets)if(ref.get()==target)return;
         job.targets.add(new WeakReference<>(target));
     }
@@ -317,7 +293,7 @@ public final class Luch extends Application {
             boolean ahead=!job.wanted()&&upcoming.contains(job.key);
             if(ahead&&downloading>=PICTURE_SLOTS-1)return;
             downloads.remove(job);
-            if(!ahead&&!job.wanted()){pending.remove(job.key);continue;}
+            if(!ahead&&!job.wanted()){finishArt(job.key);continue;}
             downloading++;
             pictures.execute(job::download);
         }
@@ -326,7 +302,7 @@ public final class Luch extends Application {
         final String uri,key;
         final boolean wide;
         final List<WeakReference<ImageView>> targets=new ArrayList<>();
-        File entry;
+        CoverCache.Entry entry;
         ArtJob(String uri,String key,boolean wide){this.uri=uri;this.key=key;this.wide=wide;}
         boolean wanted(){
             for(WeakReference<ImageView> ref:targets){
@@ -339,11 +315,11 @@ public final class Luch extends Application {
             Bitmap image=null;
             try{
                 entry=covers.entry(uri);
-                if(CoverCache.fresh(entry)){
+                if(entry!=null&&entry.path!=null){
                     BitmapFactory.Options opts=new BitmapFactory.Options();
                     opts.inJustDecodeBounds=true;
-                    BitmapFactory.decodeFile(entry.getPath(),opts);
-                    if(sample(opts,wide))image=BitmapFactory.decodeFile(entry.getPath(),opts);
+                    BitmapFactory.decodeFile(entry.path,opts);
+                    if(sample(opts,wide))image=BitmapFactory.decodeFile(entry.path,opts);
                 }
             }catch(RuntimeException ignored){}
             if(image!=null)deliver(image,false);
@@ -360,7 +336,7 @@ public final class Luch extends Application {
             }catch(RuntimeException|IOException ignored){}
             deliver(ready,true);
             if(cachedBytes!=null){
-                covers.save(entry,cachedBytes);
+                entry.save(cachedBytes);
                 cachedBytes=null;
             }
         }
@@ -397,7 +373,7 @@ public final class Luch extends Application {
         }
         void deliver(Bitmap ready,boolean network){
             ui.post(()->{
-                pending.remove(key);
+                finishArt(key);
                 if(ready!=null&&(!wide||wanted()))images.put(key,ready);
                 for(WeakReference<ImageView> ref:targets){
                     ImageView dest=ref.get();

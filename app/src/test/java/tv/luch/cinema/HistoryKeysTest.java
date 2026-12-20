@@ -6,6 +6,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HistoryKeysTest {
+    @Test public void streamCheckpointPreservesTheExistingPreferenceKeys()throws Exception{
+        var update=PlaybackLibrary.torrentCheckpoint(true,true,false,7000,0,false,"file","studio",2);
+        var plan=PlaybackCore.call("library.tv","kind","remote","id","a","item","a:1:2","release","x:y",
+            "duration",60000,"stamp",1234567890123L,"update",update);
+        var remote=plan.getJSONObject("remote");
+        assertEquals(1234567890123L,remote.getLong("stamp:a"));
+        assertEquals(7000,remote.getLong("pos:a:1:2:x:y"));
+        assertEquals(2,remote.getInt("track:a:1:2:x:y"));
+        assertTrue(plan.getJSONObject("local").has("hidden:a"));
+    }
     @Test public void resetIncludesAllEpisodesAndFiles(){
         List<String> keys=Arrays.asList("last:film","ep:film","webPos:film","route:film","pos:film:2:5",
             "done:film:2:1:file:abc:0","dur:film:1:3","fileKey:film:2:1","hidden:film");

@@ -6,7 +6,7 @@ namespace Vesper;
 /// <summary>Converts engine streams to desktop options. Playback URLs stay in memory.</summary>
 internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task<JsonDocument>> exchange)
 {
-    private readonly AnimeCache cache = new();
+    private readonly SharedRequests<IReadOnlyList<StreamOption>> cache = new("anime", rows => rows.Count > 0);
 
     internal void Clear() => cache.Clear();
 
@@ -40,11 +40,11 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
                 ["liberty"] = film.Liberty
             }
         };
-        return await cache.ResolveAsync(request.ToJsonString(), ct, async () =>
+        return await cache.ResolveAsync(request.ToJsonString(), ct, async token =>
         {
-            using var reply = await exchange(request, ct).ConfigureAwait(false);
+            using var reply = await exchange(request, token).ConfigureAwait(false);
             return ParseStreams(reply.RootElement, provider);
-        }).ConfigureAwait(false);
+        }, provider).ConfigureAwait(false);
     }
 
     internal async Task<StreamOption?> PrepareAniDubAsync(StreamOption selected, string userAgent, CancellationToken ct)

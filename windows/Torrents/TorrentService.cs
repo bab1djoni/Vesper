@@ -30,7 +30,6 @@ internal sealed class TorrentQuery
     public int Shiki { get; }
     public int Liberty { get; }
     public byte[] QueryJson { get; }
-    public string ContextKey { get; }
 
     private TorrentQuery(string title, string original, int year, int season, int episode, bool anime, int shiki, int liberty)
     {
@@ -43,7 +42,6 @@ internal sealed class TorrentQuery
         Shiki = shiki;
         Liberty = liberty;
         QueryJson = BuildQueryJson();
-        ContextKey = Encoding.UTF8.GetString(QueryJson);
     }
 
     public static TorrentQuery Create(Film film, int season, int episode)
@@ -163,234 +161,40 @@ public static class TorrentService
         ".mkv", ".mp4", ".avi", ".m4v", ".webm", ".mov", ".ts", ".m2ts", ".mpg", ".mpeg",
     };
 
-    internal static TimeSpan SearchCacheTtl = TimeSpan.FromMinutes(2);
-    internal static int SearchCacheCapacity = 32;
-    private static readonly object CacheGate = new();
-    private static readonly Dictionary<string, SearchCacheEntry> SearchCache = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, InFlightSearch> InFlightSearches = new(StringComparer.Ordinal);
-
-    private sealed class SearchCacheEntry
-    {
-        public IReadOnlyList<TorrentChoice> Choices { get; init; } = Array.Empty<TorrentChoice>();
-        public Dictionary<string, string> Rows { get; init; } = new(StringComparer.Ordinal);
-        public long SavedAt { get; init; }
-        public long LastUsed { get; set; }
-    }
-
-    private sealed class InFlightSearch
-    {
-        public InFlightSearch(string key, TorrentQuery query)
-        {
-            Key = key;
-            Query = query;
-        }
-
-        public string Key { get; }
-        public TorrentQuery Query { get; }
-        public CancellationTokenSource Cts { get; } = new();
-        public Task<IReadOnlyList<TorrentChoice>> Task { get; set; } = null!;
-        public int Waiters { get; set; }
-        public bool Completed { get; set; }
-    }
+    // Only the QA harness overrides the Rust cache defaults.
+    internal static TimeSpan? SearchCacheTtl;
+    internal static int? SearchCacheCapacity;
+    private sealed record SearchResult(IReadOnlyList<TorrentChoice> Choices, Dictionary<string,string> Rows);
+    private static readonly SharedRequests<SearchResult> Searches = new("torrent", rows => rows.Choices.Count > 0);
 
     private static string ContextKeyOf(Film film, TorrentQuery query) =>
-        (film.Id ?? string.Empty) + "\u001f" + query.ContextKey;
+        PlaybackCore.Call(new { op = "request.context", origin = Origin, film = film.Id,
+            query = JsonSerializer.Deserialize<JsonElement>(query.QueryJson) }).GetProperty("key").GetString()!;
 
-    internal static void ClearCaches()
-    {
-        lock (CacheGate)
-        {
-            SearchCache.Clear();
-        }
-    }
+    internal static void ClearCaches() => Searches.Clear();
 
-    /// <summary>Ищет раздачи для фильма (season=episode=0) или серии сериала.</summary>
     public static async Task<IReadOnlyList<TorrentChoice>> SearchAsync(Film film, int season, int episode, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (film is null) throw new ArgumentNullException(nameof(film));
+        ArgumentNullException.ThrowIfNull(film);
         TorrentQuery query = TorrentQuery.Create(film, season, episode);
-        string key = ContextKeyOf(film, query);
-        InFlightSearch flight;
-        lock (CacheGate)
-        {
-            if (TryGetCachedLocked(key, out IReadOnlyList<TorrentChoice> cached))
-                return cached;
-            if (!InFlightSearches.TryGetValue(key, out flight!))
-            {
-                flight = new InFlightSearch(key, query);
-                InFlightSearches[key] = flight;
-                flight.Task = Task.Run(() => RunSharedSearchAsync(flight));
-                _ = flight.Task.ContinueWith(static task => { _ = task.Exception; },
-                    CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-            }
-            flight.Waiters++;
-        }
-
-        bool released = false;
-        try
-        {
-            return await flight.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            bool canceledFlight = ReleaseWaiter(flight);
-            released = true;
-            if (canceledFlight)
-            {
-                try { await flight.Task.ConfigureAwait(false); } catch { }
-            }
-            throw new OperationCanceledException(ct);
-        }
-        finally
-        {
-            if (!released)
-                ReleaseWaiter(flight);
-        }
+        var result = await Searches.ResolveAsync(ContextKeyOf(film, query), ct,
+            token => Task.Run(() => SearchEngineAsync(query, token), token),
+            ttl: (long?)SearchCacheTtl?.TotalMilliseconds, capacity: SearchCacheCapacity).ConfigureAwait(false);
+        return result.Choices;
     }
 
-    private static async Task<IReadOnlyList<TorrentChoice>> RunSharedSearchAsync(InFlightSearch flight)
+    private static async Task<SearchResult> SearchEngineAsync(TorrentQuery query, CancellationToken ct)
     {
-        try
-        {
-            flight.Cts.Token.ThrowIfCancellationRequested();
-            byte[] request = flight.Query.BuildSearchRequest(Origin);
-            TorrentEngineProcess engine = TorrentEngineProcess.Start();
-            byte[] line;
-            try
-            {
-                line = await engine.SendAndReceiveLineAsync(request, SearchTimeout, flight.Cts.Token).ConfigureAwait(false);
-            }
-            finally
-            {
-                await engine.DisposeAsync().ConfigureAwait(false);
-            }
-            List<TorrentRow> rows = ParseSearch(line);
-            IReadOnlyList<TorrentChoice> choices = StoreSearchResult(flight.Key, rows);
-            CompleteFlight(flight);
-            return choices;
-        }
-        catch
-        {
-            CompleteFlight(flight);
-            throw;
-        }
-    }
-
-    private static IReadOnlyList<TorrentChoice> StoreSearchResult(string key, List<TorrentRow> rows)
-    {
-        IReadOnlyList<TorrentChoice> choices = BuildChoices(rows).ToArray();
-        lock (CacheGate)
-        {
-            if (choices.Count == 0)
-            {
-                SearchCache.Remove(key);
-                return choices;
-            }
-            long now = Environment.TickCount64;
-            double ttlMs = Math.Clamp(SearchCacheTtl.TotalMilliseconds, 0d, int.MaxValue);
-            PruneExpiredLocked(now, ttlMs);
-            int capacity = Math.Max(0, SearchCacheCapacity);
-            if (!SearchCache.ContainsKey(key) && capacity > 0 && SearchCache.Count >= capacity)
-            {
-                string? oldestKey = null;
-                long oldestUsed = long.MaxValue;
-                foreach (KeyValuePair<string, SearchCacheEntry> pair in SearchCache)
-                {
-                    if (pair.Value.LastUsed < oldestUsed)
-                    {
-                        oldestUsed = pair.Value.LastUsed;
-                        oldestKey = pair.Key;
-                    }
-                }
-                if (oldestKey is not null)
-                    SearchCache.Remove(oldestKey);
-            }
-            if (ttlMs > 0 && capacity > 0)
-            {
-                var map = new Dictionary<string, string>(StringComparer.Ordinal);
-                foreach (TorrentRow row in rows)
-                {
-                    if (row.SelectionJson.Length > 0)
-                        map[row.Id] = row.SelectionJson;
-                }
-                SearchCache[key] = new SearchCacheEntry
-                {
-                    Choices = choices,
-                    Rows = map,
-                    SavedAt = now,
-                    LastUsed = now,
-                };
-            }
-            return choices;
-        }
-    }
-
-    private static bool TryGetCachedLocked(string key, out IReadOnlyList<TorrentChoice> choices)
-    {
-        choices = Array.Empty<TorrentChoice>();
-        if (!SearchCache.TryGetValue(key, out SearchCacheEntry? entry))
-            return false;
-        double ttlMs = Math.Clamp(SearchCacheTtl.TotalMilliseconds, 0d, int.MaxValue);
-        long now = Environment.TickCount64;
-        long age = now - entry.SavedAt;
-        if (ttlMs > 0 && age >= 0 && age < ttlMs)
-        {
-            entry.LastUsed = now;
-            choices = entry.Choices;
-            return true;
-        }
-        SearchCache.Remove(key);
-        return false;
-    }
-
-    private static void PruneExpiredLocked(long now, double ttlMs)
-    {
-        if (SearchCache.Count == 0)
-            return;
-        List<string>? expired = null;
-        foreach (KeyValuePair<string, SearchCacheEntry> pair in SearchCache)
-        {
-            long age = now - pair.Value.SavedAt;
-            if (ttlMs <= 0 || age < 0 || age >= ttlMs)
-                (expired ??= new List<string>()).Add(pair.Key);
-        }
-        if (expired is not null)
-        {
-            foreach (string key in expired)
-                SearchCache.Remove(key);
-        }
-    }
-
-    private static void CompleteFlight(InFlightSearch flight)
-    {
-        lock (CacheGate)
-        {
-            if (!flight.Completed)
-            {
-                flight.Completed = true;
-                try { flight.Cts.Dispose(); } catch { }
-            }
-            if (InFlightSearches.TryGetValue(flight.Key, out InFlightSearch? current) && ReferenceEquals(current, flight))
-                InFlightSearches.Remove(flight.Key);
-        }
-    }
-
-    private static bool ReleaseWaiter(InFlightSearch flight)
-    {
-        lock (CacheGate)
-        {
-            if (flight.Waiters > 0)
-                flight.Waiters--;
-            if (flight.Waiters == 0 && !flight.Completed)
-            {
-                try { flight.Cts.Cancel(); } catch { }
-                return true;
-            }
-            return false;
-        }
+        byte[] request = query.BuildSearchRequest(Origin);
+        byte[] line;
+        await using (var engine = TorrentEngineProcess.Start())
+            line = await engine.SendAndReceiveLineAsync(request, SearchTimeout, ct).ConfigureAwait(false);
+        var rows = ParseSearch(line);
+        var selections = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+            if (row.SelectionJson.Length > 0) selections[row.Id] = row.SelectionJson;
+        return new SearchResult(BuildChoices(rows).ToArray(), selections);
     }
 
     /// <summary>Открывает выбранную раздачу и поднимает локальный HTTP-мост для LibVLC.</summary>
@@ -747,24 +551,8 @@ public static class TorrentService
         return hasName;
     }
 
-    private static string FindSelection(string context, string id)
-    {
-        lock (CacheGate)
-        {
-            if (!SearchCache.TryGetValue(context, out SearchCacheEntry? entry))
-                return "";
-            double ttlMs = Math.Clamp(SearchCacheTtl.TotalMilliseconds, 0d, int.MaxValue);
-            long now = Environment.TickCount64;
-            long age = now - entry.SavedAt;
-            if (ttlMs <= 0 || age < 0 || age >= ttlMs)
-            {
-                SearchCache.Remove(context);
-                return "";
-            }
-            entry.LastUsed = now;
-            return entry.Rows.TryGetValue(id, out string? json) ? json : "";
-        }
-    }
+    private static string FindSelection(string context, string id) =>
+        Searches.Cached(context)?.Rows.GetValueOrDefault(id) ?? "";
 
     private static TorrentChoice BuildChoice(TorrentRow row, string studio)
     {

@@ -155,7 +155,7 @@ struct Lookup: Encodable {
 
 // One low-priority worker. Never open a torrent session or start a player here.
 @MainActor enum SourcePreview {
-    private static var anime = [String:(Date,[Stream])]()
+    private static let anime = RequestScope()
     private static var worker:Task<Void,Never>?
 
     static func stop() { worker?.cancel(); worker=nil }
@@ -180,8 +180,11 @@ struct Lookup: Encodable {
                     }
                     guard !Task.isCancelled else {return}
                     if !collector.rows.isEmpty {
-                        if anime.count>=12,let oldest=anime.min(by:{$0.value.0<$1.value.0})?.key {anime[oldest]=nil}
-                        anime[mark.id]=(Date(),collector.rows)
+                        if let bytes = try? JSONEncoder().encode(collector.rows) {
+                            anime.call("put",mark.id,["kind":"preview",
+                                "providers":Array(Set(collector.rows.map(\.provider))),
+                                "payload":String(decoding:bytes,as:UTF8.self)])
+                        }
                     }
                 }
             }
@@ -194,12 +197,7 @@ struct Lookup: Encodable {
     }
 
     static func take(_ mark:Mark)->[Stream]? {
-        guard let (time,rows)=anime[mark.id] else {return nil}
-        let elapsed=Date().timeIntervalSince(time)
-        for provider in Set(rows.map(\.provider)) {
-            let rule=PlaybackCore.call("provider.policy",["provider":provider])
-            guard let ttl=rule["ttl"] as? Int,elapsed>=0,elapsed<Double(ttl) else {return nil}
-        }
-        return rows
+        guard let payload = anime.call("get",mark.id)["payload"] as? String else {return nil}
+        return try? JSONDecoder().decode([Stream].self,from:Data(payload.utf8))
     }
 }
