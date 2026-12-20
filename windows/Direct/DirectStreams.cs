@@ -18,7 +18,7 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
         if (mobile != null) jobs.Add(ResolveMobileAsync());
         var results = await Task.WhenAll(jobs).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        var rows = results.SelectMany(r => r.Rows).OrderBy(o => o.Source?.RuntimeRank ?? 0).ThenByDescending(o => o.Height)
+        var rows = results.SelectMany(r => r.Rows).OrderBy(o => o.RuntimeRank).ThenByDescending(o => o.Height)
             .DistinctBy(o => o.Url, StringComparer.Ordinal)
             // The studio and the general RUTUBE index can return the same publication with different signed URLs.
             .DistinctBy(o => o.Source is { Provider: "Мосфильм" or "RUTUBE" } s ? ("RUTUBE", s.Key, o.Height)

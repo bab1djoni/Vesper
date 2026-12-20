@@ -19,7 +19,8 @@ internal sealed record WatchSource(string Tab, string? Provider = null, string? 
     {
         if (Track is null || Provider is null) return row;
         var restored = row with { Track = Track };
-        return From(restored) == this ? restored : row;
+        var expected = string.IsNullOrEmpty(Key) ? this : this with { Height = row.Height };
+        return From(restored) == expected ? restored : row;
     }
 
     internal StreamOption? Match(IEnumerable<StreamOption> rows)
@@ -465,6 +466,9 @@ internal static class StateStore
             UpdatedUtc = entry.UpdatedUtc,
         };
     }
+
+    internal static ProgressEntry? ContinueProgress(string id) =>
+        History(watching: true).FirstOrDefault(p => p.Film?.Id == id);
 
     public static ProgressEntry[] History(bool watching = false)
     {
