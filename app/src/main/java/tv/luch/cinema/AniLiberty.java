@@ -4,7 +4,6 @@ import org.json.*;
 import java.util.*;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.net.URI;
 import static tv.luch.cinema.AnimeCatalog.*;
 
 /** Resolve a public, available AniLiberty episode on demand. No playback URLs on disk. */
@@ -24,14 +23,7 @@ final class AniLiberty {
         return items.isEmpty()?null:items.get(0);
     }
     static boolean video(String url){
-        if(url.length()>4096)return false;
-        try{
-            URI u=new URI(url);
-            String host=u.getHost();
-            return "https".equals(u.getScheme())&&host!=null&&u.getRawUserInfo()==null&&u.getPort()==-1&&
-                host.matches("(?:[a-zA-Z0-9-]+\\.)*(?:libria\\.fun|aniliberty\\.top|anilibria\\.top)")&&
-                u.getRawFragment()==null&&u.getPath().endsWith(".m3u8")&&!u.getPath().contains("..");
-        }catch(Exception e){return false;}
+        return PlaybackCore.call("provider.url","provider","aniliberty","url",url).optBoolean("allowed");
     }
     private static List<Source> streams(JSONObject reply)throws IOException{
         JSONArray rows=reply.optJSONArray("streams");
@@ -56,12 +48,13 @@ final class AniLiberty {
             .put("season",q.season).put("episode",q.episode).put("shiki",q.shiki).put("liberty",q.liberty);
         // A catalog refresh can correct the provider ID for the same card.
         String key=query.toString();
+        JSONObject policy=PlaybackCore.call("provider.policy","provider","aniliberty");
         Cached cache=last;
-        if(cache!=null&&cache.key.equals(key)&&System.nanoTime()-cache.time<120_000_000_000L)return cache.options;
+        if(cache!=null&&cache.key.equals(key)&&System.nanoTime()-cache.time<policy.getLong("ttl")*1_000_000_000L)return cache.options;
         JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
         EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(launcher);
         try{
-            List<Source> options=streams(channel.start(request,14000));
+            List<Source> options=streams(channel.start(request,policy.getInt("seconds")*1000));
             if(!options.isEmpty())last=new Cached(key,options);
             return options;
         }finally{channel.stop();}

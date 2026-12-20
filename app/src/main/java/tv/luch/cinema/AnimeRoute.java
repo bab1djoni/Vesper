@@ -17,11 +17,15 @@ enum AnimeRoute {
         for(AnimeRoute item:values())if(item.route.equals(value))return item;
         return null;
     }
+    org.json.JSONObject policy(boolean series,int season,int declared,int status){
+        return PlaybackCore.call("provider.policy","provider",name().toLowerCase(Locale.ROOT),
+            "series",series,"season",season,"declared",declared,"status",status,"tv",true);
+    }
     boolean available(Film film){
-        return AnimeCatalog.owns(film)&&(film.series||this==ANILIBERTY||this==ANIMEVOST||this==ANIDUB);
+        return AnimeCatalog.owns(film)&&policy(film.series,0,0,0).optBoolean("allowed");
     }
     boolean progressive(){return this==ANIMEVOST;}
-    boolean fallbackOn(int httpCode){return this==ANIMEVOST&&(httpCode==404||httpCode==410);}
+    boolean fallbackOn(int httpCode){return policy(false,0,0,httpCode).optBoolean("fallback");}
     /** Exclude one failed link from a single release without touching cache or preference. */
     static List<Source> withoutFailed(List<Source> options,String failedUri){
         if(options==null||options.isEmpty())return Collections.emptyList();

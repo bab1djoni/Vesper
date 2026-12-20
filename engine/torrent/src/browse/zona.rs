@@ -50,7 +50,23 @@ pub(super) fn handle(op: &str, request: &Value) -> Result<Value, ()> {
     let root = doc.root_element();
     match op {
         "zona.list" => listing(root, html, request, profile),
-        "zona.detail" => Ok(detail(root, request, profile)),
+        "zona.detail" => {
+            let mut row = detail(root, request, profile);
+            if profile == Profile::Tv {
+                row["stills"] = json!(frames(root, true));
+                if let Some(embed) = root
+                    .select(css!("link[itemprop=embedUrl][href]"))
+                    .next()
+                    .and_then(|e| e.attr("href"))
+                    .filter(|v| !v.is_empty())
+                    .and_then(|href| Url::parse(request["web"].as_str()?).ok()?.join(href).ok())
+                    .filter(|url| url.scheme() == "https" && url.as_str().len() <= 2048)
+                {
+                    row["embed"] = json!(embed.as_str());
+                }
+            }
+            Ok(row)
+        }
         "zona.seasons" | "zona.episodes" => guide::parse(op, root, request, profile),
         _ => Err(()),
     }
@@ -415,6 +431,41 @@ fn minutes(raw: &str) -> u32 {
     } else {
         value
     }
+}
+
+pub(super) fn frames(doc: ElementRef<'_>, series: bool) -> Vec<String> {
+    let mut items = vec![];
+    if let Some(id) = doc
+        .select(&Selector::parse(".entity-player:not(.promo)[data-id]").unwrap())
+        .filter_map(|node| node.attr("data-id")?.parse::<u64>().ok())
+        .find(|n| (1000..=9999999999).contains(n))
+    {
+        for i in 1..=8 {
+            items.push(format!(
+                "https://img-vibio.imgzona.video/{}/{id}/frame{i:05}.jpg",
+                id / 1000
+            ))
+        }
+    }
+    if series {
+        static IMG: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r#"url\(\s*["']?(https://(?:img-vibio\.imgzona\.video|img[1-4]\.zonapic\.com)/([0-9]+)/([0-9]+)/bigthumb0\.jpg)["']?\s*\)"#).unwrap()
+        });
+        for node in doc.select(&Selector::parse(".entity-episode-img[style]").unwrap()) {
+            for c in IMG.captures_iter(node.attr("style").unwrap_or_default()) {
+                if c[3]
+                    .parse::<u64>()
+                    .is_ok_and(|id| id >= 1000 && (id / 1000).to_string() == c[2])
+                {
+                    items.push(c[1].into())
+                }
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    items.retain(|url| seen.insert(url.clone()));
+    items.truncate(12);
+    items
 }
 
 fn detail(root: ElementRef<'_>, request: &Value, profile: Profile) -> Value {

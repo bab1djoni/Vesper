@@ -3,7 +3,10 @@
 mod catalog;
 mod downloads;
 mod library;
+mod provider_policy;
+mod provider_url;
 mod publications;
+mod rewind;
 mod selection;
 mod transport;
 
@@ -50,11 +53,20 @@ fn decide(bytes: &[u8]) -> Option<CString> {
             }
             _ => None,
         },
+        "provider" if input["op"] == "provider.url" => Some(serde_json::json!({"allowed":
+            provider_url::allowed(input["provider"].as_str()?,input["url"].as_str().unwrap_or_default(),input["master"].as_str().unwrap_or_default())})),
+        "provider" if input["op"] == "provider.catalog" => Some(provider_policy::catalog()),
+        "provider" if input["op"] == "provider.policy" => Some(provider_policy::policy(&input)),
+        "provider" if input["op"] == "provider.rank" => Some(
+            serde_json::json!({"rank":publications::rank(input["minutes"].as_i64()?.try_into().ok()?,input["seconds"].as_i64()?.try_into().ok()?)}),
+        ),
         "provider" if input["op"] == "provider.order" => {
             use serde::Deserialize;
             let rows = Vec::<publications::Resolved>::deserialize(&input["rows"]).ok()?;
             let minutes = input["minutes"].as_i64()?.try_into().ok()?;
-            Some(serde_json::json!({"indices":publications::order(&rows,minutes)}))
+            Some(
+                serde_json::json!({"indices":publications::order(&rows,minutes,input["tv"]==true)}),
+            )
         }
         "provider" if input["op"] == "provider.plan" => {
             use serde::Deserialize;

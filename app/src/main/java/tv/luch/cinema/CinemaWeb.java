@@ -1,7 +1,5 @@
 package tv.luch.cinema;
 
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.*;
 import org.json.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -156,10 +154,8 @@ final class CinemaWeb {
     static Film parseDetail(Film f,String html)throws Exception{
         JSONObject detail=CatalogCore.call("zona.detail",page(html).put("web",f.web).put("series",f.series));
         JSONObject obj=new JSONObject(f.json);
-        // Keep gallery and playback-specific links in the native client.
-        Document doc=Jsoup.parse(html,f.web);
-        obj.put("stills",StillGallery.cinema(doc));
-        String embed=doc.select("link[itemprop=embedUrl]").attr("abs:href");
+        obj.put("stills",detail.getJSONArray("stills"));
+        String embed=detail.optString("embed");
         if(allowed(embed))obj.put("embed",embed);
         String photo=detail.getString("backdrop");
         if(photo.startsWith("https://"))obj.put("bg",photo);

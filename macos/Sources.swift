@@ -71,6 +71,7 @@ struct Lookup: Encodable {
     var selected:Stream?
     var download=false
     var release:Data?
+    var latest=Calendar.current.component(.year,from:Date())+2
     struct Result:Decodable {
         var items:[FilmInfo]?
         var hasMore:Bool?
@@ -80,7 +81,6 @@ struct Lookup: Encodable {
         var path:String?
         var error:String?
     }
-    // Keep the engine command independent of the catalog helper's wire format.
     private func providerCommand() throws -> Data? {
         let request:[String:Any]
         if op=="prepare" {
@@ -117,11 +117,11 @@ struct Lookup: Encodable {
             if let selected {
                 guard rows.count==1,row.provider=="anidub",row.master==selected.master,
                       row.voice==selected.voice,row.height==selected.height,let master=row.master,
-                      master.range(of:#"^/s[0-9]{1,3}/[a-f0-9]{32}$"#,options:.regularExpression) != nil,
-                      row.url.range(of:"^https://cdn[0-9]+\\.anivids\\.link/vod[0-9]+\(master)/[a-z0-9]+\\.mp4/chunk\\.m3u8(?:\\?[^\\s#\\\\]*)?$",options:.regularExpression) != nil else {return nil}
+                      PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url,"master":master])["allowed"] as? Bool == true else {return nil}
                 return Stream(provider:row.provider,voice:row.voice,key:selected.key,height:row.height,url:url,master:master)
             }
-            guard let provider=names[row.provider],let key=row.key,!key.isEmpty else {return nil}
+            guard let provider=names[row.provider],let key=row.key,!key.isEmpty,
+                  PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url])["allowed"] as? Bool == true else {return nil}
             var note:String?
             if let film,row.rank==2,let seconds=row.seconds {
                 let minutes=(seconds+30)/60
@@ -139,8 +139,9 @@ struct Lookup: Encodable {
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         try FileManager.default.createDirectory(at:cache,withIntermediateDirectories:true)
         let command=try providerCommand()
-        guard let helper = Bundle.main.url(forAuxiliaryExecutable:command==nil ? "vesper-sources":"vesper-engine") else { throw URLError(.fileDoesNotExist) }
+        guard let helper = Bundle.main.url(forAuxiliaryExecutable:"vesper-engine") else { throw URLError(.fileDoesNotExist) }
         p.executableURL = helper
+        if command==nil {p.arguments=["desktop-v1"]}
         p.standardInput=input
         p.standardOutput=output
         p.standardError=FileHandle.nullDevice
@@ -168,7 +169,7 @@ struct Lookup: Encodable {
                 await update?(result)
             }
             try Task.checkCancellation()
-            guard let last else {throw URLError(.cannotParseResponse)}
+            guard let last,last.preview != true else {throw URLError(.cannotParseResponse)}
             return last
         } onCancel: {if p.isRunning {p.terminate()} }
     }
@@ -215,7 +216,12 @@ struct Lookup: Encodable {
     }
 
     static func take(_ mark:Mark)->[Stream]? {
-        guard let (time,rows)=anime[mark.id],Date().timeIntervalSince(time)<120 else {return nil}
+        guard let (time,rows)=anime[mark.id] else {return nil}
+        let elapsed=Date().timeIntervalSince(time)
+        for provider in Set(rows.map(\.provider)) {
+            let rule=PlaybackCore.call("provider.policy",["provider":provider])
+            guard let ttl=rule["ttl"] as? Int,elapsed>=0,elapsed<Double(ttl) else {return nil}
+        }
         return rows
     }
 }

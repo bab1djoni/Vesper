@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="Program.cs" />
+    <Compile Include="CatalogFixtures.cs" />
     <Compile Include="../../windows/CatalogPager.cs" Link="CatalogPager.cs" />
     <Compile Include="../../windows/Models.cs" Link="Models.cs" />
     <Compile Include="../../windows/Catalog/*.cs" Link="Catalog/%(Filename)%(Extension)" />

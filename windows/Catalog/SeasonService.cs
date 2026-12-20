@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Vesper;
 
@@ -14,10 +12,6 @@ internal static class SeasonService
     private const int MaxSeasons = 999;
     private const int CacheLimit = 256;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
-
-    private static readonly Regex FilmPathRx = new(
-        @"\A/tvseries/[a-z0-9][a-z0-9-]{0,110}\z",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly ConcurrentDictionary<string, CacheEntry> Cache = new(StringComparer.Ordinal);
 
@@ -35,25 +29,17 @@ internal static class SeasonService
         if (season is < 1 or > MaxSeasons) return Array.Empty<int>();
         try
         {
-            string path = await ResolvePathAsync(film, ct).ConfigureAwait(false);
-            if (path.Length == 0) return Array.Empty<int>();
+            if (film == null || !film.Series || film.Anime) return Array.Empty<int>();
             string kind = season.HasValue ? "episodes" : "seasons";
-            string suffix = season.HasValue ? "/season-" + season.Value.ToString(CultureInfo.InvariantCulture) : "";
-            string key = kind + ":" + path + suffix;
+            string key = JsonSerializer.Serialize(new { film.Id, film.Title, film.Year, season });
             if (TryCache(key, out IReadOnlyList<int> cached)) return cached;
-
-            string html = await CatalogHttp.GetAsync(
-                ZonaCatalog.Base + path + suffix, CatalogFetchKind.Detail, ct).ConfigureAwait(false);
-            JsonElement result = await CatalogCore.CallAsync("zona." + kind, w =>
-            {
-                w.WriteString("html", html);
-                w.WriteString("path", path);
-                if (season.HasValue) w.WriteNumber("season", season.Value);
-            }, ct).ConfigureAwait(false);
+            using var session = CatalogCore.BeginPage();
+            JsonElement result = await DesktopEngine.RunAsync(new { op = "guide", transport = "client", film, season }, ct)
+                .ConfigureAwait(false);
             int[] numbers = result.GetProperty(kind).EnumerateArray()
                 .Select(row => season.HasValue ? row.GetProperty("number").GetInt32() : row.GetInt32()).ToArray();
             IReadOnlyList<int> values = Array.AsReadOnly(numbers);
-            Remember(key, values);
+            if (!CatalogCore.UsedStale) Remember(key, values);
             return values;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -64,25 +50,6 @@ internal static class SeasonService
         {
             return Array.Empty<int>();
         }
-    }
-
-    private static async Task<string> ResolvePathAsync(Film film, CancellationToken ct)
-    {
-        if (film is null || !film.Series || film.Anime || string.IsNullOrEmpty(film.Id)) return string.Empty;
-        if (film.Id.StartsWith("zona/", StringComparison.Ordinal))
-        {
-            string path = "/" + film.Id.Substring("zona/".Length);
-            return FilmPathRx.IsMatch(path) ? path : string.Empty;
-        }
-        if (!film.Id.StartsWith("num-tv-", StringComparison.Ordinal)) return string.Empty;
-        if (string.IsNullOrWhiteSpace(film.Title) || film.Year < 1900 || film.Year > 2100) return string.Empty;
-        string normalized = CatalogText.Normalized(film.Title);
-        if (normalized.Length == 0) return string.Empty;
-
-        (ZonaCard? card, bool ok) = await ZonaCatalog
-            .ExactMatchAsync(film.Title, film.Year, series: true, unique: true, ct)
-            .ConfigureAwait(false);
-        return ok && card != null && FilmPathRx.IsMatch(card.Path) ? card.Path : string.Empty;
     }
 
     private static bool TryCache(string key, out IReadOnlyList<int> values)

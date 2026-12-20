@@ -21,6 +21,7 @@
     <Compile Include="..\..\windows\Downloads\DownloadSources.cs" Link="Downloads\DownloadSources.cs" />
     <Compile Include="..\..\windows\Downloads\DownloadFiles.cs" Link="Downloads\DownloadFiles.cs" />
     <Compile Include="..\..\windows\Downloads\DownloadItem.cs" Link="Downloads\DownloadItem.cs" />
+    <Compile Include="..\..\windows\Downloads\SegmentedSpace.cs" Link="Downloads\SegmentedSpace.cs" />
     <Compile Include="..\..\windows\Downloads\DownloadTransfer.cs" Link="Downloads\DownloadTransfer.cs" />
     <Compile Include="..\..\windows\Downloads\DownloadManager.cs" Link="Downloads\DownloadManager.cs" />
   </ItemGroup>

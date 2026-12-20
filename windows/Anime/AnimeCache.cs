@@ -1,12 +1,11 @@
 namespace Vesper;
 
-/// <summary>Small bounded in-memory cache with a two-minute TTL, similar to the Android resolvers.</summary>
+/// <summary>Bounded in-memory cache. Each provider supplies its own link lifetime.</summary>
 internal sealed class AnimeCache
 {
-    private const long TtlMilliseconds = 120_000;
     private const int Capacity = 64;
 
-    private sealed record Entry(IReadOnlyList<StreamOption> Options, long Time);
+    private sealed record Entry(IReadOnlyList<StreamOption> Options, long Time, long Ttl);
 
     private readonly object sync = new();
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
@@ -19,7 +18,7 @@ internal sealed class AnimeCache
             {
                 long now = Environment.TickCount64;
                 long age = now - entry.Time;
-                if (age >= 0 && age < TtlMilliseconds)
+                if (age >= 0 && age < entry.Ttl)
                 {
                     options = entry.Options;
                     return true;
@@ -41,7 +40,7 @@ internal sealed class AnimeCache
             foreach (KeyValuePair<string, Entry> pair in entries)
             {
                 long age = now - pair.Value.Time;
-                if (age < 0 || age >= TtlMilliseconds)
+                if (age < 0 || age >= pair.Value.Ttl)
                     (expired ??= new List<string>()).Add(pair.Key);
             }
             if (expired != null)
@@ -61,7 +60,10 @@ internal sealed class AnimeCache
                 }
                 if (oldestKey != null) entries.Remove(oldestKey);
             }
-            entries[key] = new Entry(options, now);
+            entries[key] = new Entry(options, now, PlaybackCore.Call(new
+            {
+                op = "provider.policy", provider = options[0].AnimeProvider ?? "aniliberty"
+            }).GetProperty("ttl").GetInt64() * 1000);
         }
     }
 

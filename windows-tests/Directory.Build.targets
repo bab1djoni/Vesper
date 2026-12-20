@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <UsesPlaybackCore Condition="'$(MSBuildProjectName)' == 'CatalogTests' or '$(MSBuildProjectName)' == 'StateTests' or '$(MSBuildProjectName)' == 'TorrentsTests'
+    <UsesPlaybackCore Condition="'$(MSBuildProjectName)' == 'GalleryTests' or '$(MSBuildProjectName)' == 'AnimeTests' or '$(MSBuildProjectName)' == 'CatalogTests' or '$(MSBuildProjectName)' == 'StateTests' or '$(MSBuildProjectName)' == 'TorrentsTests'
         or '$(MSBuildProjectName)' == 'DownloadsTests' or '$(MSBuildProjectName)' == 'SegmentedTests'
         or '$(MSBuildProjectName)' == 'Vesper.CinemaQA'">true</UsesPlaybackCore>
   </PropertyGroup>

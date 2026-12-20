@@ -3,22 +3,20 @@ package tv.luch.cinema;
 import java.util.*;
 
 final class DirectVideo {
+    static final int TTL=PlaybackCore.call("provider.policy").optInt("ttl");
     enum Provider {
         RUTUBE("RUTUBE"), OK("ОК"), MOSFILM("Мосфильм"),
         ARCHIVE("Internet Archive"), COMMONS("Wikimedia Commons"), MOBILE("Каталог");
         final String label;
         Provider(String name){label=name;}
         boolean supports(StreamTarget t){
-            if(t.film.name.trim().isEmpty()||t.film.name.length()>250||AnimeCatalog.owns(t.film))return false;
-            if(t.episode>0)return this==RUTUBE||this==OK||this==MOBILE&&t.film.year>0;
-            return t.film.year>0&&(this!=MOSFILM||t.film.year>=1924&&t.film.name.matches(".*[А-яЁё].*"));
+            return !AnimeCatalog.owns(t.film) && PlaybackCore.call("provider.policy",
+                "provider",name().toLowerCase(Locale.ROOT),"title",t.film.name,"year",t.film.year,
+                "series",t.episode>0,"tv",true).optBoolean("allowed");
         }
     }
     static int runtimeRank(StreamTarget t,int seconds){
-        if(t.episode!=0||t.film.minutes<=0)return 0;
-        if(seconds<=0)return 1;
-        long expected=t.film.minutes*60L;
-        return Math.abs(seconds-expected)>Math.max(900,expected/5)?2:0;
+        return PlaybackCore.call("provider.rank","minutes",t.episode==0?t.film.minutes:0,"seconds",seconds).optInt("rank");
     }
     static final class Option {
         final Provider provider;
@@ -54,15 +52,18 @@ final class DirectVideo {
             return null;
         }
     }
-    static List<Option> merge(Collection<Option> all){
-        List<Option> rows=new ArrayList<>();
-        Set<String> keys=new HashSet<>(),urls=new HashSet<>();
+    static List<Option> merge(List<Option> all,StreamTarget target){
+        var input=new org.json.JSONArray();
+        Map<String,Integer> links=new HashMap<>();
         for(Option item:all){
-            if(!keys.contains(item.identity())&&!urls.contains(item.url)){
-                keys.add(item.identity());urls.add(item.url);rows.add(item);
-            }
+            int link=links.computeIfAbsent(item.url,k->links.size());
+            input.put(PlaybackCore.fields("provider",item.provider.name().toLowerCase(Locale.ROOT),
+                "key",item.key,"height",item.height,"seconds",item.seconds,"link",link));
         }
-        Collections.sort(rows,(a,b)->Integer.compare(b.height,a.height));
+        var indices=PlaybackCore.call("provider.order","rows",input,
+            "minutes",target.episode==0?target.film.minutes:0,"tv",true).optJSONArray("indices");
+        List<Option> rows=new ArrayList<>(indices.length());
+        for(int i=0;i<indices.length();i++)rows.add(all.get(indices.optInt(i)));
         return rows;
     }
 }

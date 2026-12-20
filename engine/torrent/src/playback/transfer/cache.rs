@@ -136,42 +136,12 @@ struct Playlist {
 }
 
 fn rewrite(text: &str, origin: &Url) -> Result<(Vec<u8>, Vec<Url>)> {
-    let mut list = String::new();
-    let mut urls = Vec::new();
-    let mut end = false;
-    for (i, line) in text
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .map(str::trim)
-        .enumerate()
-    {
-        if (i == 0 && line != "#EXTM3U")
-            || line.starts_with("#EXT-X-KEY")
-            || line.starts_with("#EXT-X-BYTERANGE")
-            || line.starts_with("#EXT-X-STREAM-INF")
-            || line.contains("URI=")
-            || line.contains('\r')
-        {
-            return Err("playlist");
-        }
-        if line == "#EXT-X-ENDLIST" {
-            end = true
-        }
-        if line.is_empty() || line.starts_with('#') {
-            list.push_str(line);
-        } else {
-            if urls.len() >= 30000 {
-                return Err("size");
-            }
-            list.push_str(&format!("{}.ts", urls.len()));
-            urls.push(address(Some(origin), line)?);
-        }
-        list.push('\n');
-    }
-    if !end || urls.is_empty() {
-        return Err("playlist");
-    }
-    Ok((list.into_bytes(), urls))
+    let (manifest, refs) = crate::rewind::rewrite(text)?;
+    let urls = refs
+        .into_iter()
+        .map(|line| address(Some(origin), line))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((manifest.into_bytes(), urls))
 }
 
 impl Playlist {

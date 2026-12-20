@@ -26,10 +26,6 @@ internal static class CinemaPlayback
     internal const string PageTimeoutMessage = "Сервер онлайн-просмотра не ответил вовремя. Повторите попытку позже.";
     internal const string PageConnectionMessage = "Не удалось связаться с сервером онлайн-просмотра. Повторите попытку позже.";
 
-    private static readonly Regex ZonaIdPathRx = new(
-        @"\A/(movies|tvseries)/[a-z0-9][a-z0-9-]{0,110}\z",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     private static readonly Regex AllowedAddressRx = new(
         @"\A/movies/[a-z0-9][a-z0-9-]{0,110}\z|\A/tvseries/[a-z0-9][a-z0-9-]{0,110}/season-[1-9][0-9]{0,2}/episode-[1-9][0-9]{0,4}\z",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -783,40 +779,11 @@ internal static class CinemaPlayback
 
     private static async Task<string> ResolvePathAsync(Film film, CancellationToken ct)
     {
-        string id = (film.Id ?? string.Empty).Trim();
-        if (id.StartsWith("zona/", StringComparison.Ordinal))
-        {
-            string path = "/" + id.Substring("zona/".Length);
-            if (!ZonaIdPathRx.IsMatch(path)) return string.Empty;
-            bool isSeries = path.StartsWith("/tvseries/", StringComparison.Ordinal);
-            return isSeries == film.Series ? path : string.Empty;
-        }
-
-        if (film.Year < 1900 || film.Year > 2100 || string.IsNullOrWhiteSpace(film.Title))
-            return string.Empty;
-        string normalized = CatalogText.Normalized(film.Title);
-        if (normalized.Length == 0) return string.Empty;
-
         try
         {
-            (List<ZonaCard> Cards, bool Ok) result = await ZonaCatalog
-                .SearchAsync(film.Title, film.Year, ct)
+            var result = await DesktopEngine.RunAsync(new { op = "path", transport = "client", film, byTitle = true }, ct)
                 .ConfigureAwait(false);
-            if (!result.Ok) return string.Empty;
-
-            string found = string.Empty;
-            foreach (ZonaCard card in result.Cards)
-            {
-                if (card.Series != film.Series || card.Year != film.Year) continue;
-                if (!string.Equals(CatalogText.Normalized(card.Title), normalized, StringComparison.Ordinal)) continue;
-                if (!ZonaIdPathRx.IsMatch(card.Path)) continue;
-                bool isSeries = card.Path.StartsWith("/tvseries/", StringComparison.Ordinal);
-                if (isSeries != film.Series) continue;
-                if (found.Length > 0 && !string.Equals(found, card.Path, StringComparison.Ordinal))
-                    return string.Empty;
-                found = card.Path;
-            }
-            return found;
+            return result.GetProperty("path").GetString() ?? string.Empty;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

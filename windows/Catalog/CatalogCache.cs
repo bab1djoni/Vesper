@@ -8,11 +8,6 @@ namespace Vesper;
 internal static class CatalogCache
 {
     private const int Version = 3;
-#if VESPER_MACOS
-    private const int MaxResultFiles = 40;
-    private const int KeepResultFiles = 25;
-    private static System.Text.Json.Serialization.Metadata.JsonTypeInfo<ResultFile> JsonOptions => Wire.Default.ResultFile;
-#else
     private const int MaxResultFiles = 160;
     private const int KeepResultFiles = 110;
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -22,7 +17,6 @@ internal static class CatalogCache
         WriteIndented = false
     };
 
-#endif
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
     internal sealed class FilmDto

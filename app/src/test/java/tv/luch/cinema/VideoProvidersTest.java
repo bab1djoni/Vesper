@@ -59,8 +59,8 @@ public class VideoProvidersTest {
             String url=switch(route){
                 case SAMEBAND -> "https://sameband.studio/v/anime/a/index.m3u8";
                 case ANIMEVOST -> "https://video.animetop.info/720/245.mp4";
-                case TSM -> "https://nero.studiomir.club/a.m3u8";
-                case ANIMEDIA -> "https://a1.aser.pro/a.m3u8";
+                case TSM -> "https://nero.studiomir.club/animes/vids/encoded/1/2/hls/720/0123456789abcdef0123456789abcdef_720.m3u8";
+                case ANIMEDIA -> "https://a1.aser.pro/content/stream/abc/1_2/hls/720/index.m3u8";
                 case ANIDUB -> DUB;
                 default -> "";
             };
