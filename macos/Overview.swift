@@ -33,12 +33,8 @@ struct Overview:View {
     @State var playback:Playback?
     @State var full=false
     @State var notice=""
-    @State var fetched=Date.distantPast
     @State var preparation:Task<Void,Never>?
-    @State var pending:Stream?
     @State var resolvedEpisode: String?
-    @State var pendingMark=""
-    @State var savePending=false
     @State var scrollRequest=""
     var film:Film {initial.film}
     var mark:Mark {
@@ -66,8 +62,7 @@ struct Overview:View {
     }
     var episodes:[Int] {
         if !detail.episodes.isEmpty {return detail.episodes}
-        if let n=film.info?.episodes,n>0 && n<=99999 && (film.anime || season==1) {return Array(1...n)}
-        return []
+        return film.anime || season==1 ? film.publishedEpisodes : []
     }
     var title:String {mark.resume>0 ? "Продолжить с "+clock(mark.resume) : "Смотреть"}
     var body:some View {
@@ -305,7 +300,6 @@ struct Overview:View {
         guard next != tab else {return}
         preparation?.cancel();notice=""
         waiting=false
-        if !savePending {pending=nil}
         if tab==2 {torrents.cancelPlayback()}
         playback=nil
         full=false
@@ -360,26 +354,25 @@ struct Overview:View {
     }
     func choose(_ row:Stream,save:Bool=false){
         preparation?.cancel()
-        if row.master != nil {
-            let id=mark.id
+        if row.needsPreparation() {
+            let current=mark
             waiting=false
             notice="Подключаемся…"
             preparation=Task {
                 do {
-                    let ready=try await row.prepared(download:save)
-                    guard !Task.isCancelled,mark.id==id else {return}
+                    let ready=try await row.prepared(for:current,download:save)
+                    guard !Task.isCancelled,mark.id==current.id else {return}
                     notice=""
                     if !save {updateStream(ready)}
                     open(ready,save:save)
                 } catch {
-                    guard !Task.isCancelled,mark.id==id else {return}
+                    guard !Task.isCancelled,mark.id==current.id else {return}
                     notice="Эта версия недоступна. Выберите другую."
                 }
             }
             return
         }
         notice=""
-        if Date().timeIntervalSince(fetched)>300 {pending=row;pendingMark=mark.id;savePending=save;refresh+=1;return}
         open(row,save:save)
     }
     func updateStream(_ row:Stream) {
@@ -422,7 +415,11 @@ struct Overview:View {
         if film.serial {detail.episodes=[]}
         defer{ if !Task.isCancelled {loading=false;if waiting && (tab==1 || tab==0 && !search) {quick()}} }
         if film.anime {
-            if film.liberty>0,let d=try? await Catalog.detail(film),!Task.isCancelled {detail=d}
+            if let d=try? await Catalog.detail(film),!Task.isCancelled {detail=d}
+            return
+        }
+        if film.info?.mobile == true {
+            if let d=try? await Catalog.detail(film,season:film.serial ? season:nil),!Task.isCancelled {detail=d}
             return
         }
         var card=film
@@ -448,7 +445,6 @@ struct Overview:View {
         }
         resolvedEpisode = mark.id
         if playback != nil {waiting=false}
-        if pendingMark != mark.id {pending=nil}
         streams=[];sourceSearch = .searching;notice="";height=0;voice="";allVariants=false
         if newEpisode {findTorrents(usePrepared:refresh==0)}
         let current=mark
@@ -468,18 +464,13 @@ struct Overview:View {
         guard !Task.isCancelled, mark.id==current.id else{return}
         sourceSearch = outcome
         if !film.anime && sources.isEmpty {origin=""}
-        if let request=pending {
-            pending=nil
-            if let latest=streams.first(where:{$0.id==request.id}) ?? Stream.resume(request.watchSource,in:streams,complete:false) {choose(latest,save:savePending)}
-            else {notice="Выбранная версия недоступна. Выберите другую."}
-        } else if waiting && tab == 0 {quick()}
+        if waiting && tab == 0 {quick()}
     }
     func append(_ batch:[Stream],_ current:Mark) {
         guard mark.id==current.id && !Task.isCancelled else{return}
         var seen=Set(streams.map(\.id))
         streams+=batch.filter{$0.url.scheme=="https" && seen.insert($0.id).inserted}
         if film.anime {streams.sort{$0.height>$1.height}}
-        fetched=Date()
         if waiting && tab==0 && !rows.isEmpty {quick()}
     }
 }

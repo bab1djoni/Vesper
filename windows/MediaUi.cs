@@ -90,14 +90,7 @@ internal static class PosterImageLoader
     public static bool TryGetHttpUri(string? value, out Uri uri)
     {
         uri = null!;
-        if (string.IsNullOrWhiteSpace(value))
-            return false;
-        var trimmed = value.Trim();
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed))
-            return false;
-        if (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
-            return false;
-        if (string.IsNullOrWhiteSpace(parsed.Host))
+        if (!Uri.TryCreate(PlaybackCore.ArtworkUrl(value), UriKind.Absolute, out var parsed))
             return false;
         uri = parsed;
         return true;

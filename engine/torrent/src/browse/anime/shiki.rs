@@ -270,3 +270,16 @@ pub(super) fn credits(op: &str, body: &Value, request: &Value, tv: bool) -> Resu
     }
     Ok(json!({"confirmed":false}))
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn modern_poster_must_belong_to_title() {
+        let path = "/uploads/poster/animes/64459/main_alt-5e0687e9cc73c52696a235efdb7cb75e.jpeg";
+        assert_eq!(
+            super::poster(64459, path),
+            format!("https://shikimori.io{path}")
+        );
+        assert!(super::poster(64458, path).is_empty());
+    }
+}

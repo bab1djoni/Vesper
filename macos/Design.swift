@@ -79,8 +79,14 @@ enum Pictures {
         }
     }
     fileprivate static func decode(_ url:URL,limit:Int,key:String) async throws -> CGImage? {
-        guard Catalog.allowsArtwork(url) else { return nil }
-        let (data, response) = try await session.data(from:url)
+        guard let target = Catalog.artworkURL(url) else { return nil }
+        let data: Data, response: URLResponse
+        if target != url, let cached = session.configuration.urlCache?.cachedResponse(for: URLRequest(url:url)),
+           (cached.response as? HTTPURLResponse)?.statusCode == 200 {
+            (data, response) = (cached.data, cached.response)
+        } else {
+            (data, response) = try await session.data(from:target)
+        }
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 10<<20,
               let source = CGImageSourceCreateWithData(data as CFData, nil),

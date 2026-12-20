@@ -2,7 +2,12 @@ using System.Text.Json;
 
 namespace Vesper;
 
-internal sealed record CatalogPage(IReadOnlyList<Film> Items, bool HasMore);
+internal sealed record CatalogPage(IReadOnlyList<Film> Items, bool HasMore)
+{
+    // Previously saved pages have no source status. Rust only stores complete pages.
+    public bool AllOk { get; init; } = true;
+    public bool Cacheable { get; init; } = true;
+}
 
 public static class CatalogService
 {

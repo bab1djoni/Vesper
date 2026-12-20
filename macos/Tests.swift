@@ -22,6 +22,15 @@ extension Catalog {
 
 @main struct Checks {
     static func main() async throws {
+        let now=Date(timeIntervalSinceReferenceDate:1000)
+        for (provider,ttl) in [("animedia",45.0),("aniliberty",120.0),("RUTUBE",300.0)] {
+            let row=Stream(provider:provider,voice:"voice",key:"test",height:720,
+                           url:URL(string:"https://example.org/media")!).dated(at:now)
+            let preview=try JSONDecoder().decode(Stream.self,from:JSONEncoder().encode(row))
+            let restored=preview.dated(at:now.addingTimeInterval(30))
+            precondition(!restored.needsPreparation(at:now.addingTimeInterval(ttl-1)))
+            precondition(restored.needsPreparation(at:now.addingTimeInterval(ttl)))
+        }
         let cache=ReleaseDocument()
         actor Requests {
             var count=0
@@ -91,11 +100,16 @@ extension Catalog {
         precondition(Catalog.trusted("https://aniliberty.top.example.org", ["aniliberty.top"]) == nil)
         precondition(Catalog.trusted("http://aniliberty.top", ["aniliberty.top"]) == nil)
         precondition(Catalog.trusted("https://img1.zonapic.com/p.jpg", ["zonapic.com"]) != nil)
-        precondition(Catalog.allowsArtwork(URL(string:"https://pic.rtbcdn.ru/video/preview.jpg")!))
+        precondition(Catalog.artworkURL(URL(string:"https://api.anilibria.app/storage/releases/posters/7/test.jpg")!) != nil)
+        precondition(Catalog.artworkURL(URL(string:"https://api.anilibria.app.example.org/storage/releases/posters/7/test.jpg")!) == nil)
+        precondition(Catalog.artworkURL(URL(string:"https://api.anilibria.app/api/v1/anime/releases/7")!) == nil)
+        precondition(Catalog.artworkURL(URL(string:"https://pic.rtbcdn.ru/video/preview.jpg")!) != nil)
         for bad in ["http://pic.rtbcdn.ru/p", "https://pic.rtbcdn.ru.example.org/p",
                     "https://pic.rtbcdn.ru:8080/p", "https://user@pic.rtbcdn.ru/p", "https://pic.rtbcdn.ru/p#x"] {
-            precondition(!Catalog.allowsArtwork(URL(string:bad)!))
+            precondition(Catalog.artworkURL(URL(string:bad)!) == nil)
         }
+        let oldPoster = URL(string:"https://aniliberty.top/storage/releases/posters/7/test.jpg")!
+        precondition(Catalog.artworkURL(oldPoster)?.absoluteString == "https://api.anilibria.app/storage/releases/posters/7/test.jpg")
         let same = Film(id:"num-tv-2",title:"ТЕСТ я",year:series.year,poster:nil,info:series.record)
         var seen=Set<String>()
         precondition(Film.newCards([series,same],seen:&seen)==[series])
@@ -104,6 +118,9 @@ extension Catalog {
         let joined=Film(id:"b",title:"АБ",year:2024,poster:nil)
         precondition(Film.newCards([movie,spaced,joined],seen:&seen)==[movie,spaced,joined])
         precondition(series.record.card.id == series.id)
+        let backup=FilmInfo(id:"anime-9101",title:"Тест",original:"",poster:"",backdrop:"",overview:"Описание",series:true,anime:true,year:2024,episodes:2,season:1,liberty:0,shiki:9101,minutes:0,rating:0,genres:[],countries:[])
+        let fallback=try await Catalog.detail(backup.card)
+        precondition(fallback.episodes == [1,2] && fallback.summary=="Описание")
         let anime = Film(id:"/anime/77",title:"Сериал",year:2026,poster:nil)
         precondition(anime.record.card.liberty == 77 && anime.record.card.multiple)
         let episodes: [[String:Any]] = [
@@ -136,16 +153,19 @@ extension Catalog {
                             query:section == "search" ? "Москва" : "", refresh:true).run()
                         let films = (page.items ?? []).map(\.card)
                         guard !films.isEmpty else { throw URLError(.zeroByteResource) }
-                        guard var card = films.first(where: { $0.valid || $0.anime || $0.id.hasPrefix("num-") }) else {
+                        guard var card = films.first(where: { $0.valid || $0.anime || $0.info?.mobile == true || $0.id.hasPrefix("num-") }) else {
                             return ("\(section) \(films.count), no catalog detail", section == "search")
                         }
-                        if !card.valid, !card.anime {
+                        if !card.valid, !card.anime, card.info?.mobile != true {
                             guard let path = try await Lookup(op:"path",film:card.record).run().path else {
                                 throw URLError(.cannotParseResponse)
                             }
                             card = Film(id:path,title:card.title,year:card.year,poster:card.poster)
                         }
                         let detail = try await Catalog.detail(card)
+                        if card.info?.mobile == true, card.serial && (detail.seasons.isEmpty || detail.episodes.isEmpty) {
+                            throw URLError(.cannotParseResponse)
+                        }
                         return ("\(section) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)", true)
                     } catch {
                         return ("\(section) failed \(error)", false)
