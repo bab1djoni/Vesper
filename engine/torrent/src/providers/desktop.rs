@@ -4,16 +4,17 @@ use super::{direct, http, ok, planning, Error, Http, Query, Stream};
 use std::{collections::HashMap, time::Duration};
 
 fn allowed(row: &Stream) -> bool {
-    if row.url.len() > 4096 || !http::https(&row.url) || !(1..=4320).contains(&row.height) {
+    if !crate::provider_url::allowed(&row.provider, &row.url, "")
+        || row.url.len() > 4096
+        || !http::https(&row.url)
+        || !(1..=4320).contains(&row.height)
+    {
         return false;
     }
     if row.provider == "ok" {
         return ok::is_file(&row.url);
     }
     let Ok(url) = url::Url::parse(&row.url) else {
-        return false;
-    };
-    let Some(host) = url.domain() else {
         return false;
     };
     let path = percent_encoding::percent_decode_str(url.path())
@@ -39,18 +40,9 @@ fn allowed(row: &Stream) -> bool {
         return false;
     }
     match row.provider.as_str() {
-        "rutube" | "mosfilm" => {
-            url.path().to_ascii_lowercase().ends_with(".m3u8")
-                && ["rutube.ru", "rtbcdn.ru"].iter().any(|base| {
-                    host == *base || host.strip_suffix(base).is_some_and(|s| s.ends_with('.'))
-                })
-        }
-        "archive" => host.ends_with(".archive.org") && path.ends_with(".mp4"),
-        "commons" => {
-            host == "upload.wikimedia.org"
-                && url.path().starts_with("/wikipedia/commons/")
-                && path.ends_with(".webm")
-        }
+        "rutube" | "mosfilm" => url.path().to_ascii_lowercase().ends_with(".m3u8"),
+        "archive" => path.ends_with(".mp4"),
+        "commons" => url.path().starts_with("/wikipedia/commons/") && path.ends_with(".webm"),
         _ => false,
     }
 }
@@ -86,31 +78,26 @@ fn merge(
             }
         })
         .collect();
-    Ok(planning::order(&choices, minutes)
+    Ok(planning::order(&choices, minutes, false)
         .into_iter()
         .map(|i| rows[i].clone())
         .collect())
 }
 
 pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error> {
-    let mut sources = vec![("rutube", 18), ("ok", 10)];
-    if !q.series() && q.year > 0 {
-        if q.year >= 1924 && q.title.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё')) {
-            sources.push(("mosfilm", 15));
-        }
-        sources.extend([("archive", 12), ("commons", 10)]);
-    }
-    if q.year > 0 {
-        sources.push(("mobile", 5));
-    }
-    let results =
-        futures_util::future::join_all(sources.into_iter().map(|(name, seconds)| async move {
-            let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
-                .await
-                .unwrap_or(Err(Error::Network));
-            (name, result)
-        }))
-        .await;
+    let sources = crate::provider_policy::DIRECT
+        .iter()
+        .copied()
+        .filter(|(name, _)| {
+            crate::provider_policy::supports(name, &q.title, q.year, q.series(), false)
+        });
+    let results = futures_util::future::join_all(sources.map(|(name, seconds)| async move {
+        let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
+            .await
+            .unwrap_or(Err(Error::Network));
+        (name, result)
+    }))
+    .await;
     merge(results, if q.series() { 0 } else { q.minutes })
 }
 

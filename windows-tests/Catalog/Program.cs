@@ -46,13 +46,6 @@ if (args.Length >= 2 && args[0] == "--probe-search")
     Stopwatch sw = Stopwatch.StartNew();
     IReadOnlyList<Film> rows = await CatalogService.LoadAsync("search", args[1], CancellationToken.None);
     sw.Stop();
-    if (rows.Count == 0)
-    {
-        var (titles, ok, _) = await ShikimoriCatalog.SearchPageAsync(args[1], 0, 1, null, CancellationToken.None);
-        Console.WriteLine($"Shikimori OK={ok} candidates={titles.Count}");
-        foreach (var item in titles.Take(3))
-            Console.WriteLine($"{item.Id} poster={item.Poster} ru={await ShikimoriCatalog.ConfirmRussianAsync(item, CancellationToken.None)}");
-    }
     Console.WriteLine($"search '{args[1]}': {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
     foreach (Film f in rows)
         Console.WriteLine($"{f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} | P={(f.Poster.Length > 0)} B={(f.Backdrop.Length > 0)}");
@@ -235,23 +228,25 @@ await Check("Shikimori cached searches do not wait for a pending network request
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     try
     {
-        var seed = await ShikimoriCatalog.SearchAsync("cached", 0, timeout.Token);
-        Assert(seed.Ok, "cannot seed cache");
+        Task<string> Search(string query) => CatalogHttp.GetAsync(
+            "https://shikimori.io/api/animes?search=" + query, CatalogFetchKind.Api, timeout.Token);
+        var seed = await Search("cached");
+        Assert(seed == "[]", "cannot seed cache");
         CatalogHttp.ClearMemory();
-        var pending = ShikimoriCatalog.SearchAsync("pending", 0, timeout.Token);
+        var pending = Search("pending");
         await started.Task.WaitAsync(timeout.Token);
-        var duplicate = ShikimoriCatalog.SearchAsync("pending", 0, timeout.Token);
+        var duplicate = Search("pending");
         try
         {
-            var cached = await ShikimoriCatalog.SearchAsync("cached", 0, timeout.Token).WaitAsync(TimeSpan.FromSeconds(3));
-            Assert(cached.Ok && !pending.IsCompleted && calls == 2, "fresh disk entry waited for the network");
+            var cached = await Search("cached").WaitAsync(TimeSpan.FromSeconds(3));
+            Assert(cached == "[]" && !pending.IsCompleted && calls == 2, "fresh disk entry waited for the network");
         }
         finally
         {
             release.TrySetResult();
             await Task.WhenAll(pending, duplicate);
         }
-        Assert(pending.Result.Ok && duplicate.Result.Ok && calls == 2, "duplicate fetch");
+        Assert(pending.Result == "[]" && duplicate.Result == "[]" && calls == 2, "duplicate fetch");
     }
     finally
     {
@@ -299,12 +294,17 @@ await Check("query parser and text helpers", () =>
     return Task.CompletedTask;
 });
 
+static string EmptySearch(string url) =>
+    url.StartsWith("https://releases.yourok.ru/") ? """{"items":[]}""" :
+    url.StartsWith(ZonaCatalog.Base) ? "<html></html>" : "[]";
+
 await Check("RUTUBE cards keep the year in the cache key", async () =>
 {
-    string title = "Кино-" + Guid.NewGuid().ToString("N");
+    using var cold = new ColdCatalog();
     int calls = 0;
     CatalogHttp.NetworkOverride = (key, _, _) =>
     {
+        if (!key.StartsWith("https://rutube.ru/")) return Task.FromResult(EmptySearch(key));
         calls++;
         Assert(key.Contains("vesper=cards-v1"), "raw API cache collision");
         return Task.FromResult(key.Contains("year=2021&") ? """
@@ -314,11 +314,13 @@ await Check("RUTUBE cards keep the year in the cache key", async () =>
     };
     try
     {
-        var film = (await RutubeCatalog.SearchAsync(title, 2021, default)).Single();
+        async Task<IReadOnlyList<Film>> Search(int year, int rating = 0) =>
+            (await CatalogService.LoadPageAsync("search", $"Кино ({year})", 1, new() { Rating = rating }, default)).Items;
+        var film = (await Search(2021)).Single();
         Assert(film.Series && film.Title == "Кино" && film.Year == 2021 && film.Rating == 8.4
             && film.Poster == film.Backdrop, "RUTUBE mapping");
-        Assert((await RutubeCatalog.SearchAsync(title, 2021, default)).Count == 1 && calls == 1, "cache miss");
-        Assert((await RutubeCatalog.SearchAsync(title, 2020, default)).Count == 0 && calls == 2, "wrong year reused");
+        Assert((await Search(2021, 5)).Count == 1 && calls == 1, "cache miss");
+        Assert((await Search(2020)).Count == 0 && calls == 2, "wrong year reused");
     }
     finally { CatalogHttp.NetworkOverride = null; }
 });
@@ -349,8 +351,7 @@ await Check("Rust release feed ignores torrent links and filters junk", async ()
     Assert(all[0].Id == 10 && movie.FreshTicks == new DateTime(2026, 12, 15).Ticks, "newest torrent date first");
     var series = await CatalogReleaseFeed.ParseAsync(json, true, CancellationToken.None);
     Assert(series.Single().Id == 11, "series filter");
-    Film film = CatalogReleaseFeed.ToFilm(movie, null);
-    Assert(film.Id == "num-movie-10" && film.Poster == "" && film.Backdrop == "" && film.Anime == false, "feed film without artwork");
+    Assert(movie.FilmId == "num-movie-10", "movie id");
     string serialized = JsonSerializer.Serialize(all);
     Assert(!serialized.Contains("magnet", StringComparison.OrdinalIgnoreCase) && !serialized.Contains("torrent/1", StringComparison.Ordinal), "torrent link leaked into model");
 });
@@ -370,12 +371,17 @@ await Check("release feed caches each media mode and propagates cancellation", a
     string root = Path.Combine(Path.GetTempPath(), "vesper-feed-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogHttp.NetworkOverride = (url, _, _) => Task.FromResult(url.EndsWith("broken.json") ? "{}" : """
+    int fetches = 0;
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        fetches++;
+        return Task.FromResult(url.EndsWith("broken.json") ? "{}" : """
         {"items":[
           {"id":7,"media_type":"movie","release_date":"02.09.2025","torrent":[{"name":"Фильм"}]},
           {"id":7,"media_type":"tv","release_date":"02.09.2024","torrent":[{"name":"Сериал"}]}
         ]}
         """);
+    };
     try
     {
         var all = await CatalogReleaseFeed.GetNamedAsync("mixed", null, CancellationToken.None);
@@ -384,7 +390,7 @@ await Check("release feed caches each media mode and propagates cancellation", a
         var invalid = await CatalogReleaseFeed.GetNamedAsync("broken", null, CancellationToken.None);
         Assert(all.Ok && all.Items.Count == 2, "same numeric id is valid for movie and tv");
         Assert(tv.Ok && tv.Items.Single().FilmId == "num-tv-7", "mixed feed leaked through cache");
-        Assert(cached.Ok && ReferenceEquals(tv.Items, cached.Items), "expected parsed results from cache");
+        Assert(cached.Ok && tv.Items.SequenceEqual(cached.Items) && fetches == 2, "shared raw response");
         Assert(!invalid.Ok && invalid.Items.Count == 0, "engine error is not an empty catalog");
         try
         {
@@ -397,7 +403,6 @@ await Check("release feed caches each media mode and propagates cancellation", a
     {
         CatalogHttp.NetworkOverride = null;
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
@@ -789,12 +794,15 @@ await Check("shikimori russian voiceover confirmation (fixtures)", async () =>
     try
     {
         int local = 0;
+        string animeFixture = "";
         string seriesFixture = "";
         string translationsFixture = "";
         int calls = 0;
         CatalogHttp.NetworkOverride = (url, _, _) =>
         {
-            calls++;
+            if (url.StartsWith("https://shikimori.io/api/animes?")) return Task.FromResult(animeFixture);
+            if (!url.StartsWith("https://smotret-anime.org/")) return Task.FromResult(EmptySearch(url));
+            Interlocked.Increment(ref calls);
             string body = url.Contains("/api/series?") ? seriesFixture : translationsFixture;
             return Task.FromResult(body.Length > 0 ? body : throw new IOException("no fixture"));
         };
@@ -805,8 +813,14 @@ await Check("shikimori russian voiceover confirmation (fixtures)", async () =>
             string seriesBody = $$"""{"id":{{localId}},"myAnimeListId":{{mal}},"year":2006,"type":"{{kind}}","isActive":1,"isHentai":0}""";
             seriesFixture = $$"""{"data":[{{seriesBody}}]}""";
             translationsFixture = tr.Replace("{SID}", localId.ToString()).Replace("{MAL}", mal.ToString());
-            ShikiCandidate candidate = new((int)mal, kind, "Тетрадь смерти", "Death Note", 2006, isSeries, episodes, "", "", 8.6);
-            return await ShikimoriCatalog.ConfirmRussianAsync(candidate, CancellationToken.None);
+            string title = "Тетрадь смерти " + mal;
+            animeFixture = JsonSerializer.Serialize(new[] { new {
+                id = mal, kind, name = "Death Note", russian = title, score = "8.6", status = "released",
+                aired_on = "2006-01-01", released_on = "2006-11-30", episodes, episodes_aired = episodes,
+                image = new { original = $"/system/animes/original/{mal}.jpg" }
+            } });
+            var result = await CatalogService.LoadPageAsync("search", title, 1, new(), default);
+            return result.Items.Any(f => f.Shiki == mal && f.Series == isSeries);
         }
         string Track(int n, int currentlyActive = 1, string lang = "ru", string episodeType = "tv", string intValue = "1")
         {
@@ -923,7 +937,6 @@ await Check("shikimori anime leaves unknown country empty", async () =>
     string root = Path.Combine(Path.GetTempPath(), "vesper-shiki-country-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    ShikimoriCatalog.ClearMemory();
     CatalogHttp.ClearMemory();
     const string listFixture = """
         [{"id":9002,"name":"Fixture Anime","russian":"Фикстурное аниме",
@@ -944,7 +957,7 @@ await Check("shikimori anime leaves unknown country empty", async () =>
     List<string> calls = new();
     CatalogHttp.NetworkOverride = (url, _, _) =>
     {
-        calls.Add(url);
+        lock (calls) calls.Add(url);
         if (url.StartsWith("https://shikimori.io/api/animes?search=", StringComparison.Ordinal))
             return Task.FromResult(listFixture);
         if (url == "https://smotret-anime.org/api/series?myAnimeListId=9002&isHentai=0&limit=2")
@@ -953,12 +966,12 @@ await Check("shikimori anime leaves unknown country empty", async () =>
             return Task.FromResult(translationsFixture);
         if (url == "https://shikimori.io/api/animes/9002")
             return Task.FromResult("""{"id":9002,"genres":[{"russian":"Драма","name":"Drama"}]}""");
-        throw new IOException("unexpected URL " + url);
+        return Task.FromResult(EmptySearch(url));
     };
     try
     {
-        (List<Film> films, bool ok) = await ShikimoriCatalog.SearchVerifiedAsync("Фикстурное аниме", 2024, 5, CancellationToken.None);
-        Assert(ok && films.Count == 1, "shikimori fixture count: " + films.Count);
+        var films = (await CatalogService.LoadPageAsync("search", "Фикстурное аниме (2024)", 1, new(), default)).Items;
+        Assert(films.Count == 1, "shikimori fixture count: " + films.Count);
         Film anime = films[0];
         Assert(anime.Id == "anime-9002" && anime.Anime && anime.Genres.Contains("Драма"), "shikimori fixture fields");
         Assert(anime.Countries.Length == 0, "shikimori guessed country: " + string.Join("/", anime.Countries));
@@ -969,7 +982,6 @@ await Check("shikimori anime leaves unknown country empty", async () =>
     finally
     {
         CatalogHttp.NetworkOverride = null;
-        ShikimoriCatalog.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1026,7 +1038,6 @@ await Check("search combines providers, removes duplicates and honors the query 
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    CatalogReleaseFeed.ClearMemory();
     int firstPageRequests = 0;
     int outdatedDetails = 0;
     int rutubeYear = 2024;
@@ -1092,7 +1103,6 @@ await Check("search combines providers, removes duplicates and honors the query 
         CatalogHttp.NetworkOverride = null;
         CatalogHttp.ClearMemory();
         CatalogService.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
@@ -1241,7 +1251,6 @@ await Check("offline fallback does not renew raw cache or mark a page fresh", as
     {
         CatalogHttp.NetworkOverride = null;
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
@@ -1283,9 +1292,8 @@ await Check("catalog cache keeps genres, countries and hasMore", () =>
     return Task.CompletedTask;
 });
 
-await Check("zona detail metadata and server filter path", () =>
+await Check("zona detail metadata and server filter path", async () =>
 {
-    ZonaCatalog.ClearMemory();
     const string listing = """
         <select name="genre">
           <option value="0" label="Жанры">Жанры</option>
@@ -1296,7 +1304,6 @@ await Check("zona detail metadata and server filter path", () =>
           <option value="country-ssha" label="США">США</option>
         </select>
         """;
-    ZonaCatalog.CaptureFilters(listing);
     CatalogFilter filter = new()
     {
         Include = new[] { "Драма" },
@@ -1305,10 +1312,24 @@ await Check("zona detail metadata and server filter path", () =>
         Rating = 7,
         Yes = new[] { "США" }
     };
-    Assert(ZonaCatalog.FilterPath(filter) == "/filter/genre-drama/year-2024/country-ssha/rating-7",
-        "filter path: " + ZonaCatalog.FilterPath(filter));
-    Assert(ZonaCatalog.FilterPath(new CatalogFilter { Include = new[] { "Драма", "Комедия" } }) == "",
-        "multiple genres must not build an AND server rule");
+    using var cold = new ColdCatalog();
+    var urls = new System.Collections.Concurrent.ConcurrentBag<string>();
+    CatalogHttp.NetworkOverride = (url, _, _) =>
+    {
+        urls.Add(url);
+        return Task.FromResult(listing);
+    };
+    try
+    {
+        async Task Load(CatalogFilter query, int page) =>
+            await CatalogService.LoadPageAsync("movies", "", page, query, default);
+        await Load(filter, 11);
+        Assert(urls.Contains(ZonaCatalog.Base + "/movies/filter/genre-drama/year-2024/country-ssha/rating-7?page=11"),
+            "filter path: " + string.Join(",", urls));
+        await Load(new CatalogFilter { Include = ["Драма", "Комедия"] }, 12);
+        Assert(urls.Contains(ZonaCatalog.Base + "/movies?page=12"), "multiple genres must not build an AND server rule");
+    }
+    finally { CatalogHttp.NetworkOverride = null; CatalogHttp.ClearMemory(); }
     ZonaCard card = new("/tvseries/fixture", "Сериал", 2024, true,
         "https://img4.zonapic.com/images/film_240/5927/5927239.jpg", 7.5);
     const string detail = """
@@ -1329,7 +1350,6 @@ await Check("zona detail metadata and server filter path", () =>
     ZonaDetail parsed = ZonaCatalog.ParseDetail(detail, card);
     Assert(parsed.Genres.SequenceEqual(new[] { "Боевик", "Криминал" }), "genres: " + string.Join("|", parsed.Genres));
     Assert(parsed.Countries.SequenceEqual(new[] { "США", "Великобритания" }), "countries: " + string.Join("|", parsed.Countries));
-    return Task.CompletedTask;
 });
 
 await Check("paged catalog loads real pages, filters, dedups and caches by params", async () =>
@@ -1339,8 +1359,6 @@ await Check("paged catalog loads real pages, filters, dedups and caches by param
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    CatalogReleaseFeed.ClearMemory();
-    ZonaCatalog.ClearMemory();
     CatalogHttp.ImageCheckOverride = (_, _) => Task.FromResult(true);
     List<string> calls = new();
     const string poster = "https://img4.zonapic.com/images/film_240/5927/5927239.jpg";
@@ -1462,8 +1480,6 @@ await Check("paged catalog loads real pages, filters, dedups and caches by param
         CatalogHttp.ImageCheckOverride = null;
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
-        ZonaCatalog.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
     }
@@ -1476,8 +1492,6 @@ await Check("paged catalog skips invalid candidates without holes and never trea
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    CatalogReleaseFeed.ClearMemory();
-    ZonaCatalog.ClearMemory();
     CatalogHttp.ImageCheckOverride = (_, _) => Task.FromResult(true);
     const string poster = "https://img4.zonapic.com/images/film_240/5927/5927239.jpg";
     const string backdrop = "https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg";
@@ -1551,7 +1565,6 @@ await Check("paged catalog skips invalid candidates without holes and never trea
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", cancelRoot);
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
         CatalogHttp.NetworkOverride = async (_, _, ct) =>
         {
             await Task.Delay(TimeSpan.FromSeconds(20), ct);
@@ -1572,8 +1585,6 @@ await Check("paged catalog skips invalid candidates without holes and never trea
         CatalogHttp.ImageCheckOverride = null;
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
-        ZonaCatalog.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
     }
@@ -1586,10 +1597,6 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    CatalogReleaseFeed.ClearMemory();
-    ZonaCatalog.ClearMemory();
-    ShikimoriCatalog.ClearMemory();
-    AniLibertyCatalog.ClearMemory();
 
     static string FeedFixture(string media, int offset, int count)
     {
@@ -1717,10 +1724,6 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
         CatalogHttp.NetworkOverride = null;
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
-        ZonaCatalog.ClearMemory();
-        ShikimoriCatalog.ClearMemory();
-        AniLibertyCatalog.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
     }
@@ -1733,10 +1736,6 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    CatalogReleaseFeed.ClearMemory();
-    ZonaCatalog.ClearMemory();
-    ShikimoriCatalog.ClearMemory();
-    AniLibertyCatalog.ClearMemory();
 
     const string libertyCatalog = """
         {"data":[{
@@ -1800,8 +1799,6 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
 
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
-        ZonaCatalog.ClearMemory();
         zonaListEmpty = true;
         CatalogPage filtered = await CatalogService.LoadPageAsync(
             "home", "", 1, new CatalogFilter { Rating = 10 }, CancellationToken.None);
@@ -1814,10 +1811,6 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
         CatalogHttp.NetworkOverride = null;
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
-        ZonaCatalog.ClearMemory();
-        ShikimoriCatalog.ClearMemory();
-        AniLibertyCatalog.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
     }
@@ -1830,10 +1823,6 @@ await Check("total home outage still throws instead of returning empty", async (
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    CatalogReleaseFeed.ClearMemory();
-    ZonaCatalog.ClearMemory();
-    ShikimoriCatalog.ClearMemory();
-    AniLibertyCatalog.ClearMemory();
     CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline simulation");
     try
     {
@@ -1847,10 +1836,6 @@ await Check("total home outage still throws instead of returning empty", async (
         CatalogHttp.NetworkOverride = null;
         CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
-        CatalogReleaseFeed.ClearMemory();
-        ZonaCatalog.ClearMemory();
-        ShikimoriCatalog.ClearMemory();
-        AniLibertyCatalog.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
     }

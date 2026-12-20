@@ -11,9 +11,9 @@ namespace Vesper;
 // One JSON command, optionally followed by the AniLiberty document from the open card.
 internal static class ProviderEngine
 {
-    internal static async Task<JsonDocument> CallAsync(JsonObject request, CancellationToken ct)
+    internal static async Task<JsonDocument> CallAsync(JsonObject request, CancellationToken ct, int seconds)
     {
-        string reply = await ExchangeAsync(request.ToJsonString(), ct, 32).ConfigureAwait(false);
+        string reply = await ExchangeAsync(request.ToJsonString(), ct, seconds).ConfigureAwait(false);
         JsonDocument doc;
         try { doc = JsonDocument.Parse(reply); }
         catch (JsonException ex) { throw new IOException("Некорректный ответ видеосервиса", ex); }

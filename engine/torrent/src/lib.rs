@@ -11,7 +11,15 @@ mod manifest;
 mod metadata;
 mod peer;
 mod protocol;
+#[path = "playback/provider_policy.rs"]
+pub mod provider_policy;
+#[path = "playback/provider_url.rs"]
+pub mod provider_url;
 mod providers;
+#[path = "playback/rewind.rs"]
+mod rewind;
+
+pub use providers::{anime_sources, lookup};
 mod stream;
 #[path = "playback/transfer.rs"]
 mod transfer;

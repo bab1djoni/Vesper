@@ -1,20 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace Vesper;
 
 /// <summary>Resolves a public, available AniLiberty film or episode on demand.</summary>
 internal sealed class AniLibertyProvider
 {
-    private static readonly Regex HostPattern = new(
-        @"\A(?:[a-zA-Z0-9-]+\.)*(?:libria\.fun|aniliberty\.top|anilibria\.top)\z",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
     private readonly Func<string, CancellationToken, Task<string>> exchange;
     private readonly AnimeCache cache = new();
 
-    internal AniLibertyProvider() : this((request, ct) => ProviderEngine.ExchangeAsync(request, ct, 14)) { }
+    internal AniLibertyProvider() : this((request, ct) => ProviderEngine.ExchangeAsync(request, ct,
+        PlaybackCore.Call(new { op = "provider.policy", provider = "aniliberty" }).GetProperty("seconds").GetInt32())) { }
 
     internal AniLibertyProvider(Func<string, CancellationToken, Task<string>> exchange)
     {
@@ -83,42 +79,6 @@ internal sealed class AniLibertyProvider
         }
     }
 
-    /// <summary>HTTPS HLS on an AniLiberty-owned host; query strings are part of the live CDN URLs.</summary>
-    internal static bool VideoAllowed(string? url)
-    {
-        if (string.IsNullOrEmpty(url) || url.Length > 4096) return false;
-        if (!url.StartsWith("https://", StringComparison.Ordinal)) return false;
-        foreach (char c in url)
-            if (c <= 0x20 || c == 0x7f || c == '\\' || c == '#')
-                return false;
-        try
-        {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)) return false;
-            if (!string.Equals(uri.Scheme, "https", StringComparison.Ordinal)) return false;
-            int authorityEnd = url.IndexOfAny(new[] { '/', '?', '#' }, "https://".Length);
-            string authority = authorityEnd < 0
-                ? url.Substring("https://".Length)
-                : url.Substring("https://".Length, authorityEnd - "https://".Length);
-            if (authority.Length == 0 || authority.Contains('@') || authority.Contains(':')) return false;
-            if (uri.UserInfo.Length != 0 || uri.Port != 443) return false;
-            string host = uri.Host;
-            if (string.IsNullOrEmpty(host) || !HostPattern.IsMatch(host)) return false;
-            if (!string.Equals(authority, host, StringComparison.OrdinalIgnoreCase)) return false;
-            int pathStart = "https://".Length + authority.Length;
-            int pathEnd = url.IndexOfAny(new[] { '?', '#' }, pathStart);
-            string rawPath = pathEnd < 0 ? url[pathStart..] : url[pathStart..pathEnd];
-            if (rawPath.Length == 0) return false;
-            string decodedPath = Uri.UnescapeDataString(rawPath);
-            if (!decodedPath.EndsWith(".m3u8", StringComparison.Ordinal)) return false;
-            if (decodedPath.Contains("..", StringComparison.Ordinal) ||
-                decodedPath.Contains('\\') ||
-                decodedPath.Contains('\0'))
-                return false;
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
+    internal static bool VideoAllowed(string? url) =>
+        PlaybackCore.Call(new { op = "provider.url", provider = "aniliberty", url }).GetProperty("allowed").GetBoolean();
 }

@@ -97,6 +97,7 @@ internal static class Program
                 }
                 finally
                 {
+                    DownloadSpace.FreeOverride = null;
                     DownloadTransfer.HeaderTimeout = TimeSpan.FromSeconds(20);
                     DownloadTransfer.DirectReadIdleTimeout = TimeSpan.FromSeconds(30);
                     DownloadTransfer.TorrentReadIdleTimeout = TimeSpan.FromSeconds(45);
@@ -123,6 +124,8 @@ internal static class Program
         Test("Torrent_saves_all_supported_formats_with_original_extensions", TorrentAllFormats);
         Test("Torrent_partial_header_reads_are_buffered_per_format", TorrentPartialHeaders);
         Test("Torrent_rejects_invalid_and_truncated_new_formats", TorrentInvalidAndTruncatedFormats);
+        Test("Insufficient_space_before_reading_large_file", () => RejectLowDisk(NewDir("low-space")));
+        Test("Insufficient_space_before_remux", InsufficientSpace);
         Test("Torrent_large_video_length_is_not_capped", TorrentLargeLength);
         Test("Torrent_chooser_cancel_marks_canceled", TorrentChooserCancel);
         Test("Hls_saves_mp4_removes_part_and_validates_output", HlsSuccessAndFailures);
@@ -904,8 +907,62 @@ internal static class Program
         }
     }
 
+    private static async Task RejectLowDisk(string dir)
+    {
+        bool opened = false;
+        int requests = 0;
+        using var handler = new FakeHandler((_, _) =>
+        {
+            requests++;
+            var content = new FakeStreamContent(_ =>
+            {
+                opened = true;
+                return Task.FromResult<Stream>(new MemoryStream());
+            }, 1L << 30, "video/mp4");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        DownloadSpace.FreeOverride = _ => 1024;
+        try
+        {
+            foreach (bool torrent in new[] { false, true })
+            {
+                try
+                {
+                    if (torrent)
+                        await DownloadTransfer.TorrentAsync("http://127.0.0.1:9/stream", 1L << 30, ".mp4", dir,
+                            "Large", handler, (_, _) => { }, default);
+                    else
+                        await DownloadTransfer.DirectAsync(new Uri("https://media.example.org/fixture.mp4"), dir,
+                            "Large", handler, (_, _) => { }, default);
+                    throw new Exception("Пропущена нехватка места");
+                }
+                catch (DownloadException ex) when (ex.Message.Contains("Недостаточно места")) { }
+                if (opened || requests != 1 || Directory.EnumerateFiles(dir).Any())
+                    throw new Exception("При нехватке места загрузка дошла до чтения файла или оставила временный файл");
+            }
+        }
+        finally { DownloadSpace.FreeOverride = null; }
+    }
+
+    private static Task InsufficientSpace()
+    {
+        DownloadSpace.FreeOverride = _ => 100;
+        DownloadSpace.Require(tempRoot, 100);
+        foreach (bool remux in new[] { false, true })
+        {
+            try
+            {
+                DownloadSpace.Require(tempRoot, remux ? 100 : 101, remux);
+                throw new Exception("Пропущена нехватка места");
+            }
+            catch (InsufficientSpaceException) { }
+        }
+        return Task.CompletedTask;
+    }
+
     private static async Task TorrentLargeLength()
     {
+        DownloadSpace.FreeOverride = _ => long.MaxValue;
         string dir = NewDir("torrent-large");
         long largeLength = DownloadTransfer.MaxDownloadBytes + 4096;
         byte[] prefix = Fixtures.Mp4(1024, 0x5A);

@@ -1,7 +1,7 @@
 //! Public AniLiberty API. Torrent listings and online video have different
 //! matching rules. Only the HTTP transport and the provider ID are shared.
 use crate::catalog::{read_body, words, Query};
-use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use reqwest::{Client, RequestBuilder};
 use serde::Serialize;
 use serde_json::Value;
@@ -31,8 +31,8 @@ pub(crate) async fn get(request: RequestBuilder, limit: usize) -> Result<Value, 
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Stream {
-    height: u16,
-    url: String,
+    pub(crate) height: u16,
+    pub(crate) url: String,
 }
 
 fn matches(q: &Query, card: &Value) -> bool {
@@ -64,46 +64,7 @@ fn matches(q: &Query, card: &Value) -> bool {
         && words(card["name"]["main"].as_str().unwrap_or_default()) == words(&q.title)
 }
 
-pub fn valid_hls(url: &str) -> bool {
-    if url.len() > 4096
-        || url
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '#' | '\\'))
-    {
-        return false;
-    }
-    // Inspect the raw authority and path before URL normalization can discard
-    // an explicit :443 or collapse encoded parent directory segments.
-    let Some((host, tail)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
-        return false;
-    };
-    if host.split('.').any(|label| {
-        label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-    }) {
-        return false;
-    }
-    let host = host.to_ascii_lowercase();
-    if !["libria.fun", "aniliberty.top", "anilibria.top"]
-        .iter()
-        .any(|base| host == *base || host.strip_suffix(base).is_some_and(|s| s.ends_with('.')))
-    {
-        return false;
-    }
-    let raw = tail.split('?').next().unwrap_or_default();
-    let Ok(path) = percent_decode_str(raw).decode_utf8() else {
-        return false;
-    };
-    path.ends_with(".m3u8")
-        && !path.contains("..")
-        && !path.contains('\\')
-        && !path.chars().any(char::is_control)
-}
+pub use crate::provider_url::valid_hls;
 
 fn episode(q: &Query, id: i32, detail: &Value) -> Vec<Stream> {
     if number(&detail["id"]) != id || !matches(q, detail) {
@@ -188,7 +149,7 @@ pub(crate) async fn streams(q: &Query, release: Option<&Value>) -> Result<Vec<St
         .map_err(|_| ())?;
     // The title lookup and the episode request share one deadline.
     tokio::time::timeout(
-        Duration::from_secs(14),
+        Duration::from_secs(crate::provider_policy::LIBERTY_SECONDS),
         resolve(q, |url| get(client.get(url), 4 << 20)),
     )
     .await

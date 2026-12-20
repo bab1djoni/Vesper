@@ -6,6 +6,8 @@ namespace Vesper;
 internal sealed class DirectStreams(VideoSourceCatalog catalog,
     Func<VideoRequest, CancellationToken, Task<IReadOnlyList<VideoSource>>>? mobile = null)
 {
+    private static readonly long StreamTtlMs = PlaybackCore.Call(new { op = "provider.policy" })
+        .GetProperty("ttl").GetInt64() * 1000;
     internal static readonly DirectStreams Default = new(new VideoSourceCatalog(
         DirectProvider.Rutube, DirectProvider.Ok, DirectProvider.Mosfilm, DirectProvider.Archive, DirectProvider.Commons),
         DirectProvider.FindMobileAsync);
@@ -46,7 +48,7 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
         async Task<(StreamOption[] Rows, Exception? Error)> ResolveMobileAsync()
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            timeout.CancelAfter(DirectProvider.PolicyTimeout("mobile"));
             try
             {
                 var result = await mobile!(request, timeout.Token).ConfigureAwait(false);
@@ -144,7 +146,7 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
             else
             {
                 if (selected.Source is not { } source ||
-                    Environment.TickCount64 - selected.ResolvedAt < TimeSpan.FromMinutes(5).TotalMilliseconds)
+                    Environment.TickCount64 - selected.ResolvedAt < StreamTtlMs)
                     return selected;
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 limit.CancelAfter(catalog.ProviderFor(source).Timeout);

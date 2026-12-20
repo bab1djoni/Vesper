@@ -40,6 +40,7 @@ internal static class DownloadTransfer
                     using HttpResponseMessage response = await SendAsync(client, request, HeaderTimeout, ct,
                         "Сервер не отвечает", "Не удалось подключиться к серверу").ConfigureAwait(false);
                     expected = ValidateDirectResponse(response, webm);
+                    RequireSpace(partPath, expected);
                     Stream body = await ReadBodyAsync(response, ct, "Соединение прервано").ConfigureAwait(false);
                     await using (body)
                     {
@@ -89,6 +90,7 @@ internal static class DownloadTransfer
             using (var client = new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan })
             {
                 client.DefaultRequestHeaders.UserAgent.ParseAdd(DownloadHttp.UserAgent);
+                RequireSpace(partPath, expectedLength);
                 FileStream file = DownloadFiles.CreateExclusiveFile(partPath);
                 created = true;
                 await using (file)
@@ -149,6 +151,7 @@ internal static class DownloadTransfer
             {
                 throw new DownloadException("Сервер не отвечает", ex);
             }
+            catch (InsufficientSpaceException ex) { throw new DownloadException(ex.Message, ex); }
             catch (DownloadException)
             {
                 throw;
@@ -348,6 +351,12 @@ internal static class DownloadTransfer
                lower.Contains("widevine", StringComparison.Ordinal) ||
                lower.Contains("playready", StringComparison.Ordinal) ||
                lower.Contains("fairplay", StringComparison.Ordinal);
+    }
+
+    private static void RequireSpace(string path, long bytes)
+    {
+        try { DownloadSpace.Require(path, bytes); }
+        catch (InsufficientSpaceException ex) { throw new DownloadException(ex.Message, ex); }
     }
 
     private static async Task CopyAsync(Stream source, FileStream destination, long expected, string extension,

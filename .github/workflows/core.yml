@@ -48,5 +48,4 @@ jobs:
         run: |
           export VESPER_BUILD="$RUNNER_TEMP/vesper"
           bash engine.sh
-          bash sources.sh
           bash Checks/offline.sh

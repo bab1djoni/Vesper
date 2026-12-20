@@ -2,7 +2,6 @@ package tv.luch.cinema;
 
 import java.util.*;
 import org.json.*;
-import org.jsoup.Jsoup;
 import org.junit.*;
 import static org.junit.Assert.*;
 import static tv.luch.cinema.DirectVideo.*;
@@ -68,12 +67,27 @@ public class TvFeaturesTest {
         assertEquals(Collections.singletonList(rows.get(0)),StreamMenu.filterResults(rows,true,1080));
         assertEquals(2,StreamMenu.filterResults(rows,false,1080).size());
     }
+    private static JSONArray stills(String html)throws Exception{
+        return CatalogCore.call("zona.detail",new org.json.JSONObject().put("profile","tv").put("html",html))
+            .getJSONArray("stills");
+    }
     @Test public void ignorePromoAndUnrelatedImages()throws Exception{
-        JSONArray frames=StillGallery.cinema(Jsoup.parse("<div class='entity-player promo' data-id=1111></div>"+
-            "<div class=entity-player data-id=123456></div><i class=entity-episode-img style='background:url(https://other.invalid/x)'></i>"));
+        JSONArray frames=stills("<div class='entity-player promo' data-id=1111></div>"+
+            "<div class=entity-player data-id=123456></div><i class=entity-episode-img style='background:url(https://other.invalid/x)'></i>");
         assertEquals(8,frames.length());
         assertTrue(frames.getString(0).endsWith("/123/123456/frame00001.jpg"));
-        assertEquals(0,StillGallery.cinema(Jsoup.parse("<img src='https://other.invalid/poster'>")).length());
+        assertEquals(0,stills("<img src='https://other.invalid/poster'>").length());
+    }
+    @Test public void animeGalleryBindsImagesToReleaseAndEpisode()throws Exception{
+        String path="/storage/releases/episodes/previews/7/2/example.jpg";
+        String body="{\"data\":[{\"id\":7,\"episodes\":["+
+            "{\"ordinal\":2,\"release_id\":7,\"preview\":{\"src\":\""+path+"\"}},"+
+            "{\"ordinal\":1,\"release_id\":7,\"preview\":{\"src\":\""+path+"\"}}]}]}";
+        org.json.JSONObject request=new org.json.JSONObject().put("provider","aniliberty").put("id",7).put("body",body);
+        JSONArray images=CatalogCore.call("anime.gallery",request).getJSONArray("images");
+        assertEquals(1,images.length());
+        assertEquals("https://aniliberty.top"+path,images.getString(0));
+        assertEquals(0,CatalogCore.call("anime.gallery",request.put("id",9)).getJSONArray("images").length());
     }
     @Test public void downPreservesColumnOrSelectsLastTile(){
         assertEquals(14,Main.gridTarget(7,20,18));

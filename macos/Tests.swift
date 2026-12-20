@@ -1,4 +1,17 @@
 import Foundation
+
+extension Catalog {
+    static func cards(_ html: String) async throws -> [Film] {
+        struct Request:Encodable {let op="zona.list", profile="swift", html:String}
+        struct Card:Decodable {let path:String, title:String, year:Int, poster:String, ratingText:String}
+        struct Result:Decodable {let cards:[Card]}
+        let result:Result=try await call(Request(html:html))
+        return result.cards.map { row in
+            Film(id:row.path,title:row.title,year:row.year,poster:trusted(row.poster,["zonapic.com"]),rating:row.ratingText)
+        }.filter(\.valid)
+    }
+}
+
 @main struct Checks {
     static func main() async throws {
         let cache=ReleaseDocument()
@@ -80,14 +93,16 @@ import Foundation
         print("Offline checks passed")
         guard CommandLine.arguments.contains("--live") else { return }
         await withTaskGroup(of: String.self) { group in
-            for shelf in [Shelf.movies, .shows, .anime, .search] {
+            for section in ["movies", "series", "anime", "search"] {
                 group.addTask {
                     do {
-                        let films = try await Catalog.list(shelf, query: shelf == .search ? "Москва" : "")
-                        guard let first = films.first else { return shelf.rawValue + " empty" }
+                        let page = try await Lookup(op:"catalog", section:section,
+                            query:section == "search" ? "Москва" : "", refresh:true).run()
+                        let films = (page.items ?? []).map(\.card)
+                        guard let first = films.first else { return section + " empty" }
                         let detail = try await Catalog.detail(first)
-                        return "\(shelf.rawValue) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)"
-                    } catch { return "\(shelf.rawValue) \(error.localizedDescription)" }
+                        return "\(section) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)"
+                    } catch { return "\(section) \(error.localizedDescription)" }
                 }
             }
             for await status in group { print(status) }

@@ -129,9 +129,6 @@ actor ReleaseDocument {
 enum Catalog {
     static let site = "https://w140.zona.plus"
     static let liberty = "https://aniliberty.top"
-    static let genres = ["Все жанры":"", "Драма":"drama", "Комедия":"komediia", "Триллер":"triller",
-                         "Боевик":"boevik", "Фантастика":"fantastika", "Детектив":"detektiv",
-                         "Ужасы":"uzhasy", "Приключения":"prikliucheniia", "Мультфильм":"multfilm"]
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 12
@@ -207,59 +204,12 @@ enum Catalog {
         } onCancel: {if process.isRunning {process.terminate()}}
     }
 
-    static func cards(_ html: String) async throws -> [Film] {
-        struct Request:Encodable {let op="zona.list", profile="swift", html:String}
-        struct Card:Decodable {let path:String, title:String, year:Int, poster:String, ratingText:String}
-        struct Result:Decodable {let cards:[Card]}
-        let result:Result=try await call(Request(html:html))
-        return result.cards.map { row in
-            Film(id:row.path,title:row.title,year:row.year,poster:trusted(row.poster,["zonapic.com"]),rating:row.ratingText)
-        }.filter(\.valid)
-    }
-
     static func parseDetail(_ html: String, film: Film) async throws -> Detail {
         struct Request:Encodable {let op="zona.detail", profile="swift", html:String, path:String, series:Bool}
         struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
         let row:Result=try await call(Request(html:html,path:film.id,series:film.serial))
         return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
                       seasons:row.seasons,episodes:row.numbers)
-    }
-
-    static func list(_ shelf: Shelf, page: Int = 1, query: String = "", genre: String = "", year: Int = 0) async throws -> [Film] {
-        let term = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        if shelf == .anime {
-            let path = term.isEmpty ? "anime/releases/latest?limit=28&page=\(page)" : "app/search/releases?query=" + term
-            return try await animeList(path)
-        }
-        if shelf == .search {
-            guard !term.isEmpty else { return [] }
-            async let anime = try? animeList("app/search/releases?query=" + term)
-            async let movies = try? get(site + "/search/" + term)
-            let (a, m) = await (anime, movies)
-            try Task.checkCancellation()
-            if m == nil && a == nil { throw URLError(.cannotConnectToHost) }
-            if let m { return try await cards(String(decoding:m,as:UTF8.self)) + (a ?? []) }
-            return a ?? []
-        }
-        let section = shelf == .shows ? "/tvseries" : "/movies"
-        var filters = [String]()
-        if let slug = genres[genre], !slug.isEmpty { filters.append("genre-" + slug) }
-        if year > 0 { filters.append("year-\(year)") }
-        let path = filters.isEmpty ? "" : "/filter/" + filters.joined(separator: "/")
-        let data = try await get(site + section + path + (page > 1 ? "?page=\(page)" : ""))
-        return try await cards(String(decoding: data, as: UTF8.self))
-    }
-
-    static func animeList(_ path: String) async throws -> [Film] {
-        struct Request:Encodable {let op="anime.liberty", profile="swift", body:String}
-        struct Card:Decodable {let liberty:Int, title:String, year:Int, poster:String, overview:String}
-        struct Result:Decodable {let items:[Card]}
-        let data=try await get(liberty + "/api/v1/" + path)
-        let result:Result=try await call(Request(body:String(decoding:data,as:UTF8.self)))
-        return result.items.map { row in
-            Film(id:"/anime/\(row.liberty)",title:row.title,year:row.year,
-                 poster:trusted(row.poster,["aniliberty.top"]),summary:row.overview)
-        }
     }
 
     static func detail(_ film: Film, season: Int? = nil) async throws -> Detail {

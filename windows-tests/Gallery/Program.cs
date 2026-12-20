@@ -43,8 +43,6 @@ internal static class Program
             CatalogHttp.NetworkOverride = null;
             CatalogHttp.ImageCheckOverride = null;
             CatalogHttp.ClearMemory();
-            ZonaCatalog.ClearMemory();
-            ShikimoriCatalog.ClearMemory();
             try
             {
                 await test();
@@ -54,8 +52,6 @@ internal static class Program
                 CatalogHttp.NetworkOverride = null;
                 CatalogHttp.ImageCheckOverride = null;
                 CatalogHttp.ClearMemory();
-                ZonaCatalog.ClearMemory();
-                ShikimoriCatalog.ClearMemory();
                 Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
                 try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
             }
@@ -220,8 +216,8 @@ internal static class Program
             await WithIsolatedCache(async () =>
             {
                 const string title = "Фикстурный фильм";
-                string searchUrl = ZonaCatalog.SearchUrl(title);
-                string detailUrl = ZonaCatalog.Base + "/movies/vesper-feed-film";
+                string searchUrl = "https://w140.zona.plus/search/" + Uri.EscapeDataString(title);
+                string detailUrl = "https://w140.zona.plus" + "/movies/vesper-feed-film";
                 const string searchHtml = """
                     <ul class="results">
                       <li class="results-item-wrap">
@@ -270,7 +266,7 @@ internal static class Program
                 Assert(cached.SequenceEqual(urls) && calls.Count == 2, "feed cache missed: " + calls.Count);
 
                 const string ambiguousTitle = "Двойной фильм";
-                string ambiguousSearchUrl = ZonaCatalog.SearchUrl(ambiguousTitle);
+                string ambiguousSearchUrl = "https://w140.zona.plus/search/" + Uri.EscapeDataString(ambiguousTitle);
                 const string ambiguousSearchHtml = """
                     <ul class="results">
                       <li class="results-item-wrap">
@@ -482,8 +478,6 @@ internal static class Program
             CatalogHttp.NetworkOverride = null;
             CatalogHttp.ImageCheckOverride = null;
             CatalogHttp.ClearMemory();
-            ZonaCatalog.ClearMemory();
-            ShikimoriCatalog.ClearMemory();
             try
             {
                 failures += await LiveGalleryChecks.RunAsync();
@@ -493,8 +487,6 @@ internal static class Program
                 CatalogHttp.NetworkOverride = null;
                 CatalogHttp.ImageCheckOverride = null;
                 CatalogHttp.ClearMemory();
-                ZonaCatalog.ClearMemory();
-                ShikimoriCatalog.ClearMemory();
                 Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
                 try { if (Directory.Exists(liveRoot)) Directory.Delete(liveRoot, true); } catch (Exception) { }
             }

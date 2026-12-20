@@ -4,56 +4,26 @@ import android.graphics.Bitmap;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
-import java.util.regex.*;
 import org.json.*;
-import org.jsoup.nodes.*;
 import static tv.luch.cinema.Stage.*;
 
 /** Still images from the current title, independent of poster search. */
 final class StillGallery {
-    private static final Pattern EPISODE=Pattern.compile("https://(?:img-vibio\\.imgzona\\.video|img[1-4]\\.zonapic\\.com)/(\\d{1,8})/(\\d{4,10})/bigthumb0\\.jpg(?=[\"')\\s]|$)");
-    static JSONArray cinema(Document doc){
-        Set<String> urls=new LinkedHashSet<>();
-        for(Element player:doc.select(".entity-player[data-id]:not(.promo)")){
-            String id=player.attr("data-id");
-            if(!id.matches("[1-9][0-9]{3,9}"))continue;
-            String base="https://img-vibio.imgzona.video/"+Long.parseLong(id)/1000+"/"+id+"/frame0000";
-            for(int n=1;n<=8;n++)urls.add(base+n+".jpg");
-            break;
-        }
-        for(Element image:doc.select(".entity-episode-img[style]")){
-            Matcher match=EPISODE.matcher(image.attr("style"));
-            if(match.find()&&Long.parseLong(match.group(1))==Long.parseLong(match.group(2))/1000)urls.add(match.group());
-            if(urls.size()>=12)break;
-        }
-        return new JSONArray(urls);
+    private static void addImages(Set<String> urls,String provider,int id,String body)throws JSONException{
+        JSONArray images=CatalogCore.call("anime.gallery",new JSONObject().put("provider",provider)
+            .put("id",id).put("body",body)).getJSONArray("images");
+        for(int i=0;i<images.length()&&urls.size()<12;i++)urls.add(images.getString(i));
     }
+
     static List<String> anime(Film film,VideoHttp http){
         Set<String> urls=new LinkedHashSet<>();
         int liberty=AnimeCatalog.value(film,"liberty"),shiki=AnimeCatalog.value(film,"shiki");
         if(liberty>0)try{
             String url=AnimeCatalog.LIB+"/api/v1/anime/releases/list?ids="+liberty+"&include=id,episodes.ordinal,episodes.release_id,episodes.preview";
-            JSONObject item=new JSONObject(http.get(url)).getJSONArray("data").getJSONObject(0);
-            JSONArray episodes=item.getJSONArray("episodes");
-            for(int i=0;item.optInt("id")==liberty&&i<episodes.length()&&urls.size()<12;i++){
-                JSONObject episode=episodes.optJSONObject(i);
-                if(episode==null||episode.optInt("release_id",liberty)!=liberty)continue;
-                JSONObject preview=episode.optJSONObject("preview");
-                if(preview==null)continue;
-                String path=preview.optString("preview",preview.optString("src",""));
-                if(path.matches("/storage/releases/episodes/previews/"+liberty+"/"+episode.optInt("ordinal")+"/[0-9A-Za-z_-]{1,95}\\.(jpg|jpeg|png)"))
-                    urls.add(AnimeCatalog.LIB+path);
-            }
+            addImages(urls,"aniliberty",liberty,http.get(url));
         }catch(Exception ignored){}
         if(shiki>0&&urls.size()<12)try{
-            JSONArray rows=new JSONArray(http.get(AnimeCatalog.SHIKI+"/api/animes/"+shiki+"/screenshots"));
-            for(int i=0;i<rows.length()&&urls.size()<12;i++){
-                JSONObject item=rows.optJSONObject(i);
-                if(item==null)continue;
-                String path=item.optString("original","");
-                if(path.matches("/system/screenshots/original/[0-9a-fA-F]{40}\\.(jpg|jpeg|png)(\\?[0-9]{1,12})?"))
-                    urls.add(AnimeCatalog.SHIKI+path);
-            }
+            addImages(urls,"shiki",shiki,http.get(AnimeCatalog.SHIKI+"/api/animes/"+shiki+"/screenshots"));
         }catch(Exception ignored){}
         return new ArrayList<>(urls);
     }

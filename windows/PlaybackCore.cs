@@ -5,6 +5,8 @@ namespace Vesper;
 
 internal static class PlaybackCore
 {
+    internal static int ProviderExchangeSeconds => Call(new { op = "provider.policy" }).GetProperty("exchange").GetInt32();
+
     private static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     [DllImport("vesper_playback", CallingConvention = CallingConvention.Cdecl)]

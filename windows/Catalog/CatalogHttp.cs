@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace Vesper;
 
@@ -22,7 +23,9 @@ internal static partial class CatalogHttp
 {
     private const int GateLimit = 16;
     private const int MemoryLimit = 384;
-    private static readonly TimeSpan StaleRawAge = TimeSpan.FromDays(7);
+    private static readonly JsonElement Rules = PlaybackCore.Call(new { op = "provider.catalog" });
+    internal static TimeSpan Duration(string key) => TimeSpan.FromSeconds(Rules.GetProperty(key).GetInt32());
+    private static readonly TimeSpan StaleRawAge = Duration("staleRaw");
 
     private static readonly HttpClient Client = CreateClient();
     private static readonly SemaphoreSlim ShikiGate = new(1, 1);
@@ -77,7 +80,7 @@ internal static partial class CatalogHttp
             AllowAutoRedirect = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
-            ConnectTimeout = TimeSpan.FromSeconds(4),
+            ConnectTimeout = Duration("connect"),
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             MaxConnectionsPerServer = 16
         };
@@ -87,43 +90,17 @@ internal static partial class CatalogHttp
         return client;
     }
 
-    private static TimeSpan Ttl(CatalogFetchKind kind) => kind switch
-    {
-        CatalogFetchKind.Feed => TimeSpan.FromMinutes(30),
-        CatalogFetchKind.Listing => TimeSpan.FromMinutes(30),
-        CatalogFetchKind.Detail => TimeSpan.FromHours(12),
-        _ => TimeSpan.FromMinutes(10)
-    };
+    private static int Limit(CatalogFetchKind kind, string field) =>
+        Rules.GetProperty(kind.ToString()).GetProperty(field).GetInt32();
 
-    private static TimeSpan TimeoutFor(CatalogFetchKind kind) => kind switch
-    {
-        CatalogFetchKind.Feed => TimeSpan.FromSeconds(6),
-        CatalogFetchKind.Listing => TimeSpan.FromSeconds(5),
-        CatalogFetchKind.Detail => TimeSpan.FromSeconds(4),
-        _ => TimeSpan.FromSeconds(5)
-    };
-
-    private static int MaxBytes(CatalogFetchKind kind) => kind switch
-    {
-        CatalogFetchKind.Feed => 4 * 1024 * 1024,
-        CatalogFetchKind.Listing => 2 * 1024 * 1024,
-        CatalogFetchKind.Detail => 1024 * 1024,
-        _ => 4 * 1024 * 1024
-    };
-
-    // A parsed feed must not outlive the exact HTTP response it came from.
-    internal static long FreshUntil(string url, string body) =>
-        Memory.TryGetValue(url, out RawEntry? hit) && ReferenceEquals(hit.Body, body) ? hit.Expires : 0;
-
-    internal static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct,
-        Func<CancellationToken, Task<string>>? load = null)
+    internal static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsHttps(url)) throw new IOException("Некорректный адрес");
         long now = Environment.TickCount64;
         if (!Refresh && Memory.TryGetValue(url, out RawEntry? hit) && hit.Expires > now) return hit.Body;
 
-        long ttlMs = (long)Ttl(kind).TotalMilliseconds;
+        long ttlMs = 1000L * Limit(kind, "ttl");
         long wall = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (TryReadDisk(url, out string diskBody, out long diskSaved))
         {
@@ -135,18 +112,18 @@ internal static partial class CatalogHttp
             }
         }
 
-        if (!url.StartsWith(ShikimoriCatalog.Shiki + "/", StringComparison.Ordinal))
-            return await LoadAsync(url, kind, ttlMs, load, ct).ConfigureAwait(false);
+        if (!url.StartsWith("https://shikimori.io/", StringComparison.Ordinal))
+            return await LoadAsync(url, kind, ttlMs, ct).ConfigureAwait(false);
 
         await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (!Refresh && Memory.TryGetValue(url, out hit) && hit.Expires > Environment.TickCount64) return hit.Body;
-            long wait = _lastShikiTicks + 160 - Environment.TickCount64;
+            long wait = _lastShikiTicks + Rules.GetProperty("shikiDelayMs").GetInt32() - Environment.TickCount64;
             if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
             try
             {
-                return await LoadAsync(url, kind, ttlMs, load, ct).ConfigureAwait(false);
+                return await LoadAsync(url, kind, ttlMs, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -160,13 +137,12 @@ internal static partial class CatalogHttp
     }
 
     private static async Task<string> LoadAsync(string url, CatalogFetchKind kind, long ttlMs,
-        Func<CancellationToken, Task<string>>? load, CancellationToken ct)
+        CancellationToken ct)
     {
         try
         {
             string body;
             if (NetworkOverride != null) body = await NetworkOverride(url, kind, ct).ConfigureAwait(false);
-            else if (load != null) body = await load(ct).ConfigureAwait(false);
             else body = await FetchNetworkAsync(url, kind, ct).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(body)) throw new IOException("Пустой ответ");
             long saved = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -213,7 +189,7 @@ internal static partial class CatalogHttp
         long now = Environment.TickCount64;
         if (Images.TryGetValue(url, out ImageEntry? hit) && hit.Expires > now) return hit.Ok;
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        timeout.CancelAfter(Duration("image"));
         bool acquired = false;
         try
         {
@@ -293,7 +269,7 @@ internal static partial class CatalogHttp
     private static async Task<string> FetchNetworkAsync(string url, CatalogFetchKind kind, CancellationToken ct)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeoutFor(kind));
+        timeout.CancelAfter(TimeSpan.FromSeconds(Limit(kind, "seconds")));
         bool acquired = false;
         try
         {
@@ -305,7 +281,7 @@ internal static partial class CatalogHttp
             using HttpResponseMessage response = await Client
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if ((int)response.StatusCode != 200) throw new IOException("HTTP " + (int)response.StatusCode);
-            int limit = MaxBytes(kind);
+            int limit = Limit(kind, "bytes");
             await using Stream stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             using MemoryStream memory = new();
             byte[] buffer = new byte[16 * 1024];

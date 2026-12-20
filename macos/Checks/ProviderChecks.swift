@@ -3,6 +3,8 @@ import Foundation
 // Drive the same process routing and decoder as Overview, with a fixture engine.
 @main struct SourceChecks {
     struct Request:Decodable {
+        let op:String?
+        let cancel:Bool?
         let selected:Stream?
         let download:Bool?
     }
@@ -11,6 +13,24 @@ import Foundation
     static func main() async throws {
         let input=try JSONDecoder().decode(Request.self,from:FileHandle.standardInput.readDataToEndOfFile())
         do {
+            if let op=input.op,op != "prepare" {
+                let item=FilmInfo(id:"zona/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",
+                                  series:false,anime:op=="sources",year:2021,episodes:0,season:0,liberty:0,shiki:0,
+                                  minutes:150,rating:0,genres:[],countries:[])
+                let task=Task {try await Lookup(op:op,film:item,section:"movies").run()}
+                if input.cancel==true {
+                    try await Task.sleep(for:.milliseconds(500))
+                    task.cancel()
+                }
+                let result=try await task.value
+                switch op {
+                case "path":print(result.path ?? "")
+                case "catalog":print(result.items?.first?.title ?? "")
+                case "gallery":print(result.images?.count ?? 0)
+                default:print(String(decoding:try JSONEncoder().encode(Reply(sources:result.sources ?? [])),as:UTF8.self))
+                }
+                return
+            }
             let rows:[Stream]
             if let row=input.selected {
                 rows=[try await row.prepared(download:input.download ?? false)]

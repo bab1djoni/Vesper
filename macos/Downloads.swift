@@ -1,7 +1,23 @@
 import AVFoundation
 import SwiftUI
 
+enum DownloadSpace {
+    static func allows(free:Int64, bytes:Int64, remux:Bool=false) -> Bool {
+        guard free>=0,bytes>=0 else {return false}
+        let result=PlaybackCore.call("downloads.space",["free":free,"bytes":bytes,"remux":remux])
+        return result["allowed"] as? Bool == true
+    }
+
+    static func require(_ folder:URL, bytes:Int64, remux:Bool=false) throws {
+        // Some network volumes do not report available space.
+        let volume=URL(fileURLWithPath:folder.path,isDirectory:true)
+        guard let free=try? volume.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,free>=0 else {return}
+        if !allows(free:Int64(free),bytes:bytes,remux:remux){throw CocoaError(.fileWriteOutOfSpace)}
+    }
+}
+
 final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
+    private let folder:URL
     private let file:FileHandle
     private let url:URL
     private let progress:@Sendable(Int64,Int64)->Void
@@ -12,6 +28,7 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     private var error:Error?
     init(_ url:URL,to target:URL,progress:@escaping @Sendable(Int64,Int64)->Void)throws{
         self.url=url;self.progress=progress
+        folder=target.deletingLastPathComponent()
         try Data().write(to:target,options:.withoutOverwriting)
         file=try FileHandle(forWritingTo:target)
     }
@@ -41,6 +58,15 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
         }
         return bytes <= directLimit && expected <= directLimit
     }
+    func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive response:URLResponse,
+                    completionHandler:@escaping(URLSession.ResponseDisposition)->Void) {
+        do {
+            guard let http=response as? HTTPURLResponse,http.statusCode==200,
+                  Self.allows(url,bytes:0,expected:http.expectedContentLength) else {throw URLError(.badServerResponse)}
+            try DownloadSpace.require(folder,bytes:max(0,http.expectedContentLength))
+            completionHandler(.allow)
+        } catch {self.error=error;completionHandler(.cancel)}
+    }
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data){
         do {
             guard let http=dataTask.response as? HTTPURLResponse,http.statusCode==200,
@@ -54,6 +80,9 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
                     let isMP4=signature[4..<8].elementsEqual("ftyp".utf8)
                     guard url.pathExtension.lowercased()=="webm" ? isWebM : isMP4 else {throw URLError(.cannotDecodeContentData)}
                 }
+            }
+            if http.expectedContentLength<=0 && (size==0 || size >> 22 != (size+Int64(data.count)) >> 22) {
+                try DownloadSpace.require(folder,bytes:0)
             }
             try file.write(contentsOf:data)
             size+=Int64(data.count)
@@ -103,11 +132,14 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     func finalizing() {
         if transition("Finalizing") != nil { state="Сохранение файла…" }
     }
-    func finish(at target:URL?=nil) {
+    func finish(at target:URL?=nil, error:Error?=nil) {
         let next = target != nil ? "Completed" : (Task.isCancelled ? "Canceled":"Failed")
         guard transition(next) != nil else { return }
         file = target
         state = target != nil ? "Загружено" : (Task.isCancelled ? "Отменено":"Не удалось скачать видео")
+        if next=="Failed",let issue=error as? CocoaError,issue.code == .fileWriteOutOfSpace {
+            state="Недостаточно места на диске"
+        }
     }
     func update(_ n:Int64,_ length:Int64) {
         guard let reply=transition("Downloading",n,length) else {return}
@@ -168,7 +200,7 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
                 while fm.fileExists(atPath:target.path){n+=1;target=folder.appendingPathComponent(safe+" (\(n))."+format)}
                 try fm.moveItem(at:temp,to:target)
                 job.finish(at:target)
-            }catch{job.finish()}
+            }catch{job.finish(error:error)}
         }
     }
 
@@ -178,6 +210,7 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     }
 
     private func savePlaylist(_ source:URL, height:Int, in folder:URL, job:Job) async throws {
+        try DownloadSpace.require(folder,bytes:0)
         let worker=try EngineProcess(directory:folder)
         job.engine=worker
         defer {worker.stop();job.engine=nil}
@@ -185,7 +218,10 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
         for try await line in worker.output.fileHandleForReading.bytes.lines {
             try Task.checkCancellation()
             let reply=try JSONDecoder().decode(DownloadReply.self,from:Data(line.utf8))
-            if let bytes=reply.bytes {job.update(bytes,0)}
+            if let bytes=reply.bytes {
+                job.update(bytes,0)
+                if reply.done != true {try DownloadSpace.require(folder,bytes:0)}
+            }
             if reply.done == true {
                 job.finalizing()
                 if reply.remux == true {try await remux(in:folder,job:job)}
@@ -198,6 +234,9 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     // Only the native libVLC helper reads input.ts. Both filenames are fixed
     // and isolated inside the newly created per-job directory.
     private func remux(in folder:URL,job:Job) async throws {
+        let input=folder.appendingPathComponent("input.ts")
+        guard let length=try input.resourceValues(forKeys:[.fileSizeKey]).fileSize,length>0 else {throw URLError(.cannotDecodeContentData)}
+        try DownloadSpace.require(folder,bytes:Int64(length),remux:true)
         guard let helper=Bundle.main.url(forAuxiliaryExecutable:"vesper-remux") else {throw URLError(.fileDoesNotExist)}
         let process=Process()
         process.executableURL=helper

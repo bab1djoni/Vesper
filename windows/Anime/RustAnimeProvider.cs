@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace Vesper;
 
@@ -8,7 +7,6 @@ namespace Vesper;
 internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task<JsonDocument>> exchange)
 {
     private readonly AnimeCache cache = new();
-    private static readonly Regex Master = new(@"\A/s[0-9]{1,3}/[a-f0-9]{32}\z");
 
     internal void Clear() => cache.Clear();
 
@@ -16,10 +14,10 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
         Film film, int episode, string provider, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (provider is not ("animevost" or "tsm" or "sameband" or "animedia" or "anidub") ||
-            film == null || !film.Anime || film.Year is < 1900 or > 2100) return [];
-        if (film.Series ? episode is < 1 or > 99999 || film.Season is < 1 or > 999
-                        : episode != 0 || AnimeService.SeriesOnly(provider)) return [];
+        if (film == null || !film.Anime || film.Year is < 1900 or > 2100) return [];
+        var policy = PlaybackCore.Call(new { op = "provider.policy", provider, film.Series, film.Season });
+        if (!policy.GetProperty("anime").GetBoolean() || !policy.GetProperty("allowed").GetBoolean()) return [];
+        if (film.Series ? episode is < 1 or > 99999 || film.Season is < 1 or > 999 : episode != 0) return [];
         string title = AnimeText.Clean(film.Title);
         if (title.Length is 0 or > 180) return [];
 
@@ -54,7 +52,7 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
     internal async Task<StreamOption?> PrepareAniDubAsync(StreamOption selected, string userAgent, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (selected.AniDubMaster is not { } path || !Master.IsMatch(path) ||
+        if (selected.AniDubMaster is not { } path ||
             selected.Height is < 1 or > 4320 || !Allowed("anidub", selected.Url, path)) return null;
 
         // The engine refreshes the master and verifies the selected playlist with the playback user agent.
@@ -114,20 +112,6 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
         return options.AsReadOnly();
     }
 
-    // Constrain the engine reply again where a URL enters the desktop player.
-    private static bool Allowed(string provider, string url, string master)
-    {
-        if (url.Length is 0 or > 8192 || url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '#' or '\\') ||
-            url.Contains("..", StringComparison.Ordinal)) return false;
-        return provider switch
-        {
-            "animevost" => Regex.IsMatch(url, @"\Ahttps://video\.animetop\.info/(?:720/)?[1-9][0-9]{0,11}\.mp4\z"),
-            "tsm" => Regex.IsMatch(url, @"\Ahttps://nero\.studiomir\.club/animes/vids/encoded/[1-9][0-9]{0,7}/[1-9][0-9]{0,7}/hls/(720|1080|4k)/[0-9a-f]{32}_\1\.m3u8\z"),
-            "sameband" => Regex.IsMatch(url, @"\Ahttps://sameband\.studio/v/anime/(?:[A-Za-z0-9_.'!()/-]|%20)+\.m3u8\z"),
-            "animedia" => Regex.IsMatch(url, @"\Ahttps://a[0-9]+\.aser\.pro/content/stream/[A-Za-z0-9_-]+/[0-9]+_[0-9]+/hls/[0-9]+/index\.m3u8\z"),
-            "anidub" => Master.IsMatch(master) && Regex.IsMatch(url,
-                $@"\Ahttps://cdn[0-9]+\.anivids\.link/vod[0-9]+{master}/[a-z0-9]+\.mp4/chunk\.m3u8(?:\?.*)?\z"),
-            _ => false
-        };
-    }
+    private static bool Allowed(string provider, string url, string master) =>
+        PlaybackCore.Call(new { op = "provider.url", provider, url, master }).GetProperty("allowed").GetBoolean();
 }

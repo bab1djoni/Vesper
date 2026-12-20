@@ -70,6 +70,26 @@ pub(super) fn handle(input: &Value) -> Option<Value> {
         }
         "downloads.transition" => transition(input),
         "downloads.cache" => cache(input),
+        "downloads.rewind" => Some(match super::rewind::rewrite(input["text"].as_str()?) {
+            Ok((manifest, segments)) => json!({"manifest":manifest,"segments":segments}),
+            Err(reason) => json!({"error":reason}),
+        }),
+        "downloads.space" => {
+            let free = input["free"].as_u64()?;
+            // Unknown lengths use one write window, checked again as data arrives.
+            let bytes = match input["bytes"].as_u64()? {
+                0 => 4 << 20,
+                known => known,
+            };
+            // Remux writes a second file while the input is still present.
+            let overhead = if input["remux"] == true {
+                bytes / 20
+            } else {
+                0
+            };
+            let needed = bytes.saturating_add(overhead);
+            Some(json!({"allowed":free>=needed,"needed":needed}))
+        }
         "downloads.manifest" => {
             let text = input["text"].as_str()?;
             let height = input["height"].as_i64()?.max(0).try_into().ok()?;
@@ -115,6 +135,21 @@ pub(super) fn handle(input: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disk_checks_include_the_new_container_without_counting_input_twice() {
+        let allowed = |bytes: u64, free: u64, remux: bool| {
+            handle(&json!({"op":"downloads.space","free":free,"bytes":bytes,"remux":remux}))
+                .unwrap()["allowed"]
+                == true
+        };
+        assert!(!allowed(0, (4 << 20) - 1, false));
+        assert!(allowed(0, 4 << 20, false));
+        assert!(allowed(100, 100, false));
+        assert!(!allowed(101, 100, false));
+        assert!(!allowed(100, 104, true));
+        assert!(allowed(100, 105, true));
+        assert!(!allowed(i64::MAX as u64, i64::MAX as u64, true));
+    }
     #[test]
     fn admission_is_scoped_to_episode_and_source() {
         let mut job = json!({"op":"downloads.begin","film":"show","season":1,"episode":1,

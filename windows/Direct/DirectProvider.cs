@@ -8,30 +8,31 @@ namespace Vesper;
 // Provider IDs belong to the engine. Keep the existing desktop names in saved preferences.
 internal sealed class DirectProvider : IVideoProvider
 {
-    internal static readonly DirectProvider Rutube = new("rutube", "RUTUBE", 18);
-    internal static readonly DirectProvider Ok = new("ok", "ОК", 10);
-    internal static readonly DirectProvider Mosfilm = new("mosfilm", "Мосфильм", 15);
-    internal static readonly DirectProvider Archive = new("archive", "Internet Archive", 12);
-    internal static readonly DirectProvider Commons = new("commons", "Wikimedia Commons", 10);
+    internal static readonly DirectProvider Rutube = new("rutube", "RUTUBE");
+    internal static readonly DirectProvider Ok = new("ok", "ОК");
+    internal static readonly DirectProvider Mosfilm = new("mosfilm", "Мосфильм");
+    internal static readonly DirectProvider Archive = new("archive", "Internet Archive");
+    internal static readonly DirectProvider Commons = new("commons", "Wikimedia Commons");
 
     private readonly string id;
     public string Name { get; }
     public TimeSpan Timeout { get; }
 
-    private DirectProvider(string id, string name, int timeout)
+    private DirectProvider(string id, string name)
     {
         this.id = id;
         Name = name;
-        Timeout = TimeSpan.FromSeconds(timeout);
+        Timeout = PolicyTimeout(id);
     }
 
-    public bool Supports(VideoRequest request) => id switch
-    {
-        "mosfilm" => !request.Series && request.Year >= 1924
-            && request.Title.Any(c => c is >= 'А' and <= 'я' or 'ё' or 'Ё'),
-        "archive" or "commons" => !request.Series && request.Year > 0,
-        _ => true
-    };
+    internal static TimeSpan PolicyTimeout(string provider) => TimeSpan.FromSeconds(
+        PlaybackCore.Call(new { op = "provider.policy", provider }).GetProperty("seconds").GetInt32());
+
+    internal static bool Supports(string provider, VideoRequest request) =>
+        PlaybackCore.Call(new { op = "provider.policy", provider, request.Title, request.Year, request.Series })
+            .GetProperty("allowed").GetBoolean();
+
+    public bool Supports(VideoRequest request) => Supports(id, request);
 
     internal static JsonObject Request(string provider, VideoRequest query, VideoSource? source = null)
     {
@@ -65,8 +66,8 @@ internal sealed class DirectProvider : IVideoProvider
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (provider == null ? query.Year <= 0 : !provider.Supports(query)) return [];
-        using var reply = await ProviderEngine.CallAsync(Request(provider?.id ?? "mobile", query), ct).ConfigureAwait(false);
+        if (!Supports(provider?.id ?? "mobile", query)) return [];
+        using var reply = await ProviderEngine.CallAsync(Request(provider?.id ?? "mobile", query), ct, PlaybackCore.ProviderExchangeSeconds).ConfigureAwait(false);
         return ReadSources(provider, query, reply.RootElement);
     }
 
@@ -90,7 +91,7 @@ internal sealed class DirectProvider : IVideoProvider
     {
         ct.ThrowIfCancellationRequested();
         if (source.Provider != Name || !Supports(source.Request)) return [];
-        using var reply = await ProviderEngine.CallAsync(Request(id, source.Request, source), ct).ConfigureAwait(false);
+        using var reply = await ProviderEngine.CallAsync(Request(id, source.Request, source), ct, PlaybackCore.ProviderExchangeSeconds).ConfigureAwait(false);
         return ReadStreams(source, reply.RootElement);
     }
 
@@ -120,14 +121,14 @@ internal sealed class DirectProvider : IVideoProvider
     private bool Allowed(string url)
     {
         if (!DownloadSources.TryValidateOnlineUrl(url, out var kind, out var uri, out _)) return false;
-        string host = uri.IdnHost;
+        if (!PlaybackCore.Call(new { op = "provider.url", provider = id, url }).GetProperty("allowed").GetBoolean())
+            return false;
         return id switch
         {
             "ok" => DownloadSources.IsOkVideoFile(uri),
-            "archive" => kind == OnlineDownloadKind.DirectMp4 && host.EndsWith(".archive.org", StringComparison.Ordinal),
+            "archive" => kind == OnlineDownloadKind.DirectMp4,
             "commons" => kind == OnlineDownloadKind.DirectWebM,
-            "rutube" or "mosfilm" => kind == OnlineDownloadKind.Hls && (host is "rutube.ru" or "rtbcdn.ru"
-                || host.EndsWith(".rutube.ru", StringComparison.Ordinal) || host.EndsWith(".rtbcdn.ru", StringComparison.Ordinal)),
+            "rutube" or "mosfilm" => kind == OnlineDownloadKind.Hls,
             _ => false
         };
     }
