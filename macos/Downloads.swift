@@ -1,6 +1,7 @@
+import AVFoundation
 import SwiftUI
 
-private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
+final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     private let file:FileHandle
     private let url:URL
     private let progress:@Sendable(Int64,Int64)->Void
@@ -32,10 +33,19 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void) {
         completionHandler(request.url?.scheme=="https" && request.url?.host==url.host ? request:nil)
     }
+    static func allows(_ url:URL, bytes:Int64, expected:Int64) -> Bool {
+        if url.scheme=="http", url.host=="127.0.0.1", expected>0 {
+            return bytes <= expected
+        }
+        let limit:Int64 = 64 << 30
+        return bytes <= limit && expected <= limit
+    }
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data){
         do {
             guard let http=dataTask.response as? HTTPURLResponse,http.statusCode==200,
-                http.mimeType != "text/html",size+Int64(data.count) <= 64<<30 else {throw URLError(.badServerResponse)}
+                http.mimeType != "text/html",
+                Self.allows(url,bytes:size+Int64(data.count),expected:http.expectedContentLength)
+                else {throw URLError(.badServerResponse)}
             if url.scheme=="https" && signature.count<16 {
                 signature.append(data.prefix(16-signature.count))
                 if signature.count==16 {
@@ -139,7 +149,7 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
                 let raw=url
                 let ext=raw.pathExtension.lowercased()
                 let format=["mkv","mp4","m4v","webm","avi","ts","m2ts","mov","mpg","mpeg"].contains(ext) ? ext : "mp4"
-                guard raw.scheme=="https" || engine != nil && raw.host=="127.0.0.1" else {throw URLError(.badURL)}
+                guard raw.scheme=="https" || engine != nil && raw.scheme=="http" && raw.host=="127.0.0.1" else {throw URLError(.badURL)}
                 if ext=="m3u8" {
                     try await savePlaylist(raw, in:scratch, job:job)
                 }else{
@@ -195,11 +205,41 @@ private final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Send
         try Task.checkCancellation()
         guard process.terminationStatus==0 else {throw URLError(.cannotCreateFile)}
         let output=folder.appendingPathComponent("output.mp4")
-        let file=try FileHandle(forReadingFrom:output)
-        defer {try? file.close()}
-        guard let header=try file.read(upToCount:16),header.count==16,
-              header[4..<8].elementsEqual("ftyp".utf8) else {throw URLError(.cannotDecodeContentData)}
+        try await Self.validateRemux(output)
+        try Task.checkCancellation()
         try FileManager.default.moveItem(at:output,to:folder.appendingPathComponent("video.part"))
+    }
+
+    nonisolated static func validateRemux(_ output:URL) async throws {
+        let invalid = URLError(.cannotDecodeContentData)
+        let file = try FileHandle(forReadingFrom:output)
+        defer {try? file.close()}
+        let end = try file.seekToEnd()
+        var offset:UInt64 = 0
+        var movie = false, media = false
+        while offset < end {
+            try Task.checkCancellation()
+            try file.seek(toOffset:offset)
+            guard let header = try file.read(upToCount:16), header.count >= 8 else {throw invalid}
+            let type = String(decoding:header[4..<8],as:UTF8.self)
+            var size = header.prefix(4).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+            let headerSize:UInt64 = size == 1 ? 16 : 8
+            if size == 1 {
+                guard header.count == 16 else {throw invalid}
+                size = header.suffix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+            }
+            guard size >= headerSize, size <= end-offset, (offset == 0) == (type == "ftyp") else {throw invalid}
+            if type == "ftyp", size-headerSize < 8 {throw invalid}
+            if type == "moov" {
+                guard !movie, size > headerSize else {throw invalid}
+                movie = true
+            }
+            if type == "mdat", size > headerSize {media = true}
+            offset += size
+        }
+        guard movie, media else {throw invalid}
+        let asset = AVURLAsset(url:output)
+        guard try await !asset.loadTracks(withMediaType:.video).isEmpty else {throw invalid}
     }
 }
 
