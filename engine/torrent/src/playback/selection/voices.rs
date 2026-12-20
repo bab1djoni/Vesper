@@ -286,7 +286,14 @@ fn audio(input: &Value) -> Option<usize> {
         if input["subtitle"] == true && !ru {
             continue;
         }
-        let score = 2 * u8::from(studio_in_label(studio, label)) + u8::from(ru);
+        let exact = input["subtitle"] != true
+            && !display(studio).is_empty()
+            && (same_studio(studio, label) || same_studio(studio, text(&row["name"])));
+        let score = if exact {
+            4
+        } else {
+            2 * u8::from(studio_in_label(studio, label))
+        } + u8::from(ru);
         if score > best_score {
             best = Some(i);
             best_score = score;
