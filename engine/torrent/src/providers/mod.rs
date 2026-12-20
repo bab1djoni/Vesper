@@ -1,5 +1,6 @@
 //! Public video providers. Searches yield stable publication keys. Only extraction
 //! returns playback URLs, so clients can refresh one selection without reranking.
+mod animego;
 mod animevost;
 mod desktop;
 mod http;
@@ -155,6 +156,8 @@ fn decode(text: &str) -> String {
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 struct Request {
+    page: u32,
+    series: Option<bool>,
     provider: String,
     mode: String,
     query: Query,
@@ -303,6 +306,9 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
             ..Reply::default()
         });
     }
+    if r.mode == "catalog" && p == "animego" {
+        return animego::catalog(http, q, r.page, r.series).await;
+    }
     if r.mode != "refresh" && !q.valid() {
         return Err(Error::Invalid);
     }
@@ -329,6 +335,7 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
         ("refresh", "anidub") if (1..=4320).contains(&r.height) => {
             sites::refresh(http, &r.master, r.height).await?
         }
+        ("resolve", "animego") => animego::resolve(http, q).await?,
         ("resolve", "animevost") => animevost::resolve(http, q).await?,
         ("resolve", "tsm") => tsm::resolve(http, q).await?,
         ("resolve", "anidub" | "sameband" | "animedia") => sites::resolve(http, q, p).await?,

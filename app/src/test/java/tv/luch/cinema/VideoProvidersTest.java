@@ -57,6 +57,7 @@ public class VideoProvidersTest {
         StreamTarget episode=target("anime-53",3);
         for(AnimeRoute route:AnimeRoute.values()){
             String url=switch(route){
+                case ANIMEGO -> "https://test.ya-low1.site/ab/Abc12345678/master.m3u8";
                 case SAMEBAND -> "https://sameband.studio/v/anime/a/index.m3u8";
                 case ANIMEVOST -> "https://video.animetop.info/720/245.mp4";
                 case TSM -> "https://nero.studiomir.club/animes/vids/encoded/1/2/hls/720/0123456789abcdef0123456789abcdef_720.m3u8";
@@ -65,11 +66,13 @@ public class VideoProvidersTest {
                 default -> "";
             };
             if(url.isEmpty())continue;
-            Reply reply=new Reply(anime(route.route,url));
+            String response=anime(route.route,url);
+            if(route==AnimeRoute.ANIMEGO)response=response.replace("'height':720","'height':720,'voice':'JAM CLUB'");
+            Reply reply=new Reply(response);
             replies.add(reply);
             List<Source> options=videos.anime(route,episode);
             assertEquals(url,options.get(0).uri);
-            assertEquals("720p",options.get(0).label);
+            assertEquals(route==AnimeRoute.ANIMEGO?"JAM CLUB · Авто до 720p":"720p",options.get(0).label);
             assertSame(options,videos.anime(route,episode));
             JSONObject q=reply.request(route.route,"resolve").getJSONObject("query");
             assertEquals("anime-53",q.getString("filmId"));
@@ -85,7 +88,7 @@ public class VideoProvidersTest {
             assertEquals(85,q.getInt("liberty"));
             assertEquals("https://example.org/star.jpg",q.getString("poster"));
             videos.clear(route);
-            replies.add(new Reply(anime(route.route,url)));
+            replies.add(new Reply(response));
             assertNotSame(options,videos.anime(route,episode));
             replies.add(new Reply("{'streams':[]}"));
             assertTrue(videos.anime(route,target("anime-53",4)).isEmpty());

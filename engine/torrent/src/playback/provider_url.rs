@@ -64,6 +64,14 @@ pub fn allowed(name: &str, url: &str, master: &str) -> bool {
         "archive" => subdomain("archive.org"),
         "commons" => host == "upload.wikimedia.org",
         "published" => host == "vibio.tv" || subdomain("vibio.tv"),
+        "animego" => {
+            static PLAYER: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(
+                r"\Ahttps://[a-z0-9-]{1,63}\.ya-(?:ligh123|low1)\.site/[a-z0-9]{2}/[A-Za-z0-9_-]{8,32}/master\.m3u8\z"
+            ).unwrap()
+            });
+            PLAYER.is_match(url)
+        }
         "animevost" => VOST.is_match(url),
         "tsm" => MIR.captures(url).is_some_and(|m| m[1] == m[2]),
         "sameband" => BAND.is_match(url),

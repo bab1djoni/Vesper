@@ -1043,14 +1043,15 @@ await Check("catalog cache invalidates legacy guessed-country results", async ()
     {
         Directory.CreateDirectory(Documents.ResultsDir);
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        const string animeScope = "q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n|go1";
         string legacy = $$"""
-            {"Version":2,"Section":"anime","Query":"q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n","Saved":{{now}},"HasMore":false,
+            {"Version":2,"Section":"anime","Query":"{{animeScope}}","Saved":{{now}},"HasMore":false,
              "Items":[{"Id":"anime-9001","Title":"Фикстура","Original":"Fixture","Year":2024,
                "Series":true,"Anime":true,"Poster":"https://aniliberty.top/storage/releases/posters/90001/poster.jpg",
                "Backdrop":"","Overview":"","Rating":8.1,"Episodes":2,"Season":1,"Shiki":9001,"Liberty":90001,
                "Genres":["Драма"],"Countries":["Япония"]}]}
             """;
-        string path = Path.Combine(Documents.ResultsDir, Documents.Hash("anime|q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n") + ".json");
+        string path = Path.Combine(Documents.ResultsDir, Documents.Hash("anime|" + animeScope) + ".json");
         File.WriteAllText(path, legacy);
         CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline");
         Assert((await CatalogService.LoadAsync("anime", "", default)).Count == 0, "legacy version accepted");

@@ -12,7 +12,7 @@ internal static class RustAnimeTests
 
     internal static void Register(List<(string, Func<Task>)> tests)
     {
-        tests.Add(("Anime: map all five Rust providers and cache by request", ContractAsync));
+        tests.Add(("Anime: map all Rust providers and cache by request", ContractAsync));
         tests.Add(("Anime: send zero season and episode for movies", MovieAsync));
         tests.Add(("Anime: guard invalid queries and reject untrusted replies", RejectInvalidAsync));
         tests.Add(("Anime: never cache empty, failed or canceled results", RetryAsync));
@@ -33,6 +33,7 @@ internal static class RustAnimeTests
         var requests = new List<JsonObject>();
         var providers = new Dictionary<string, (string Studio, string Label, string Url)>
         {
+            ["animego"] = ("JAM CLUB", "Плеер сайта · Авто", "https://test.ya-low1.site/ab/Abc12345678/master.m3u8"),
             ["animevost"] = ("AnimeVost", "720p", Vost),
             ["tsm"] = ("Студия МИР", "720p", "https://nero.studiomir.club/animes/vids/encoded/107/2/hls/720/070cb4c10efb65ceff705ba370d3d0be_720.m3u8"),
             ["sameband"] = ("Студийная Банда", "SameBand", "https://sameband.studio/v/anime/Star/Star%20-%2002_RUS_1/index.m3u8"),
@@ -57,7 +58,7 @@ internal static class RustAnimeTests
             Check.Equal(id == "anidub" ? Master : null, option.AniDubMaster);
             Check.Count(1, await client.ResolveAsync(Series, 2, id, default));
         }
-        Check.Equal(5, requests.Count);
+        Check.Equal(providers.Count, requests.Count);
         foreach (var request in requests)
         {
             Check.Same("provider", request["op"]!.GetValue<string>());
@@ -76,7 +77,7 @@ internal static class RustAnimeTests
         await client.ResolveAsync(Series with { Season = 1 }, 2, "animevost", default);
         client.Clear();
         await client.ResolveAsync(Series, 2, "animevost", default);
-        Check.Equal(8, requests.Count);
+        Check.Equal(providers.Count + 3, requests.Count);
     }
 
     private static async Task MovieAsync()

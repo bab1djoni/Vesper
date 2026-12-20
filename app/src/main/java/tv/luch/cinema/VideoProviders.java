@@ -34,6 +34,14 @@ final class VideoProviders {
         return session.exchange(args,EXCHANGE_MS);
     }
 
+    List<Film> animeCatalog(CatalogCore.Query term,boolean series,int page,int year)throws IOException,JSONException{
+        JSONObject args=new JSONObject().put("page",page).put("query",new JSONObject()
+            .put("title",term==null?"":term.title).put("year",term==null?year:term.year));
+        if(term==null)args.put("series",series);
+        JSONArray rows=exchange("animego","catalog",args).getJSONArray("films");
+        return AnimeCatalog.cards(new JSONObject().put("items",rows));
+    }
+
     List<Film> catalog(CatalogCore.Query term)throws IOException,JSONException{
         int year=term.year;
         String title=term.title;
@@ -135,6 +143,11 @@ final class VideoProviders {
         String url=row.getString("url"),master=row.optString("master","");
         int height=row.getInt("height");
         if(!allowed(route.name().toLowerCase(Locale.ROOT),url,master))throw invalid();
+        if(route==AnimeRoute.ANIMEGO){
+            String voice=row.getString("voice").trim();
+            if(voice.isEmpty()||voice.length()>100)throw invalid();
+            return new Source(url,voice+" · Авто до "+height+"p",height,-1,master,voice);
+        }
         return new Source(url,height+"p",height,-1,master);
     }
 
