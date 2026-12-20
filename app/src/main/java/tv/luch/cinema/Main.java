@@ -479,7 +479,7 @@ public final class Main extends Stage {
     }
     void homeFocus(int at){
         index=at;rememberCover();
-        railCount.setText((index+1)+" из "+shelves.get(line).size());
+        showRailCount(shelves.get(line),true);
         homeHint();
     }
     void homeHint(){
@@ -502,6 +502,9 @@ public final class Main extends Stage {
             else footer.setText(status);
         },1800);
     }
+    private void showRailCount(List<Film> list,boolean selected){
+        railCount.setText(list==trending&&busy[MOVIE]?"Загрузка…":selected?(index+1)+" из "+list.size():"");
+    }
     void row(boolean select){
         if(shelves.isEmpty()){
             rail.setVisibility(View.GONE);boundShelf=null;
@@ -512,7 +515,7 @@ public final class Main extends Stage {
         List<Film> list=shelves.get(line);
         String shelf=shelfNames.get(line);
         if(!shelf.contentEquals(railName.getText()))railName.setText(shelf);
-        railCount.setText(select?(index+1)+" из "+list.size():"");
+        showRailCount(list,select);
         String offsetKey="start."+shelfNames.get(line);
         int start=rows.getInt(offsetKey,0);
         if(index<start||index>=start+strip.length)start=index-4;
@@ -549,7 +552,7 @@ public final class Main extends Stage {
         if(next<0||next>=shelves.get(line).size())return;
         if(next>=railStart&&next<railStart+strip.length)focus(strip[next-railStart]);
         else{index=next;row(true);}
-        if(key==22&&shelves.get(line)==trending&&trending.size()-next<=strip.length*2
+        if(key==22&&shelves.get(line)==trending&&nearEnd(key,next,trending.size(),strip.length)
             &&!failed[MOVIE]&&offset[MOVIE]>0&&applied[MOVIE].equals(anime?animeRules(MOVIE):""))load(MOVIE,true);
     }
 
@@ -748,6 +751,9 @@ public final class Main extends Stage {
         }
         if(busy[dest]||end[dest]||!more&&offset[dest]>0)return;
         busy[dest]=true;failed[dest]=false;
+        if(more&&tab==dest&&range!=null)range.setText("Загрузка…");
+        if(more&&tab==HOME&&dest==MOVIE&&line<shelves.size()&&shelves.get(line)==trending)
+            showRailCount(trending,true);
         int rev=catalogRevision,token=++requestId[dest],initialSize=all.size();
         if(!anime){loadCombined(dest,args,rev,token,all);return;}
         class AnimePage {
@@ -772,12 +778,18 @@ public final class Main extends Stage {
                         }
                     }
                     refreshCatalog(dest,dest==MOVIE);
+                    if(complete)primeNext(dest);
                 });
             }
         }
         AnimePage page=new AnimePage();
         app.anime.list(dest==SERIES,animeModes[dest],offset[dest],null,animeYear(dest),
             items->page.receive(items,false),items->page.receive(items,true));
+    }
+    private void primeNext(int dest){
+        if(stopped||!panels.isEmpty()||offset[dest]!=1||end[dest]||failed[dest])return;
+        if(tab==dest||tab==HOME&&dest==MOVIE&&applied[dest].equals(anime?animeRules(dest):""))
+            load(dest,true);
     }
     private void refreshCatalog(int dest,boolean home){
         if(tab==dest)refreshGrid();
@@ -816,6 +828,7 @@ public final class Main extends Stage {
                     combined[dest]=catalog;
                     if(!failed[dest])offset[dest]=index+1;
                     display();
+                    primeNext(dest);
                 });
             }
             void web(List<Film> rows){
@@ -1212,7 +1225,7 @@ public final class Main extends Stage {
             nearEnd(k,next,results.size(),tiles.length))load(tab,true);
     }
     static boolean nearEnd(int key,int position,int count,int screen){
-        return (key==20||key==22)&&count>0&&position>=count-3*screen;
+        return (key==20||key==22)&&count>0&&position>=count-CatalogPlan.AHEAD_SCREENS*screen;
     }
 
     class Panel {

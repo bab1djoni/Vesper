@@ -18,6 +18,7 @@ internal static class CatalogHttp
 {
     private const int GateLimit = 16;
     private static readonly JsonElement Rules = PlaybackCore.Call(new { op = "provider.catalog" });
+    internal static int AheadScreens => Rules.GetProperty("aheadScreens").GetInt32();
     internal static TimeSpan Duration(string key) => TimeSpan.FromSeconds(Rules.GetProperty(key).GetInt32());
 
     private static readonly HttpClient Client = CreateClient();
@@ -62,7 +63,7 @@ internal static class CatalogHttp
             MaxConnectionsPerServer = 16
         };
         HttpClient client = new(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.0 Windows");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.1 Windows");
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "*/*");
         return client;
     }

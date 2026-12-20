@@ -154,6 +154,7 @@ struct NavButton:View {
     var filter=Criteria()
     var anime=false
     var panel=false
+    static let aheadScreens = CGFloat(PlaybackCore.call("provider.catalog")["aheadScreens"] as? Int ?? 1)
     var more=true
     var busy=false
     var failed=false
@@ -178,9 +179,10 @@ struct NavButton:View {
         }
     }
     private func preview(_ result:Lookup.Result, for request:UUID) {
-        guard token==request && items.isEmpty && result.preview==true else {return}
+        guard token==request && loaded==0 && result.preview==true else {return}
         var seen=Set<String>()
-        items=Film.newCards((result.items ?? []).map(\.card),seen:&seen)
+        let cards=Film.newCards((result.items ?? []).map(\.card),seen:&seen)
+        if cards.count > items.count {items=cards}
     }
     func load(_ section:String,_ term:String,next:Bool=false) async {
         let requestKey=section+"|"+term+"|"+String(filter.pageRules.hashValue)
@@ -219,10 +221,17 @@ struct NavButton:View {
                 guard token==current else{return}
                 let rows=r.items ?? []
                 let repeated = !rows.isEmpty && !visited.insert(rows.map(\.id)).inserted
-                let batch=Film.newCards(rows.map(\.card),seen:&unique)
+                var batch=Film.newCards(rows.map(\.card),seen:&unique)
                 let canContinue=r.hasMore==true && nextPage<2000 && !repeated && (attempt<16 || !batch.isEmpty)
                 if !canContinue || !batch.isEmpty {
-                    if !next {items=[];slide=0}
+                    if !next {
+                        if loaded==0 && !items.isEmpty {
+                            // Keep visible preview cards in place, using the final metadata.
+                            let order=Dictionary(items.enumerated().map {($1.id,$0)},uniquingKeysWith:min)
+                            batch.sort {order[$0.id,default:Int.max] < order[$1.id,default:Int.max]}
+                        }
+                        items=[];slide=0
+                    }
                     loaded=nextPage
                     names=unique;signatures=visited
                     items+=batch
@@ -319,8 +328,12 @@ struct Browse:View {
                         await Pictures.prefetch(urls)
                     }
                 }
-                if page.busy && !local && items.isEmpty {
-                    HStack {ProgressView().controlSize(.small);Text("Загружаем каталог…")}.frame(maxWidth:.infinity).padding(35)
+                if page.busy && !local && !filterFailed {
+                    HStack(spacing:10) {
+                        ProgressView().controlSize(.small)
+                        Text(page.loaded == 0 ? "Загружаем каталог…" : "Загружаем ещё…")
+                            .foregroundStyle(Color.muted)
+                    }.frame(maxWidth:.infinity).padding(.vertical,20)
                 } else if active && filterFailed {
                     VStack {Text("Не удалось применить фильтры каталога");Button("Повторить"){
                         filterRetry+=1
@@ -353,7 +366,9 @@ struct Browse:View {
             }
             .onScrollGeometryChange(for:CGFloat.self) { g in
                 let remaining=g.contentSize.height-g.visibleRect.maxY
-                return remaining < 3*g.containerSize.height ? g.contentSize.height : 0
+                let scrolling = g.visibleRect.minY > 0
+                let ahead = scrolling ? Page.aheadScreens * g.containerSize.height : 0
+                return remaining <= ahead ? g.contentSize.height : 0
             } action: { _,height in
                 if height>0 && !local && !filterFailed {page.requestNext(section,query)}
             }
@@ -372,7 +387,11 @@ struct Browse:View {
             .task(id:requestID){
                 if !local {
                     await page.load(section,query)
-                    if shelf == .home && !Task.isCancelled && !page.failed {
+                    guard !Task.isCancelled && !page.failed else {return}
+                    if page.loaded == 1 && shelf != .search {
+                        page.requestNext(section,query)
+                    }
+                    if shelf == .home {
                         SourcePreview.schedule(page.items,continuing:library.watching)
                     }
                 }
@@ -381,6 +400,9 @@ struct Browse:View {
     var heading:some View {
         HStack(spacing:18) {
             Text(shelf == .home ? "В каталоге" : shelf.rawValue).font(.display(shelf == .home ? 21 : 25))
+            if page.busy && !page.items.isEmpty && page.loaded == 0 {
+                ProgressView().controlSize(.small).accessibilityLabel("Загружаем каталог")
+            }
             if shelf == .shows || shelf == .movies {
                 Switcher(title:"Аниме",on:Binding(get:{page.anime},set:{ value in
                     page.anime=value;page.filter=Criteria()
