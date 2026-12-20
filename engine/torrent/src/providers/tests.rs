@@ -93,6 +93,25 @@ async fn archive_requires_matching_metadata_before_range_probe() {
     let source = find(&http, &film(), "archive").await.unwrap().remove(0);
     let streams = extract(&http, &film(), &source).await.unwrap();
     assert_eq!(streams[0].height, 720);
+    let mut variants = doc.clone();
+    for fallback in [false, true] {
+        if fallback {
+            variants["files"][1] =
+                json!({"name":"low.mp4","height":360,"length":"5500","size":"65432"});
+        }
+        let body = variants.to_string();
+        let http = Http::mock(move |url, range| match range {
+            None => Ok(body.clone()),
+            Some(_) if url.ends_with("low.mp4") => Ok("mp4".into()),
+            _ => Err(Error::Network),
+        });
+        let result = extract(&http, &film(), &source).await;
+        if fallback {
+            assert_eq!(result.unwrap()[0].height, 360);
+        } else {
+            assert!(matches!(result, Err(Error::Network)));
+        }
+    }
     for (path, bad) in [
         ("/metadata/identifier", "other"),
         ("/metadata/date", "2020"),
