@@ -25,7 +25,7 @@
 
 ## Как скачать и установить
 
-1. Скачайте файл [Vesper-TV-1.8.8-standalone.apk](https://github.com/bab1djoni/vesper-tv/releases/download/android-tv-v1.8.8/Vesper-TV-1.8.8-standalone.apk) из релиза на GitHub. Для скачивания нужен аккаунт с доступом к репозиторию.
+1. Скачайте файл [Vesper-TV-1.8.9-standalone.apk](https://github.com/bab1djoni/vesper-tv/releases/download/v1.8.9/Vesper-TV-1.8.9-standalone.apk) из релиза на GitHub. Для скачивания нужен аккаунт с доступом к репозиторию.
 2. Скопируйте APK на флешку и подключите её к телевизору.
 3. Откройте APK через файловый менеджер и нажмите «Установить». Если телевизор попросит разрешение на установку, дайте его файловому менеджеру.
 4. В меню телевизора откройте «Vesper TV» со значком TV.
