@@ -313,19 +313,16 @@ pub(super) async fn extract(http: &Http, q: &Query, s: &Source) -> Result<Vec<St
             let height = *sizes.get(name.as_str())?;
             Some(async move { (height, url, http.probe(url, None).await) })
         });
-        let mut streams = Vec::new();
         let mut seen = HashSet::new();
-        for (height, url, probe) in join_all(probes).await {
-            match probe {
-                Ok(true) if seen.insert(height) => {
+        let mut streams = super::verified_streams(join_all(probes).await.into_iter().map(
+            |(height, url, probe)| {
+                Ok((probe? && seen.insert(height)).then(|| {
                     let mut stream = Stream::new(height, url.as_str(), data.studio.as_str());
                     stream.seconds = data.seconds;
-                    streams.push(stream);
-                }
-                Err(Error::Legal | Error::Status(451)) => return Err(Error::Legal),
-                _ => {}
-            }
-        }
+                    stream
+                }))
+            },
+        ))?;
         streams.sort_by_key(|s| std::cmp::Reverse(s.height));
         return Ok(streams);
     }
