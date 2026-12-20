@@ -49,14 +49,15 @@ import Foundation
                 }
                 return
             }
-            let rows:[Stream]
-            if let row=input.selected {
-                rows=[try await row.prepared(download:input.download ?? false)]
-            } else {
-                let film=FilmInfo(id:"/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",
+            let info=FilmInfo(id:"/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",
                                   series:false,anime:false,year:2021,episodes:0,season:0,liberty:0,shiki:0,
                                   minutes:150,rating:0,genres:[],countries:[])
-                rows=try await Lookup(op:"sources",film:film).run().sources ?? []
+            let rows:[Stream]
+            if let row=input.selected {
+                let mark=Mark(film:Film(id:info.id,title:info.title,year:info.year,poster:nil,info:info),season:1,episode:1)
+                rows=[try await row.prepared(for:mark,download:input.download ?? false)]
+            } else {
+                rows=try await Lookup(op:"sources",film:info).run().sources ?? []
             }
             print(String(decoding:try JSONEncoder().encode(Reply(sources:rows)),as:UTF8.self))
         } catch {

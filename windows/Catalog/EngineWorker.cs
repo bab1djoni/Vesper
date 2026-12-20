@@ -79,6 +79,22 @@ internal sealed class EngineWorker : IDisposable
         Child.Dispose();
     }
 
+#if VESPER_QA
+    internal static void StopIdleSessionsForTests()
+    {
+        lock (Idle)
+        {
+            foreach (var worker in Idle.Where(w => w.mode == "session-v1").ToArray())
+            {
+                Idle.Remove(worker);
+                worker.Stop();
+                worker.Child.WaitForExit(3000);
+                worker.Child.Dispose();
+            }
+        }
+    }
+#endif
+
     private async Task ExpireAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(15)).ConfigureAwait(false);

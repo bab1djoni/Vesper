@@ -1,5 +1,6 @@
 //! Public cover cache. Only decoded images are committed by the client.
 //! Keep legacy TV names and Windows SHA-256 names so upgrades work offline.
+use crate::image_url::{public, resolve, PUBLIC};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::fs;
@@ -9,23 +10,6 @@ use std::time::Duration;
 
 const TV_MAX: u64 = 2 << 20;
 const WINDOWS_MAX: u64 = 14 << 20;
-static PUBLIC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-    r"\Ahttps://(?:",
-    r"smotret-anime\.org/posters/[0-9]{1,10}\.[0-9]{1,20}\.(?:jpg|jpeg|png|webp)|",
-    r"shikimori\.io/(?:system/animes/original/[0-9]{1,10}|uploads/poster/animes/[0-9]{1,9}/main(?:_alt)?-[a-f0-9]{32})\.(?:jpg|jpeg|png|webp)|",
-    r"img\.animego\.me/v/250x350/anime/[a-f0-9]{2}/[a-f0-9]{12,48}|",
-    r"aniliberty\.top/storage/releases/posters/[0-9]{1,10}/[A-Za-z0-9_-]{1,95}\.(?:jpg|webp|png)|",
-    r"image\.tmdb\.org/t/p/(?:w92|w154|w185|w342|w500|w780|original)/[A-Za-z0-9_-]{1,90}\.(?:jpg|png|webp)|",
-    r"img[1-4]\.zonapic\.com/images/film_[0-9]{2,4}/[0-9]{1,8}/[0-9]{1,12}\.jpg|",
-    r"img-vibio\.imgzona\.video/[0-9]{1,8}/[0-9]{1,12}/frame[0-9]{1,8}\.jpg)\z"
-)).unwrap()
-});
-
-fn public(url: &str) -> bool {
-    url.len() <= 180 && PUBLIC.is_match(url)
-}
-
 fn hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -79,6 +63,7 @@ impl Cover {
 
 pub(super) fn handle(input: &Value) -> Option<Value> {
     match input["op"].as_str()? {
+        "poster.resolve" => Some(json!({"url":resolve(input["url"].as_str()?)})),
         "poster.public" => {
             let url = input["url"].as_str()?;
             let allowed = public(url);
@@ -226,6 +211,21 @@ pub unsafe extern "C" fn vesper_store_poster(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn liberty_posters_accept_current_and_saved_addresses_only() {
+        for host in ["api.anilibria.app", "aniliberty.top"] {
+            assert!(public(&format!(
+                "https://{host}/storage/releases/posters/77/poster.jpg"
+            )));
+        }
+        assert!(!public(
+            "https://api.anilibria.app.example.org/storage/releases/posters/77/poster.jpg"
+        ));
+        assert!(!public(
+            "https://api.anilibria.app/api/v1/anime/releases/77"
+        ));
+    }
+
     #[test]
     fn original_paths_and_budget_survive_restart() {
         let dir = std::env::temp_dir().join(format!(

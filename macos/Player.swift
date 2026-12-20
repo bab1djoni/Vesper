@@ -178,10 +178,10 @@ struct Screen: View {
     func change(_ url:URL) {
         changeTask?.cancel()
         let row=withOptions.streams.first(where:{$0.url==url})
-        guard let row,row.master != nil else {activate(url,row);return}
+        guard let row,row.needsPreparation() else {activate(url,row);return}
         changeTask=Task {
             do {
-                let ready=try await row.prepared()
+                let ready=try await row.prepared(for:playback.mark)
                 if !Task.isCancelled {activate(ready.url,ready)}
             } catch {
                 if !Task.isCancelled {changeFailed=true}

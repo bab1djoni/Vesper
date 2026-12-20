@@ -18,6 +18,7 @@ public sealed record Film(
     int Liberty = 0)
 {
     public int Minutes { get; init; }
+    public bool Mobile { get; init; }
     public string[] Genres { get; init; } = Array.Empty<string>();
     public string[] Countries { get; init; } = Array.Empty<string>();
 }

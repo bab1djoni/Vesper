@@ -38,6 +38,10 @@ fn liberty_page_preserves_search_and_paging() {
     }, "query":"Aria еж", "year":2005,"series":true,"limit":1});
     let groups = handle("anime.batches", &request).unwrap();
     assert_eq!(groups["hasMore"], true);
+    assert!(groups["batches"][0]["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://api.anilibria.app/api/v1/anime/releases/list?ids=77&"));
     assert_eq!(
         groups["batches"],
         json!([{"indices":[3],"url":liberty::verification_url("77",false)}])
@@ -65,7 +69,7 @@ fn verified_release_does_not_expose_video_urls() {
     assert_eq!(item["episodes"], 2);
     assert_eq!(
         item["backdrop"],
-        "https://aniliberty.top/storage/releases/episodes/previews/77/2/frame.jpg"
+        "https://api.anilibria.app/storage/releases/episodes/previews/77/2/frame.jpg"
     );
     assert_eq!(item["genres"], json!(["Музыка"]));
     assert!(!result.to_string().contains("m3u8"));
@@ -171,7 +175,7 @@ fn swift_summary_and_detail_require_explicit_permission() {
     assert_eq!(items[0]["overview"], "Один & два");
     assert_eq!(
         items[0]["poster"],
-        "https://aniliberty.top/storage/releases/posters/77/image.jpg"
+        "https://api.anilibria.app/storage/releases/posters/77/image.jpg"
     );
     row["episodes"] = json!([{"release_id":77,"ordinal":""},{"release_id":77,"ordinal":"1"}]);
     let detail = handle("anime.detail", &json!({"body":row,"liberty":77})).unwrap();

@@ -6,6 +6,7 @@ mod desktop;
 mod http;
 mod ok;
 mod open;
+pub use open::{exact_mobile, mobile_search};
 #[path = "../playback/publications.rs"]
 mod planning;
 mod published;

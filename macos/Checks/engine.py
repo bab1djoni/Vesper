@@ -107,7 +107,12 @@ def check(binary, driver):
                                                     env=dict(HOME=td, TMPDIR=td, VESPER_CATALOG_CACHE=td)))
         assert direct["sources"][0]["provider"] == "RUTUBE" and direct["sources"][0]["key"] == "42"
         assert direct["sources"][0]["note"] == "92 мин вместо 150 мин"
-        print("PASS direct provider")
+        row = dict(direct["sources"][0], expiresAt=0, url="https://cache.rtbcdn.ru/expired.m3u8")
+        for download in (False, True):
+            renewed = json.loads(run(selected=row, download=download))["sources"][0]
+            assert renewed["url"] == direct["sources"][0]["url"] and renewed["expiresAt"] > 0
+            assert json.loads(run(selected=dict(row, key="other"), download=download)).get("error")
+        print("PASS direct provider and exact expired link refresh for playback and downloads")
         for failed in [(), (1080,), (720,), (720, 1080)]:
             for height in (720, 1080):
                 marker = folder / str(height)

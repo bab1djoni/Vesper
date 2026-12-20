@@ -40,7 +40,7 @@ jobs:
       - name: Run JVM tests with host Rust engine and JNI
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          bash gradlew --no-daemon :app:testDebugUnitTest :app:testReleaseUnitTest
+          bash gradlew --no-daemon :app:testDebugUnitTest :app:testReleaseUnitTest :app:compileDebugAndroidTestJavaWithJavac
       - name: Check real provider responses
         if: inputs.live
         env:
@@ -50,6 +50,43 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export VESPER_TEST_ENGINE="$PWD/app/build/catalog-test-engine/debug/vesper-engine"
           bash gradlew --no-daemon :app:testDebugUnitTest --tests '*LiveTest' --tests '*VideoProvidersTest' --tests '*AniLibertyStreamsTest' --tests '*VideoSearchTest' --tests '*TvFeaturesTest'
+  android-tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Android TV 34 and a silent seekable video
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          sudo setfacl -m u:"$(id -un)":rw /dev/kvm
+          sdkmanager "emulator" "system-images;android-34;android-tv;x86" "ndk;28.2.13676358"
+          echo no | avdmanager create avd -n vesper-ci -k "system-images;android-34;android-tv;x86" -d tv_1080p
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          mkdir -p app/src/androidTest/assets
+          ffmpeg -v error -f lavfi -i testsrc2=size=480x270:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo \
+            -t 10 -c:v libx264 -pix_fmt yuv420p -profile:v baseline -g 24 -crf 26 -c:a aac \
+            -movflags +faststart app/src/androidTest/assets/fixture.mp4
+      - name: Build debug app and instrumentation APKs
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Run the offline TV interface and player checks
+        timeout-minutes: 12
+        run: |
+          export ANDROID_SERIAL=emulator-5554
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" -avd vesper-ci -port 5554 -no-window -no-audio \
+            -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics &
+          trap 'adb emu kill || true' EXIT
+          timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          bash app/check-tv.sh
   macos:
     runs-on: macos-15
     timeout-minutes: 40

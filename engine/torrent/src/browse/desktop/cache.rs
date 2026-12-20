@@ -330,7 +330,7 @@ impl Session {
         }
     }
     pub async fn image(&self, url: &str) -> bool {
-        if !gallery::allowed(url) {
+        if !vesper_torrent::image_url::gallery(url) {
             return false;
         }
         if let Some(bridge) = &self.bridge {
@@ -473,6 +473,54 @@ mod tests {
                 .unwrap_or_default()["items"]
         )
         .is_empty());
+    }
+    #[tokio::test]
+    async fn mobile_outage_fallback_keeps_identity_episode_numbers_and_cache_age() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let s = offline(root);
+        let req = json!({"section":"series"});
+        seed(
+            root,
+            &endpoints::feed("tv_id"),
+            r#"{"items":[{"id":42,"media_type":"tv","release_date":"20.12.2022","torrent":[{"name":"Тест"}]}]}"#,
+            0,
+        );
+        let url = vesper_torrent::mobile_search("Тест");
+        let entry = json!({"_type":"Serial","id":"1001","name":{"ru":"Тест"},"year":2022,
+            "description":{"ru":"Описание"},"episodes":["S02E03","S01E05","S02E03","S00E01","S02E01","S02E02x"]});
+        let mut other = entry.clone();
+        other["year"] = json!(2020);
+        other["id"] = json!("9876");
+        let mut bad = entry.clone();
+        bad["id"] = json!("../1001");
+        bad["year"] = json!(2021);
+        seed(
+            root,
+            &url,
+            &json!({"data":[entry,other,bad]}).to_string(),
+            0,
+        );
+        let result = pages::load(&s, &req, |_| panic!()).await.unwrap();
+        assert_eq!(array(&result["items"]).len(), 2);
+        let item = &result["items"][0];
+        assert_eq!(item["id"], "num-tv-42");
+        assert_eq!(item["episodes"], 0);
+        assert_eq!(
+            item["poster"],
+            "https://img1.zonapic.com/images/film_240/1/1001.jpg"
+        );
+        assert_eq!(result["items"][1]["id"], "mzona-9876");
+        assert_eq!(result["cacheable"], false);
+        assert_eq!(result["allOk"], false);
+        assert!(!root.join("results").exists());
+        let guide = mobile::guide(&s, item, Some(2)).await.unwrap();
+        assert_eq!(guide["seasons"], json!([1, 2]));
+        assert_eq!(guide["numbers"], json!([1, 3]));
+        assert_eq!(guide["episodes"], json!([{"number":1},{"number":3}]));
+        assert_eq!(guide["overview"], "Описание");
+        seed(root, &url, &json!({"data":[entry,entry]}).to_string(), 0);
+        assert!(mobile::guide(&offline(root), item, None).await.is_err());
     }
     #[tokio::test]
     async fn partial_home_emits_preview_but_does_not_cache_it() {

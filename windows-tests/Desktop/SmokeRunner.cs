@@ -105,6 +105,9 @@ internal sealed partial class SmokeRunner : IDisposable
 
         if (app != null)
         {
+            // This harness pumps frames without Application.Run. Async WPF continuations
+            // still need the dispatcher context used by the real application.
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
             if (_opt.VariantMedia || _opt.VariantMediaLive)
             {
                 RunVariantMedia(vesper, _opt.VariantMediaLive);
@@ -1282,6 +1285,7 @@ internal sealed partial class SmokeRunner : IDisposable
             var successTask = InvokePrivate(window, "LoadCinemaOnlineOptionsAsync") as Task;
             bool successDone = successTask != null && PumpUntil(() => successTask.IsCompleted, TimeSpan.FromSeconds(5));
             DoEvents();
+            if (successTask?.IsFaulted == true) successTask.GetAwaiter().GetResult();
             var optsList = onlineOptionsField.GetValue(window) as IList;
             var optsRows = onlineRowsField.GetValue(window) as IList;
             Check("cinema-resolve-success-options",
@@ -2125,13 +2129,13 @@ internal sealed partial class SmokeRunner : IDisposable
 
         string mediaDir = Path.Combine(_isolatedDir, "media");
         Directory.CreateDirectory(mediaDir);
-        string wavPath = Path.Combine(mediaDir, "synthetic-tone.wav");
+        string wavPath = Path.Combine(mediaDir, "synthetic-silence.wav");
         byte[] wavBytes;
         try
         {
-            SyntheticMedia.WriteToneWav(wavPath, seconds: 3.0, frequencyHz: 440.0);
+            SyntheticMedia.WriteSilentWav(wavPath, seconds: 3.0);
             wavBytes = File.ReadAllBytes(wavPath);
-            Log.Line($"synthetic_media={wavPath} bytes={wavBytes.Length} (3.0s 440Hz PCM WAV)");
+            Log.Line($"synthetic_media={wavPath} bytes={wavBytes.Length} (3.0s silent PCM WAV)");
         }
         catch (Exception ex)
         {
@@ -2169,7 +2173,7 @@ internal sealed partial class SmokeRunner : IDisposable
         var playMethod = hostType?.GetMethod("PlayAsync",
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
             null,
-            new[] { typeof(Window), typeof(string), streamType, typeof(long), typeof(Action<long, long>), typeof(CancellationToken) },
+            new[] { typeof(Window), typeof(string), streamType, typeof(long), typeof(Action<long, long>), typeof(CancellationToken), typeof(Action<>).MakeGenericType(streamType) },
             null);
         var isActiveMethod = hostType?.GetMethod("IsActive",
             BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, new[] { typeof(Window) }, null);
@@ -2272,7 +2276,7 @@ internal sealed partial class SmokeRunner : IDisposable
             var watch = Stopwatch.StartNew();
             try
             {
-                playTask = playMethod.Invoke(null, new object?[] { owner, "Smoke loopback synthetic", source, 0L, progress, CancellationToken.None }) as Task;
+                playTask = playMethod.Invoke(null, new object?[] { owner, "Smoke loopback synthetic", source, 0L, progress, CancellationToken.None, null }) as Task;
             }
             catch (Exception ex)
             {

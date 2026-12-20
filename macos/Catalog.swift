@@ -49,6 +49,10 @@ struct Film: Identifiable, Codable, Hashable {
             return film
         }
     }
+    var publishedEpisodes: [Int] {
+        guard let n=info?.episodes, (1...99999).contains(n) else {return []}
+        return Array(1...n)
+    }
     var liberty: Int { info?.liberty ?? (anime ? Int(id.dropFirst(7)) ?? 0 : 0) }
     var numericRating: Double { Double(rating.replacingOccurrences(of:",",with:".")) ?? 0 }
     var serial: Bool { !anime && (info?.series ?? id.hasPrefix("/tvseries/")) }
@@ -127,14 +131,9 @@ enum Catalog {
         return u
     }
 
-    static func allowsArtwork(_ url: URL) -> Bool {
-        if url.host?.lowercased() == "pic.rtbcdn.ru" {
-            return url.scheme == "https" && url.user == nil && url.password == nil &&
-                url.port == nil && url.fragment == nil && url.absoluteString.count <= 400
-        }
-        let domains = ["zonapic.com","imgzona.video","aniliberty.top","shikimori.io",
-                       "img.animego.me","smotret-anime.org","shikimori.one","rutube.ru","rutube.video"]
-        return trusted(url.absoluteString, domains) != nil
+    static func artworkURL(_ url: URL) -> URL? {
+        guard let target = PlaybackCore.call("poster.resolve", ["url":url.absoluteString])["url"] as? String else { return nil }
+        return URL(string:target)
     }
 
     private struct Browse<T:Encodable>:Encodable { let op="browse", request:T }
@@ -144,13 +143,14 @@ enum Catalog {
     }
 
     static func detail(_ film: Film, season: Int? = nil) async throws -> Detail {
-        guard film.valid else { throw URLError(.badURL) }
+        if film.anime, film.liberty == 0, let info=film.info, info.shiki>0, info.id=="anime-\(info.shiki)" {
+            return Detail(summary:film.summary,image:film.backdrop,episodes:film.publishedEpisodes)
+        }
+        guard film.valid || film.info?.mobile == true else { throw URLError(.badURL) }
         if !film.anime {
-            struct Card:Encodable {let id:String, series:Bool}
-            struct Request:Encodable {let op="guide", profile="swift", film:Card, season:Int?}
+            struct Request:Encodable {let op="guide", profile="swift", film:FilmInfo, season:Int?}
             struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
-            let card=Card(id:"zona"+film.id,series:film.serial)
-            let data=try await EngineSession.single(Request(film:card,season:season),timeout:8)
+            let data=try await EngineSession.single(Request(film:film.record,season:season),timeout:8)
             let row=try JSONDecoder().decode(Result.self,from:data)
             return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
                           seasons:row.seasons,episodes:row.numbers)
@@ -174,6 +174,7 @@ struct FilmInfo: Codable,Hashable {
     let year,episodes,season,liberty,shiki,minutes:Int
     let rating:Double
     let genres,countries:[String]
+    var mobile: Bool?
     var card: Film {
         let local = anime && liberty > 0 ? "/anime/\(liberty)" : id.hasPrefix("zona/") ? String(id.dropFirst(4)) : id
         return Film(id:local,title:title,year:year,poster:URL(string:poster),rating:rating>0 ? String(format:"%.1f",rating) : "",summary:overview,info:self)
