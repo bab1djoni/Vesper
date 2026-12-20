@@ -386,7 +386,7 @@ struct Overview:View {
         if let index=streams.firstIndex(where:{$0.id==row.id}) {streams[index]=row}
     }
     func open(_ row:Stream,save:Bool) {
-        if save {downloads.save(mark,url:row.url,key:row.id,folder:library.folder);downloadsOpen()}
+        if save {downloads.save(mark,url:row.url,key:row.id,folder:library.folder,height:row.height);downloadsOpen()}
         else {
             if film.anime {origin=row.origin}
             start(Playback(mark:mark,url:row.url,streams:streams))

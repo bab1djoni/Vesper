@@ -56,11 +56,13 @@ internal sealed class TestBackend : DownloadBackend
         return await ChooseHandler(owner, title, episodeLabel, files, ct).ConfigureAwait(false);
     }
 
-    internal override Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes, CancellationToken ct)
+    internal override async Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes, CancellationToken ct,
+        int preferredHeight, Action? finalizing)
     {
         lock (SegmentedCalls) SegmentedCalls.Add((source, tempPath));
         if (SaveSegmentedHandler is null) throw new DownloadException("Сохранение HLS-видео недоступно");
-        return SaveSegmentedHandler(source, tempPath, bytes, ct);
+        await SaveSegmentedHandler(source, tempPath, bytes, ct);
+        finalizing?.Invoke();
     }
 }
 

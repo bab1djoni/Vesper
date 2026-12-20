@@ -2,6 +2,9 @@
 //! seeking to zero. Player handles and timers stay with the native session.
 use serde_json::{json, Value};
 
+const SEEK_HOLD_MS: i64 = 700;
+const SEEK_ACCUMULATION_MS: i64 = 1200;
+
 fn ms(v: &Value) -> i64 {
     v.as_i64().unwrap_or_default()
 }
@@ -28,7 +31,7 @@ fn seek(input: &Value) -> Value {
     let previous = input["previous"].as_i64().filter(|_| {
         input["elapsed"]
             .as_i64()
-            .is_some_and(|t| (0..=1200).contains(&t))
+            .is_some_and(|t| (0..=SEEK_ACCUMULATION_MS).contains(&t))
     });
     let base = previous.unwrap_or_else(|| bound(ms(&input["position"]), duration, 0));
     let target = bound(
@@ -103,9 +106,9 @@ fn progress(input: &Value) -> Value {
     };
     // Clocks can report the previous frame briefly after a user seek. A
     // delayed event must not undo the committed seek when the player closes.
-    let hold = input["pending"]
-        .as_i64()
-        .is_some_and(|target| position.abs_diff(target) > 1000 && ms(&input["sinceSeek"]) < 700);
+    let hold = input["pending"].as_i64().is_some_and(|target| {
+        position.abs_diff(target) > 1000 && ms(&input["sinceSeek"]) < SEEK_HOLD_MS
+    });
     let valid = !hold && position > 0 && input["waiting"] != true && input["switching"] != true;
     let due = valid && (input["force"] == true || ms(&input["elapsed"]) >= 5000);
     let changed =
@@ -146,6 +149,7 @@ fn checkpoint(input: &Value) -> Value {
 
 pub(super) fn handle(input: &Value) -> Option<Value> {
     Some(match input["op"].as_str()? {
+        "transport.timing" => json!({"hold":SEEK_HOLD_MS,"accumulation":SEEK_ACCUMULATION_MS}),
         "transport.seek" => seek(input),
         "transport.resume" => resume(input),
         "transport.toggle" => toggle(input),

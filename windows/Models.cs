@@ -25,6 +25,7 @@ public sealed record Film(
 /// <summary>Идентифицирует конкретный фильм или эпизод независимо от оформления карточки.</summary>
 internal sealed record VideoRequest(string FilmId, string Title, string Original, int Year, int Season, int Episode)
 {
+    internal const string UserAgent = "Vesper/1.8.6";
     internal bool Series => Season > 0;
     internal int Minutes { get; init; }
     internal string Poster { get; init; } = "";
@@ -42,14 +43,7 @@ internal sealed record VideoRequest(string FilmId, string Title, string Original
 
 /// <summary>Запись каталога источников. Ключ публикации не содержит временную ссылку на поток.</summary>
 internal sealed record VideoSource(VideoRequest Request, string Provider, string Key,
-    string Voice, int DurationSeconds, string Channel = "")
-{
-    internal int RuntimeRank => RankFor(DurationSeconds);
-
-    internal int RankFor(int seconds) => Request.Series || Request.Minutes <= 0 ? 0
-        : seconds <= 0 ? 1
-        : Math.Abs(seconds - Request.Minutes * 60L) > Math.Max(900L, Request.Minutes * 12L) ? 2 : 0;
-}
+    string Voice, int DurationSeconds, string Channel = "");
 
 internal sealed record SavedAudio(int Id, string Label);
 
@@ -67,7 +61,7 @@ public sealed record StreamOption(
     internal string? Preference => Source is null ? null : $"{Source.Provider}|{Height}|{Studio}";
     internal int StreamSeconds { get; init; }
     private int DurationSeconds => StreamSeconds > 0 ? StreamSeconds : Source?.DurationSeconds ?? 0;
-    internal int RuntimeRank => Source?.RankFor(DurationSeconds) ?? 0;
+    internal int RuntimeRank { get; init; }
     internal string RuntimeWarning => RuntimeRank == 2 && Source is { } s
         ? $"{(DurationSeconds + 30L) / 60} мин вместо {s.Request.Minutes} мин" : "";
     internal long ResolvedAt { get; init; }

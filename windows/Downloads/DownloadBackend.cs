@@ -46,11 +46,9 @@ internal abstract partial class DownloadBackend
     internal abstract Task<int?> ChooseTorrentVideoAsync(Window owner, string title, string episodeLabel,
         IReadOnlyList<VideoFileChoice> files, CancellationToken ct);
 
-    internal virtual Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes, CancellationToken ct)
-        => throw new DownloadException("Сохранение HLS-видео недоступно");
-
     internal virtual Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes, CancellationToken ct,
-        int preferredHeight) => SaveSegmentedAsync(source, tempPath, bytes, ct);
+        int preferredHeight, Action? finalizing)
+        => throw new DownloadException("Сохранение HLS-видео недоступно");
 
     internal static partial DownloadBackend CreateLive(Window owner);
 }

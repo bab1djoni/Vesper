@@ -1,0 +1,52 @@
+name: Core and clients
+on:
+  pull_request:
+    paths:
+      - 'engine/**'
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - '*.gradle'
+      - 'gradle.properties'
+      - 'macos/**'
+      - 'windows/**'
+      - '.github/workflows/core.yml'
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo fmt --manifest-path engine/torrent/Cargo.toml --all -- --check
+      - run: cargo test --locked --manifest-path engine/torrent/Cargo.toml --workspace --features loopback-test
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run JVM tests with host Rust engine and JNI
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon :app:testDebugUnitTest :app:testReleaseUnitTest
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build engine and test catalog, library, sources and cancellation
+        run: |
+          export VESPER_BUILD="$RUNNER_TEMP/vesper"
+          bash engine.sh
+          bash sources.sh
+          bash Checks/offline.sh

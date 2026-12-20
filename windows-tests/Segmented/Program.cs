@@ -612,7 +612,7 @@ internal static class Program
 
         const string manySegmentsUrl = "https://bounds.example/many.m3u8";
         StringBuilder segments = new("#EXTM3U\n#EXT-X-TARGETDURATION:1\n");
-        for (int i = 0; i <= SegmentedVideo.MaxSegments; i++)
+        for (int i = 0; i <= 4096; i++)
             segments.Append("#EXTINF:1,\nseg").Append(i).Append(".ts\n");
         segments.Append("#EXT-X-ENDLIST\n");
         ctx.Net.MapText(manySegmentsUrl, segments.ToString());
@@ -623,7 +623,7 @@ internal static class Program
 
         const string manyVariantsUrl = "https://bounds.example/variants.m3u8";
         StringBuilder variants = new("#EXTM3U\n");
-        for (int i = 0; i <= SegmentedVideo.MaxVariants; i++)
+        for (int i = 0; i <= 64; i++)
         {
             variants.Append("#EXT-X-STREAM-INF:BANDWIDTH=").Append(1000 + i)
                 .Append(",RESOLUTION=640x360,CODECS=\"avc1.64001f,mp4a.40.2\"\nv").Append(i).Append(".m3u8\n");

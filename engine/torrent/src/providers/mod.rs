@@ -1,9 +1,12 @@
 //! Public video providers. Searches yield stable publication keys. Only extraction
 //! returns playback URLs, so clients can refresh one selection without reranking.
 mod animevost;
+mod desktop;
 mod http;
 mod ok;
 mod open;
+#[path = "../playback/publications.rs"]
+mod planning;
 mod published;
 mod rutube;
 mod sites;
@@ -77,6 +80,8 @@ struct Stream {
     master: String,
     key: String,
     seconds: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rank: Option<u8>,
     provider: String,
     channel: String,
 }
@@ -195,6 +200,9 @@ async fn extract(http: &Http, q: &Query, s: &Source) -> Result<Vec<Stream>, Erro
         if row.seconds == 0 {
             row.seconds = s.seconds;
         }
+        if !q.series() && q.minutes > 0 {
+            row.rank = Some(planning::rank(q.minutes, row.seconds));
+        }
         if row.voice.is_empty() {
             row.voice.clone_from(&s.voice);
         }
@@ -202,34 +210,33 @@ async fn extract(http: &Http, q: &Query, s: &Source) -> Result<Vec<Stream>, Erro
     Ok(rows)
 }
 
-fn publications(rows: Vec<Source>, mobile: bool) -> Vec<Vec<Source>> {
-    // Mobile hints have no voice until extraction. Two publications of the same
-    // provider can be different translations of the same episode.
-    if mobile {
-        return rows.into_iter().take(6).map(|row| vec![row]).collect();
-    }
-    let mut groups: Vec<(String, Vec<Source>)> = Vec::new();
-    for s in rows {
-        let voice = normalize(&s.voice);
-        if let Some((_, group)) = groups.iter_mut().find(|(k, _)| *k == voice) {
-            if group.len() < 3 {
-                group.push(s);
-            }
-        } else if groups.len() < 4 {
-            groups.push((voice, vec![s]));
-        }
-    }
-    groups.into_iter().map(|(_, rows)| rows).collect()
+fn publications(rows: &[Source], mobile: bool, minutes: i32) -> Vec<Vec<usize>> {
+    let candidates: Vec<_> = rows
+        .iter()
+        .map(|s| planning::Candidate {
+            provider: &s.provider,
+            key: &s.key,
+            voice: &s.voice,
+            seconds: s.seconds,
+        })
+        .collect();
+    planning::plan(&candidates, minutes, mobile)
 }
 
 async fn direct(http: &Http, q: &Query, p: &str) -> Result<Vec<Stream>, Error> {
-    let groups = publications(find(http, q, p).await?, p == "mobile");
+    let sources = find(http, q, p).await?;
+    let groups = publications(
+        &sources,
+        p == "mobile",
+        if q.series() { 0 } else { q.minutes },
+    );
+    let sources = &sources;
     let results = futures_util::future::join_all(groups.into_iter().map(|group| async move {
         let mut last = Ok(Vec::new());
-        for source in group {
-            match extract(http, q, &source).await {
+        for index in group {
+            match extract(http, q, &sources[index]).await {
                 Ok(rows) if !rows.is_empty() => return Ok(rows),
-                Err(Error::Legal) => return Err(Error::Legal),
+                Err(Error::Legal | Error::Status(451)) => return Err(Error::Legal),
                 Err(e) => last = Err(e),
                 _ => {}
             }
@@ -287,6 +294,7 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
         ("resolve", "tsm" | "animedia" | "sameband") if !q.series() => vec![],
         ("resolve", "tsm") => tsm::resolve(http, q).await?,
         ("resolve", "anidub" | "sameband" | "animedia") => sites::resolve(http, q, p).await?,
+        ("resolve", "desktop") => desktop::resolve(http, q).await?,
         ("resolve", _) => direct(http, q, p).await?,
         _ => return Err(Error::Invalid),
     };

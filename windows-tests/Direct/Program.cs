@@ -13,9 +13,13 @@ static Film Movie(string name, int year, bool series = false) =>
 
 var film = Movie("Кино", 2021);
 var series = Movie("Кино", 2021, true);
-var runtime = new VideoSource(VideoRequest.From(film with { Minutes = 106 }, 0, 0), "ОК", "1", "", 106 * 60);
-Check(runtime.RuntimeRank < (runtime with { DurationSeconds = 208 * 60 }).RuntimeRank &&
-    (runtime with { DurationSeconds = 116 * 60 }).RuntimeRank == 0, "prefer matching runtime, tolerate alternate cuts");
+var publications = PlaybackCore.Call(new
+{
+    op = "provider.plan", minutes = 106, mobile = false,
+    rows = new[] { 208, 116, 106 }.Select(m => new { provider = "ОК", key = m.ToString(), voice = "", seconds = m * 60 })
+});
+Check(publications.GetProperty("groups")[0].EnumerateArray().Select(i => i.GetInt32()).SequenceEqual(new[] { 1, 2, 0 }),
+    "prefer matching runtime, tolerate alternate cuts");
 Check(MainWindow.QualityTier(1072) == MainWindow.QualityTier(1080)
     && MainWindow.QualityTier(720) != MainWindow.QualityTier(1080), "group close resolutions");
 Check(CinemaPlayback.ActiveView == null, "site player not started by direct providers");

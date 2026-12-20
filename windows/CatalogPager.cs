@@ -83,11 +83,6 @@ internal sealed class CatalogPager
         return added;
     }
 
-    internal static List<Film> Dedupe(IEnumerable<Film>? source)
-    {
-        return source == null ? new() : NewCards(source, new(StringComparer.Ordinal));
-    }
-
     private static List<Film> NewCards(IEnumerable<Film> source, HashSet<string> seen)
     {
         var films = source.Where(f => f != null && !string.IsNullOrWhiteSpace(f.Id)).ToList();
