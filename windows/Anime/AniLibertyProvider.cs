@@ -41,13 +41,11 @@ internal sealed class AniLibertyProvider
                 ["liberty"] = film.Liberty
             }
         }.ToJsonString();
-        if (cache.TryGet(request, out var cached)) return cached;
-
-        string reply = await exchange(request, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        var options = ParseStreams(reply);
-        cache.Set(request, options);
-        return options;
+        return await cache.ResolveAsync(request, ct, async () =>
+        {
+            string reply = await exchange(request, ct).ConfigureAwait(false);
+            return ParseStreams(reply);
+        }).ConfigureAwait(false);
     }
 
     private static IReadOnlyList<StreamOption> ParseStreams(string reply)

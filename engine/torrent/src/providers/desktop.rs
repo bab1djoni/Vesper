@@ -1,7 +1,44 @@
-//! The macOS helper used to launch a process per provider and per publication.
-//! Use one deadline per provider and keep mobile hints optional.
-use super::{direct, http, ok, planning, Error, Http, Query, Stream};
-use std::{collections::HashMap, time::Duration};
+//! Common publication lookup, deadlines and fallback for desktop clients.
+use super::{direct, http, ok, planning, Error, Http, Query, Source, Stream};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+type Publications = HashMap<(Query, String), (Instant, Vec<Source>)>;
+static INDEX: LazyLock<Mutex<Publications>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// Only publication ids and metadata are retained. Always resolve signed links anew.
+pub(super) fn cached(q: &Query, p: &str) -> Option<Vec<Source>> {
+    let index = INDEX.lock().ok()?;
+    let (until, rows) = index.get(&(q.clone(), p.to_owned()))?;
+    (*until > Instant::now()).then(|| rows.clone())
+}
+pub(super) fn remember(q: &Query, p: &str, rows: Vec<Source>) {
+    if rows.is_empty() {
+        return;
+    }
+    let Ok(mut index) = INDEX.lock() else { return };
+    if index.len() >= 128 {
+        if let Some(key) = index
+            .iter()
+            .min_by_key(|(_, entry)| entry.0)
+            .map(|(key, _)| key.clone())
+        {
+            index.remove(&key);
+        }
+    }
+    index.insert(
+        (q.clone(), p.to_owned()),
+        (Instant::now() + Duration::from_secs(600), rows),
+    );
+}
+pub(super) fn forget(q: &Query, p: &str) {
+    if let Ok(mut index) = INDEX.lock() {
+        index.remove(&(q.clone(), p.to_owned()));
+    }
+}
 
 fn allowed(row: &Stream) -> bool {
     if !crate::provider_url::allowed(&row.provider, &row.url, "")
@@ -94,7 +131,7 @@ pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error
     let results = futures_util::future::join_all(sources.map(|(name, seconds)| async move {
         let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
             .await
-            .unwrap_or(Err(Error::Network));
+            .unwrap_or(Err(Error::Status(408)));
         (name, result)
     }))
     .await;
@@ -104,6 +141,53 @@ pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn cached_ids_do_not_cross_episodes_and_failed_extracts_try_the_next_key() {
+        let q = Query {
+            title: "serial".into(),
+            season: 1,
+            episode: 2,
+            ..Default::default()
+        };
+        let rows: Vec<_> = ["first", "second"]
+            .into_iter()
+            .map(|key| Source {
+                provider: "ok".into(),
+                key: key.into(),
+                ..Default::default()
+            })
+            .collect();
+        remember(&q, "ok", rows);
+        assert!(cached(&q, "rutube").is_none());
+        assert!(cached(
+            &Query {
+                episode: 3,
+                ..q.clone()
+            },
+            "ok"
+        )
+        .is_none());
+        let rows = cached(&q, "ok").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let result = super::super::resolve_publications(&q, "ok", &rows, |s| {
+            calls.set(calls.get() + 1);
+            std::future::ready(if s.key == "first" {
+                Err(Error::Network)
+            } else {
+                Ok(vec![Stream {
+                    key: s.key.clone(),
+                    ..Default::default()
+                }])
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(result[0].key, "second");
+        assert_eq!(result[0].publication.as_ref().unwrap().key, "second");
+        forget(&q, "ok");
+        assert!(cached(&q, "ok").is_none());
+    }
     #[test]
     fn optional_failures_and_signed_links() {
         let mut row = Stream::new(720, "https://cache.rtbcdn.ru/one.m3u8?t=a", "Дубляж");

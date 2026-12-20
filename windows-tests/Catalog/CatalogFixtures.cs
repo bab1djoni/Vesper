@@ -51,7 +51,7 @@ internal static class CatalogReleaseFeed
     {
         try
         {
-            string body = await CatalogHttp.GetAsync(NamedUrl(name), CatalogFetchKind.Feed, ct);
+            string body = await Documents.GetAsync(NamedUrl(name), CatalogFetchKind.Feed, ct);
             return (await ParseAsync(body, series, ct), true);
         }
         catch (InvalidDataException) { return ([], false); }
@@ -113,7 +113,6 @@ internal sealed class ColdCatalog : IDisposable
 
     internal ColdCatalog()
     {
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root.FullName);
     }
@@ -121,8 +120,20 @@ internal sealed class ColdCatalog : IDisposable
     public void Dispose()
     {
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         root.Delete(true);
+    }
+}
+
+internal static class Documents
+{
+    public static string RawDir => Path.Combine(CatalogHttp.CacheRoot, "raw");
+    public static string ResultsDir => Path.Combine(CatalogHttp.CacheRoot, "results");
+    public static string Hash(string value) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    public static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct)
+    {
+        var result = await DesktopEngine.RunAsync(new { op = "document", transport = "client", url, kind = kind.ToString() }, ct);
+        return result.GetProperty("body").GetString()!;
     }
 }

@@ -22,6 +22,7 @@
     <Compile Include="../../windows/GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="../../windows/Models.cs" Link="Models.cs" />
     <Compile Include="../../windows/Catalog/CatalogCore.cs" Link="Catalog/CatalogCore.cs" />
+    <Compile Include="../../windows/Catalog/EngineWorker.cs" Link="Catalog/EngineWorker.cs" />
     <Compile Include="../../windows/Catalog/CatalogFilters.cs" Link="Catalog/CatalogFilters.cs" />
     <Compile Include="../../windows/CatalogToolbar.xaml.cs" Link="CatalogToolbar.xaml.cs" />
     <Page Include="../../windows/CatalogToolbar.xaml" Link="CatalogToolbar.xaml" Generator="MSBuild:Compile" SubType="Designer" />

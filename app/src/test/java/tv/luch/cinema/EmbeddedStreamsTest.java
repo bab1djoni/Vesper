@@ -242,7 +242,7 @@ public class EmbeddedStreamsTest {
         Gate gate=new Gate(bytes(""));
         Stub pending=new Stub(gate),retry=new Stub("{\"streams\":[]}\n");
         Queue<Stub> replies=new ArrayDeque<>(Arrays.asList(pending,retry));
-        AniLiberty online=new AniLiberty(replies::remove);
+        AniLiberty online=ProviderStub.liberty(replies::remove);
         FutureTask<List<Source>> check=new FutureTask<>(()->online.resolve(movie));
         new Thread(check).start();
         try{

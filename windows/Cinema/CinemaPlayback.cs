@@ -13,7 +13,8 @@ namespace Vesper;
 
 internal static class CinemaPlayback
 {
-    private const string PlayerOrigin = "https://w1.zona.im";
+    internal static readonly string PlayerHost = new Uri(
+        PlaybackCore.Call(new { op = "provider.catalog" }).GetProperty("player").GetString()!).Host;
     private const int PrepareCacheLimit = 24;
     private const int MaxPageBytes = 2 * 1024 * 1024;
 
@@ -563,11 +564,11 @@ internal static class CinemaPlayback
 
     private static string BuildAddress(string path, bool series, int season, int episode)
     {
-        string address = PlayerOrigin + path;
-        if (series)
-            address += "/season-" + season.ToString(CultureInfo.InvariantCulture) +
-                       "/episode-" + episode.ToString(CultureInfo.InvariantCulture);
-        return address;
+        return PlaybackCore.Call(new
+        {
+            op = "catalog.plan", kind = "player", path,
+            season = series ? season : 0, episode = series ? episode : 0
+        }).GetProperty("url").GetString() ?? string.Empty;
     }
 
     private static async Task<CinemaPageResponse> FetchPageAsync(string address, bool retryConnection, CancellationToken ct)
@@ -799,7 +800,7 @@ internal static class CinemaPlayback
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out Uri? uri)) return false;
         return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-               && string.Equals(uri.Host, "w1.zona.im", StringComparison.OrdinalIgnoreCase)
+               && string.Equals(uri.Host, CinemaPlayback.PlayerHost, StringComparison.OrdinalIgnoreCase)
                && uri.IsDefaultPort
                && string.IsNullOrEmpty(uri.UserInfo)
                && string.IsNullOrEmpty(uri.Query)

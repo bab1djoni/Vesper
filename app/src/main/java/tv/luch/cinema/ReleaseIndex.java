@@ -15,10 +15,8 @@ import java.util.regex.*;
 final class ReleaseIndex {
     static final String PACKAGE="ru.yourok."+CatalogContract.FEED;
     private static final String AUTHORITY=PACKAGE+".atvsearch";
-    private static final String TMDB="https://www.themoviedb.org/";
     private static final Pattern ID=Pattern.compile("[1-9][0-9]{0,9}");
     private static final Pattern YEAR=Pattern.compile("(?<![0-9])(?:18|19|20)[0-9]{2}(?![0-9])");
-    private static final Pattern BREAKS=Pattern.compile("[^\\p{L}\\p{N}]+");
     private ReleaseIndex(){}
 
     static boolean available(Context context){
@@ -38,7 +36,7 @@ final class ReleaseIndex {
         return url!=null&&POSTER.matcher(url).matches()?url:"";
     }
     static Film toFilm(Hit hit,String image,String description)throws JSONException{
-        String id=(hit.series?CatalogContract.FEED+"-tv-":CatalogContract.FEED+"-movie-")+hit.url.substring(hit.url.lastIndexOf('/')+1);
+        String id=(hit.series?CatalogContract.FEED+"-tv-":CatalogContract.FEED+"-movie-")+hit.id;
         JSONObject data=new JSONObject().put("id",id).put("name",hit.title).put("year",hit.year)
             .put("type",hit.series?"series":"movie").put("poster",poster(image));
         if(!hit.detail.isEmpty())data.put("genres",new JSONArray().put(hit.detail));
@@ -72,20 +70,12 @@ final class ReleaseIndex {
     }
 
     static final class Hit {
-        final String url,title,key,detail;
+        final String id,title,detail;
         final boolean series;
         final int year;
-        Hit(String url,boolean series,String title,int year,String detail){
-            this.url=url;this.series=series;this.title=title;this.year=year;this.detail=detail;
-            key=normalize(title);
+        Hit(String id,boolean series,String title,int year,String detail){
+            this.id=id;this.series=series;this.title=title;this.year=year;this.detail=detail;
         }
-        String caption(){
-            return title+(year>0?"\u2003"+year:"")+(detail.isEmpty()?"":"\u2003"+detail);
-        }
-    }
-
-    private static String normalize(String title){
-        return BREAKS.matcher(Film.fold(title)).replaceAll(" ").trim();
     }
 
     // A movie and a series can have the same numeric TMDB id. Never infer the
@@ -108,30 +98,6 @@ final class ReleaseIndex {
                 break;
             }
         }
-        return new Hit(TMDB+kind+"/"+id,"tv".equals(kind),title,year,genre);
-    }
-
-    static List<Hit> rank(List<Hit> rows,Film film){
-        String key=normalize(film.name);
-        List<Hit> matches=new ArrayList<>();
-        for(Hit row:rows)if(row.series==film.series)matches.add(row);
-        // Keep the original order for ties. Sort before deduplication so a more
-        // complete duplicate can supply the missing year.
-        Collections.sort(matches,(a,b)->{
-            int exact=Boolean.compare(b.key.equals(key),a.key.equals(key));
-            if(exact!=0)return exact;
-            return Integer.compare(distance(a.year,film.year),distance(b.year,film.year));
-        });
-        Map<String,Hit> unique=new LinkedHashMap<>();
-        for(Hit item:matches){
-            Hit prior=unique.get(item.url);
-            if(prior==null||prior.year==item.year&&prior.key.equals(item.key)
-                &&prior.detail.isEmpty()&&!item.detail.isEmpty())unique.put(item.url,item);
-        }
-        return new ArrayList<>(unique.values());
-    }
-    private static int distance(int year,int target){
-        if(year==0)return Integer.MAX_VALUE;
-        return target==0?0:Math.abs(year-target);
+        return new Hit(id,"tv".equals(kind),title,year,genre);
     }
 }

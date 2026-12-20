@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
-const BASE: &str = "https://w140.zona.plus";
+use crate::endpoints::ZONA as BASE;
 
 fn page_allowed(page: &str) -> bool {
     page.len() <= 512

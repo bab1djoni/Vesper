@@ -2,7 +2,7 @@ use super::{
     audio::{FOREIGN_LABEL, SUBTITLES},
     hash_of, magnet_hash, media_format, release_id, words, Client, Query, Release, MAX_RESPONSE,
 };
-use crate::aniliberty::{get, number, API};
+use crate::aniliberty::{self, get, number};
 use serde_json::Value;
 
 pattern!(RANGE, r"^\s*([0-9]{1,5})(?:\s*[-–—]\s*([0-9]{1,5}))?\s*$");
@@ -14,13 +14,7 @@ fn items(value: &Value) -> &[Value] {
 fn matches(card: &Value, q: &Query) -> bool {
     let id = number(&card["id"]);
     let shiki = number(&card["shikimori"]["id"]);
-    if !q.anime
-        || id <= 0
-        || q.year <= 0
-        || q.year != number(&card["year"])
-        || card["is_blocked_by_geo"] != false
-        || card["is_blocked_by_copyrights"] != false
-    {
+    if !q.anime || !aniliberty::available(card, q.year) {
         return false;
     }
     if q.liberty > 0 {
@@ -54,25 +48,16 @@ pub(super) async fn search(
             Err(())
         };
     }
-    let mut id = q.liberty;
-    if id <= 0 {
-        let options = get(
-            client
-                .get(format!("{API}/app/search/releases"))
-                .query(&[("query", q.term())]),
-            MAX_RESPONSE,
-        )
-        .await?;
-        let Some(found) = crate::aniliberty::unique_id(&options, |c| matches(c, q))? else {
-            return Ok(vec![]);
-        };
-        id = found;
-    }
-    let detail = get(
-        client.get(format!("{API}/anime/releases/{id}")),
-        MAX_RESPONSE,
+    let Some((id, detail)) = aniliberty::document(
+        q.liberty,
+        q.term(),
+        |card| matches(card, q),
+        |url| get(client.get(url), MAX_RESPONSE),
     )
-    .await?;
+    .await?
+    else {
+        return Ok(vec![]);
+    };
     if number(&detail["id"]) <= 0 {
         return Err(());
     }

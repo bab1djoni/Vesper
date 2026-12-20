@@ -24,7 +24,7 @@ mod guide;
 #[cfg(test)]
 mod tests;
 
-const ORIGIN: &str = "https://w140.zona.plus";
+use vesper_torrent::endpoints::ZONA as ORIGIN;
 
 // The desktop catalog requires verified artwork. The native Swift fallback
 // and TV can show a listing before a poster has been resolved.

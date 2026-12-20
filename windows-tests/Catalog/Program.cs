@@ -169,12 +169,49 @@ if (args.Length >= 2 && args[0] == "--probe-seasons")
     return ok ? 0 : 1;
 }
 
+await Check("shared session fixtures", async () =>
+{
+    using var cold = new ColdCatalog();
+    using var cases = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "session-v1.json")));
+    foreach (var item in cases.RootElement.EnumerateArray())
+    {
+        var result = await DesktopEngine.RunAsync(item.GetProperty("request"), default);
+        Assert(System.Text.Json.Nodes.JsonNode.DeepEquals(
+            System.Text.Json.Nodes.JsonNode.Parse(item.GetProperty("reply").GetRawText()),
+            System.Text.Json.Nodes.JsonNode.Parse(result.GetRawText())), result.GetRawText());
+    }
+});
+
+await Check("reused engines isolate cancelled leases", async () =>
+{
+    static async Task<bool> Healthy(EngineWorker worker)
+    {
+        using var reply = JsonDocument.Parse(await worker.Child.StandardOutput.ReadLineAsync() ?? "{}");
+        return reply.RootElement.GetProperty("ok").GetBoolean() &&
+            reply.RootElement.GetProperty("protocol").GetString() == "vesper-session-v1";
+    }
+    using var other = EngineWorker.Rent();
+    int pid;
+    using (var worker = EngineWorker.Rent())
+    {
+        pid = worker.Child.Id;
+        await worker.SendAsync("{\"op\":\"health\"}"u8.ToArray(), default);
+        Assert(await Healthy(worker), "health");
+        Assert(await worker.Child.StandardOutput.ReadLineAsync() == "{\"end\":true}", "missing end");
+        worker.Complete = true;
+    }
+    using var next = EngineWorker.Rent();
+    Assert(next.Child.Id == pid, "started a second worker");
+    other.Stop();
+    await next.SendAsync("{\"op\":\"health\"}"u8.ToArray(), default);
+    Assert(await Healthy(next), "cancelled other worker");
+});
+
 await Check("catalog sessions isolate concurrent pages and survive rejected documents", async () =>
 {
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
     await Task.WhenAll(Enumerable.Range(0, 8).Select(async page =>
     {
-        using var session = CatalogCore.BeginPage();
         async Task Query(int index)
         {
             string label = $"page-{page}-item-{index}";
@@ -228,7 +265,7 @@ await Check("Shikimori cached searches do not wait for a pending network request
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     try
     {
-        Task<string> Search(string query) => CatalogHttp.GetAsync(
+        Task<string> Search(string query) => Documents.GetAsync(
             "https://shikimori.io/api/animes?search=" + query, CatalogFetchKind.Api, timeout.Token);
         var seed = await Search("cached");
         Assert(seed == "[]", "cannot seed cache");
@@ -851,7 +888,6 @@ await Check("aniliberty anime leaves unknown country empty and keeps ordinary ou
     string root = Path.Combine(Path.GetTempPath(), "vesper-anime-country-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
     const string catalogFixture = """
         {"data":[{
@@ -925,7 +961,6 @@ await Check("aniliberty anime leaves unknown country empty and keeps ordinary ou
     finally
     {
         CatalogHttp.NetworkOverride = null;
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -988,41 +1023,36 @@ await Check("shikimori anime leaves unknown country empty", async () =>
     }
 });
 
-await Check("catalog cache invalidates legacy guessed-country results", () =>
+await Check("catalog cache invalidates legacy guessed-country results", async () =>
 {
     string root = Path.Combine(Path.GetTempPath(), "vesper-cache-country-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
     try
     {
-        Directory.CreateDirectory(CatalogHttp.ResultsDir);
+        Directory.CreateDirectory(Documents.ResultsDir);
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         string legacy = $$"""
-            {"Version":2,"Section":"anime","Query":"legacy","Saved":{{now}},"HasMore":false,
+            {"Version":2,"Section":"anime","Query":"q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n","Saved":{{now}},"HasMore":false,
              "Items":[{"Id":"anime-9001","Title":"Фикстура","Original":"Fixture","Year":2024,
                "Series":true,"Anime":true,"Poster":"https://aniliberty.top/storage/releases/posters/90001/poster.jpg",
                "Backdrop":"","Overview":"","Rating":8.1,"Episodes":2,"Season":1,"Shiki":9001,"Liberty":90001,
                "Genres":["Драма"],"Countries":["Япония"]}]}
             """;
-        File.WriteAllText(CatalogCache.PathFor("anime", "legacy"), legacy, new UTF8Encoding(false));
-        Assert(!CatalogCache.TryLoad("anime", "legacy", TimeSpan.FromMinutes(10), out _, out _),
-            "legacy result cache with guessed country must be rejected");
-        Film fresh = new("anime-9001", "Фикстура", "Fixture", 2024, true, true,
-            "https://aniliberty.top/storage/releases/posters/90001/poster.jpg", "", "", 8.1, 2, 1, 9001, 90001)
-        {
-            Genres = new[] { "Драма" }
-        };
-        CatalogCache.Save("anime", "legacy", new[] { fresh });
-        Assert(CatalogCache.TryLoad("anime", "legacy", TimeSpan.FromMinutes(10), out IReadOnlyList<Film> loaded, out _),
-            "fresh cache load failed");
+        string path = Path.Combine(Documents.ResultsDir, Documents.Hash("anime|q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n") + ".json");
+        File.WriteAllText(path, legacy);
+        CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline");
+        Assert((await CatalogService.LoadAsync("anime", "", default)).Count == 0, "legacy version accepted");
+        File.WriteAllText(path, legacy.Replace("\"Version\":2", "\"Version\":3").Replace("[\"Япония\"]", "[]"));
+        var loaded = await CatalogService.LoadAsync("anime", "", default);
         Assert(loaded.Count == 1 && loaded[0].Countries.Length == 0, "fresh cache must keep empty countries");
     }
     finally
     {
+        CatalogHttp.NetworkOverride = null;
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
     }
-    return Task.CompletedTask;
 });
 
 await Check("unknown section is empty", async () =>
@@ -1036,9 +1066,8 @@ await Check("search combines providers, removes duplicates and honors the query 
     string? previous = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     string root = Path.Combine(Path.GetTempPath(), "vesper-merged-" + Guid.NewGuid().ToString("N"));
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
-    int firstPageRequests = 0;
+    int firstPageRequests = 0, totalCalls = 0;
     int outdatedDetails = 0;
     int rutubeYear = 2024;
     string Card(string slug, string title, int year = 2024) => $"""
@@ -1051,6 +1080,7 @@ await Check("search combines providers, removes duplicates and honors the query 
         """;
     CatalogHttp.NetworkOverride = (url, _, _) =>
     {
+        Interlocked.Increment(ref totalCalls);
         if (url == ZonaCatalog.SearchUrl("Ёж") || url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal))
             Interlocked.Increment(ref firstPageRequests);
         if (url == ZonaCatalog.SearchUrl("Ёж"))
@@ -1084,11 +1114,13 @@ await Check("search combines providers, removes duplicates and honors the query 
         Assert(result.Items.Select(row => row.Id).SequenceEqual(
             new[] { "rutube-11111111111111111111111111111111", "zona/movies/woods" }), "search order or duplicates");
         Assert(!result.HasMore, "complete search is not partial");
+        int beforeSort = totalCalls;
         var resorted = await CatalogService.LoadPageAsync("search", "Ёж (2024)", 1, new() { Sort = 2, Fresh = true }, CancellationToken.None);
-        Assert(ReferenceEquals(result.Items, resorted.Items), "display options must reuse the fetched page");
-        Assert(firstPageRequests == 2, "first-page sources");
+        Assert(JsonSerializer.Serialize(result) == JsonSerializer.Serialize(resorted),
+            "display options must reuse the fetched page");
+        Assert(firstPageRequests == 2 && beforeSort == totalCalls, "repeated first-page sources");
         CatalogHttp.ClearMemory();
-        if (Directory.Exists(CatalogHttp.RawDir)) Directory.Delete(CatalogHttp.RawDir, true);
+        if (Directory.Exists(Documents.RawDir)) Directory.Delete(Documents.RawDir, true);
         await CatalogService.LoadPageAsync("search", "Ёж (2024)", 2, new(), CancellationToken.None);
         Assert(firstPageRequests == 2, "repeated first-page searches on page 2");
         rutubeYear = 0;
@@ -1102,7 +1134,6 @@ await Check("search combines providers, removes duplicates and honors the query 
     {
         CatalogHttp.NetworkOverride = null;
         CatalogHttp.ClearMemory();
-        CatalogService.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previous);
         if (Directory.Exists(root)) Directory.Delete(root, true);
     }
@@ -1212,22 +1243,21 @@ await Check("offline fallback does not renew raw cache or mark a page fresh", as
     try
     {
         const string url = "https://example.test/ttl";
-        Directory.CreateDirectory(CatalogHttp.RawDir);
-        string file = Path.Combine(CatalogHttp.RawDir, CatalogHttp.Hash(url) + ".json");
+        Directory.CreateDirectory(Documents.RawDir);
+        string file = Path.Combine(Documents.RawDir, Documents.Hash(url) + ".json");
         void Seed(int days) => File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new
         {
             Url = url, Saved = DateTimeOffset.UtcNow.AddDays(-days).ToUnixTimeMilliseconds(), Body = "old"
         }));
         int calls = 0;
         CatalogHttp.NetworkOverride = (_, _, _) => { calls++; throw new IOException("offline"); };
-        using var session = CatalogCore.BeginPage();
         Seed(6);
         for (int i = 0; i < 2; i++)
-            Assert(await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, default) == "old", "missing fallback");
-        Assert(CatalogCore.UsedStale && calls == 2, "stale treated as fresh");
+            Assert(await Documents.GetAsync(url, CatalogFetchKind.Api, default) == "old", "missing fallback");
+        Assert(calls == 2, "stale treated as fresh");
 
         string feed = CatalogReleaseFeed.NamedUrl("offline");
-        File.WriteAllText(Path.Combine(CatalogHttp.RawDir, CatalogHttp.Hash(feed) + ".json"),
+        File.WriteAllText(Path.Combine(Documents.RawDir, Documents.Hash(feed) + ".json"),
             System.Text.Json.JsonSerializer.Serialize(new
             {
                 Url = feed, Saved = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds(),
@@ -1242,7 +1272,7 @@ await Check("offline fallback does not renew raw cache or mark a page fresh", as
         Seed(7);
         try
         {
-            await CatalogHttp.GetAsync(url, CatalogFetchKind.Api, default);
+            await Documents.GetAsync(url, CatalogFetchKind.Api, default);
             throw new Exception("expired fallback accepted");
         }
         catch (IOException) { }
@@ -1256,40 +1286,27 @@ await Check("offline fallback does not renew raw cache or mark a page fresh", as
     }
 });
 
-await Check("catalog cache keeps genres, countries and hasMore", () =>
+await Check("Rust reads Windows v3 genres, countries and hasMore", async () =>
 {
-    string root = Path.Combine(Path.GetTempPath(), "vesper-cache-meta-" + Guid.NewGuid().ToString("N"));
-    string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
-    Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
+    using var cold = new ColdCatalog();
+    var film = new Film("test-1", "Тестовый фильм", "Test Film", 2024, false, false, "", "", "Описание", 7.5)
+    {
+        Genres = ["Драма", "Триллер"], Countries = ["США", "Канада"]
+    };
+    const string scope = "q=|p=1|f=s0,e0,r0,o0,w0,i,x,y,n";
+    Directory.CreateDirectory(Documents.ResultsDir);
+    var file = Path.Combine(Documents.ResultsDir, Documents.Hash("movies|" + scope) + ".json");
+    var record = new { Version = 3, Section = "movies", Query = scope, HasMore = true,
+        Saved = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Items = new[] { film } };
+    File.WriteAllText(file, JsonSerializer.Serialize(record));
+    CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline");
     try
     {
-        Film film = new("test-1", "Тестовый фильм", "Test Film", 2024, false, false,
-            "https://img4.zonapic.com/images/film_240/5927/5927239.jpg", "", "Описание", 7.5)
-        {
-            Genres = new[] { "Драма", "Триллер" },
-            Countries = new[] { "США", "Канада" }
-        };
-        CatalogCache.Save("movies", "scope-a", new[] { film }, true);
-        Assert(CatalogCache.TryLoad("movies", "scope-a", TimeSpan.FromMinutes(10), out IReadOnlyList<Film> loaded, out bool hasMore), "cache load");
-        Assert(loaded.Count == 1 && hasMore, "cache count/hasMore");
-        Assert(loaded[0].Genres.SequenceEqual(film.Genres), "genres lost: " + string.Join(",", loaded[0].Genres));
-        Assert(loaded[0].Countries.SequenceEqual(film.Countries), "countries lost: " + string.Join(",", loaded[0].Countries));
-        string path = CatalogCache.PathFor("movies", "scope-a");
-        var entry = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
-        long saved = DateTimeOffset.UtcNow.AddMinutes(-4).ToUnixTimeMilliseconds();
-        entry["Saved"] = saved;
-        File.WriteAllText(path, entry.ToJsonString());
-        Assert(CatalogCache.TryLoad("movies", "scope-a", TimeSpan.FromMinutes(5), out _, out _, out long original)
-            && original == saved, "disk age lost on promotion");
-        Assert(!CatalogCache.TryLoad("movies", "scope-a", TimeSpan.FromMinutes(3), out _), "expired page");
-        Assert(!CatalogCache.TryLoad("movies", "scope-b", TimeSpan.FromMinutes(10), out _, out _), "other scope must miss");
+        var page = await CatalogService.LoadPageAsync("movies", "", 1, new CatalogFilter(), default);
+        var row = page.Items.Single();
+        Assert(page.HasMore && row.Genres.SequenceEqual(film.Genres) && row.Countries.SequenceEqual(film.Countries), "metadata");
     }
-    finally
-    {
-        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
-        try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
-    }
-    return Task.CompletedTask;
+    finally { CatalogHttp.NetworkOverride = null; }
 });
 
 await Check("zona detail metadata and server filter path", async () =>
@@ -1357,7 +1374,6 @@ await Check("paged catalog loads real pages, filters, dedups and caches by param
     string root = Path.Combine(Path.GetTempPath(), "vesper-paged-fixture-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
     CatalogHttp.ImageCheckOverride = (_, _) => Task.FromResult(true);
     List<string> calls = new();
@@ -1467,7 +1483,6 @@ await Check("paged catalog loads real pages, filters, dedups and caches by param
         Assert(comedy.Items.Count == 2 && comedy.Items.All(f => f.Genres.Contains("Комедия")), "filter-specific cache page");
         Assert(calls.Any(u => u.Contains("/movies/filter/genre-komediia", StringComparison.Ordinal)), "comedy filter not sent");
 
-        CatalogService.ClearMemory();
         int callsBeforeDisk = calls.Count;
         CatalogPage disk = await CatalogService.LoadPageAsync("movies", "", 1, drama, CancellationToken.None);
         Assert(disk.Items.Count == 2 && disk.HasMore, "disk cache page");
@@ -1478,7 +1493,6 @@ await Check("paged catalog loads real pages, filters, dedups and caches by param
     {
         CatalogHttp.NetworkOverride = null;
         CatalogHttp.ImageCheckOverride = null;
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1490,7 +1504,6 @@ await Check("paged catalog skips invalid candidates without holes and never trea
     string root = Path.Combine(Path.GetTempPath(), "vesper-hole-fixture-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
     CatalogHttp.ImageCheckOverride = (_, _) => Task.FromResult(true);
     const string poster = "https://img4.zonapic.com/images/film_240/5927/5927239.jpg";
@@ -1563,7 +1576,6 @@ await Check("paged catalog skips invalid candidates without holes and never trea
 
         string cancelRoot = Path.Combine(Path.GetTempPath(), "vesper-cancel-page-" + Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", cancelRoot);
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         CatalogHttp.NetworkOverride = async (_, _, ct) =>
         {
@@ -1583,7 +1595,6 @@ await Check("paged catalog skips invalid candidates without holes and never trea
     {
         CatalogHttp.NetworkOverride = null;
         CatalogHttp.ImageCheckOverride = null;
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1595,7 +1606,6 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
     string root = Path.Combine(Path.GetTempPath(), "vesper-home-fallback-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
 
     static string FeedFixture(string media, int offset, int count)
@@ -1722,7 +1732,6 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
     finally
     {
         CatalogHttp.NetworkOverride = null;
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1734,7 +1743,6 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
     string root = Path.Combine(Path.GetTempPath(), "vesper-home-primary-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
 
     const string libertyCatalog = """
@@ -1797,7 +1805,6 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
             "primary AniLiberty home item missing: " + home.Items.Count);
         Assert(shikiCalls == 0, "Shikimori fallback called on healthy AniLiberty: " + shikiCalls);
 
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         zonaListEmpty = true;
         CatalogPage filtered = await CatalogService.LoadPageAsync(
@@ -1809,7 +1816,6 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
     finally
     {
         CatalogHttp.NetworkOverride = null;
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1821,7 +1827,6 @@ await Check("total home outage still throws instead of returning empty", async (
     string root = Path.Combine(Path.GetTempPath(), "vesper-home-outage-" + Guid.NewGuid().ToString("N"));
     string? previousCache = Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE");
     Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", root);
-    CatalogService.ClearMemory();
     CatalogHttp.ClearMemory();
     CatalogHttp.NetworkOverride = (_, _, _) => throw new IOException("offline simulation");
     try
@@ -1834,7 +1839,6 @@ await Check("total home outage still throws instead of returning empty", async (
     finally
     {
         CatalogHttp.NetworkOverride = null;
-        CatalogService.ClearMemory();
         CatalogHttp.ClearMemory();
         Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", previousCache);
         try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch (Exception) { }
@@ -1911,7 +1915,7 @@ if (live)
         Stopwatch sw2 = Stopwatch.StartNew();
         IReadOnlyList<Film> again = await CatalogService.LoadAsync(section, "", CancellationToken.None);
         sw2.Stop();
-        Assert(again.Count == rows.Count && sw2.ElapsedMilliseconds < 1000, "memory cache miss in " + section);
+        Assert(again.Count == rows.Count && sw2.ElapsedMilliseconds < 1000, "page cache miss in " + section);
         Console.WriteLine($"  cached re-load: {again.Count} rows in {sw2.ElapsedMilliseconds} ms");
     }
     foreach (string query in new[] { "Тетрадь смерти", "Натиск", "MobLand", "1917", "Человек-паук 2026", "Атака титанов", "Fool Night", "Тайный дневник Верити 2026" })

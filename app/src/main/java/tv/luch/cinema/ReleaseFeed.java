@@ -3,23 +3,19 @@ package tv.luch.cinema;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.regex.*;
-import java.util.zip.GZIPInputStream;
 import org.json.*;
 
 /** Public release lists. Never store or follow the feed's torrent links. */
 final class ReleaseFeed {
-    private static final String BASE="https://releases.yourok.ru/releases/";
     private static final int LIMIT=4*1024*1024;
     private static final Locale RU=Locale.forLanguageTag("ru");
-    private static final Pattern PUNCT=Pattern.compile("[^\\p{L}\\p{Nd}]+");
     private final Luch app;
     private final java.util.concurrent.Executor extras=java.util.concurrent.Executors.newSingleThreadExecutor();
     ReleaseFeed(Luch app){this.app=app;}
 
     static boolean owns(Film f){return f.id.startsWith(CatalogContract.FEED+"-");}
     static String url(boolean series,int year){
-        return BASE+(series?"tv_id":year>=1900&&year<=2099?"movies_id_"+year:"movies_id")+".json";
+        return CatalogPlan.feed(series,year).optString("url");
     }
     static String genre(int n){
         return switch(n){
@@ -45,8 +41,6 @@ final class ReleaseFeed {
     interface Decoder {byte[] decode(byte[] raw)throws IOException;}
     static List<Film> parse(byte[] raw,Decoder engine)throws IOException,JSONException{
         if(raw.length>LIMIT)throw new IOException("Слишком большая лента релизов");
-        if(raw.length>2&&raw[0]==(byte)0x1f&&raw[1]==(byte)0x8b)
-            raw=Luch.read(new GZIPInputStream(new ByteArrayInputStream(raw)),LIMIT);
         byte[] reply=engine.decode(raw);
         JSONArray rows=new JSONArray(new String(reply,StandardCharsets.UTF_8));
         if(rows.length()>3000)throw new IOException("Слишком много релизов");
@@ -78,7 +72,6 @@ final class ReleaseFeed {
         }
         return out;
     }
-    static String normalized(String name){return PUNCT.matcher(Film.fold(name)).replaceAll(" ").trim();}
     static List<Film> matches(List<Film> all,CatalogCore.Query query)throws JSONException{
         if(query==null||all.isEmpty())return all;
         return CatalogCore.select(all,CatalogCore.call("tvFeed",new JSONObject()
@@ -86,15 +79,11 @@ final class ReleaseFeed {
     }
 
     // A name-only search also includes the smaller collections. A year selects one archive.
-    private static final String[] EXTRA={"legends_id","4k_id","cartoons_id","cartoons_tv_id","anime_id"};
+    private static final JSONArray EXTRA=CatalogPlan.feed(false,0).optJSONArray("extra");
     private final java.util.concurrent.Executor suggestions=java.util.concurrent.Executors.newFixedThreadPool(2);
     private final Luch.Requests<List<Film>> inFlight=new Luch.Requests<>();
-    private final Map<String,List<Film>> suggested=new LinkedHashMap<String,List<Film>>(32,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,List<Film>> e){return size()>32;}
-    };
-    private final Map<String,String> posters=new LinkedHashMap<String,String>(120,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>160;}
-    };
+    private final CatalogCache<List<Film>> suggested=new CatalogCache<>("search",32);
+    private final CatalogCache<String> posters=new CatalogCache<>("Detail",160);
     private void suggest(String title,Luch.Answer<List<Film>> done){
         String key=Film.fold(title);
         List<Film> hit=suggested.get(key);
@@ -133,27 +122,19 @@ final class ReleaseFeed {
     }
     private void searchFeeds(CatalogCore.Query term,Luch.Answer<List<Film>> partial,Runnable complete){
         int year=term.year;
-        int[] left={2+(year==0?EXTRA.length:0)};
+        int[] left={2+(year==0?EXTRA.length():0)};
         Luch.Answer<List<Film>> reply=hits->{
             partial.accept(hits);
             if(--left[0]==0)complete.run();
         };
         list(false,year,term,reply);
         list(true,0,term,reply);
-        if(year==0)for(String name:EXTRA)feed(BASE+name+".json",null,term,reply);
+        if(year==0)for(int i=0;i<EXTRA.length();i++)feed(EXTRA.optString(i),null,term,reply);
     }
     // Shared by the grid and search, with one additional slot for the year archive.
-    private final Map<String,List<Film>> lists=new LinkedHashMap<String,List<Film>>(4,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,List<Film>> entry){return size()>3+EXTRA.length;}
-    };
+    private final CatalogCache<List<Film>> lists=new CatalogCache<>("Feed",3+EXTRA.length());
     private final Luch.Requests<List<Film>> requests=new Luch.Requests<>();
-    private final Map<String,Long> fetched=new HashMap<>();
-    void remember(String address,List<Film> rows){
-        lists.put(address,rows);
-        fetched.put(address,android.os.SystemClock.elapsedRealtime());
-    }
-    void clear(){lists.clear();fetched.clear();covers.clear();suggested.clear();posters.clear();}
-    private static final long TTL=30*60*1000L;
+    void clear(){lists.clear();covers.clear();adjacent.clear();suggested.clear();posters.clear();}
     void list(boolean series,int year,CatalogCore.Query term,Luch.Answer<List<Film>> done){
         feed(url(series,year),series,term,done);
     }
@@ -163,7 +144,7 @@ final class ReleaseFeed {
             app.browse(()->matches(rows,term),done);
         };
         List<Film> hit=lists.get(address);
-        if(hit!=null&&android.os.SystemClock.elapsedRealtime()-fetched.get(address)<TTL){
+        if(hit!=null){
             app.ui.post(()->filter.accept(hit));return;
         }
         if(!requests.first(address,filter))return;
@@ -171,51 +152,36 @@ final class ReleaseFeed {
             try{
                 List<Film> rows=parse(Luch.get(address,LIMIT),raw->CatalogCore.feed(series,raw,LIMIT));
                 app.ui.post(()->{
-                    if(!rows.isEmpty())remember(address,rows);
+                    if(!rows.isEmpty())lists.put(address,rows);
                     requests.finish(address,rows);
                 });
-            }catch(Exception e){app.ui.post(()->requests.finish(address,hit));}
+            }catch(Exception e){app.ui.post(()->requests.finish(address,lists.offline(address)));}
         });
     }
 
     // CinemaWeb supplies optional artwork and episode labels only on a unique exact match.
+    private static Film artwork(Film film,List<Film> rows,boolean adjacent){
+        if(rows==null||rows.isEmpty())return null;
+        JSONArray candidates=new JSONArray();
+        for(Film row:rows)candidates.put(PlaybackCore.fields("title",row.name,"series",row.series,
+            "year",row.year,"web",CinemaWeb.allowed(row.web)?row.web:""));
+        int index=PlaybackCore.call("catalog.match","title",film.name,"year",film.year,"series",film.series,
+            "adjacent",adjacent,"rows",candidates).optInt("index",-1);
+        return index>=0&&index<rows.size()?rows.get(index):null;
+    }
     static Film match(Film f,List<Film> rows){
-        if(rows==null||f.year==0)return null;
-        Film found=null;
-        String key=normalized(f.name);
-        if(key.isEmpty())return null;
-        for(Film row:rows){
-            if(row.series!=f.series||row.year!=f.year||!key.equals(normalized(row.name))||!CinemaWeb.allowed(row.web))continue;
-            if(found!=null&&!row.web.equals(found.web))return null;
-            found=row;
-        }
+        Film found=artwork(f,rows,false);
         if(found==null)return null;
         try{
             return new Film(new JSONObject(f.json).put("web",found.web).put("poster",found.poster));
         }catch(JSONException e){return null;}
     }
-    // A distribution year may follow a festival premiere. A nearby year
-    // can supply only artwork, never a playback URL, season or description.
     static String adjacentPoster(Film f,List<Film> rows){
-        if(!owns(f)||rows==null||f.year==0)return "";
-        String key=normalized(f.name);
-        if(key.isEmpty())return "";
-        Film found=null;
-        for(Film row:rows){
-            if(row.series!=f.series||!key.equals(normalized(row.name))||!CinemaWeb.allowed(row.web))continue;
-            if(row.year==f.year)return "";
-            if(Math.abs(row.year-f.year)!=1)continue;
-            if(found!=null&&!found.web.equals(row.web))return "";
-            found=row;
-        }
+        Film found=owns(f)?artwork(f,rows,true):null;
         return found!=null&&CoverCache.publicImage(found.poster)?found.poster:"";
     }
-    private final Map<String,String> adjacent=new LinkedHashMap<String,String>(80,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>80;}
-    };
-    private final Map<String,Film> covers=new LinkedHashMap<String,Film>(180,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,Film> e){return size()>160;}
-    };
+    private final CatalogCache<String> adjacent=new CatalogCache<>("Detail",80);
+    private final CatalogCache<Film> covers=new CatalogCache<>("Detail",160);
     private final Luch.Requests<Film> looking=new Luch.Requests<>();
     Film known(Film film){
         if(!owns(film))return film;

@@ -1,13 +1,14 @@
 //! Public AniLiberty API. Torrent listings and online video have different
 //! matching rules. Only the HTTP transport and the provider ID are shared.
 use crate::catalog::{read_body, words, Query};
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use crate::endpoints;
 use reqwest::{Client, RequestBuilder};
 use serde::Serialize;
 use serde_json::Value;
 use std::{future::Future, time::Duration};
 
-pub(crate) const API: &str = "https://aniliberty.top/api/v1";
+#[cfg(test)]
+use endpoints::LIB as API;
 
 pub(crate) fn number(value: &Value) -> i32 {
     value
@@ -29,19 +30,37 @@ pub(crate) async fn get(request: RequestBuilder, limit: usize) -> Result<Value, 
     serde_json::from_slice(&read_body(response, limit).await?).map_err(|_| ())
 }
 
+fn release_url(id: i64) -> String {
+    format!("{}/anime/releases/{id}", endpoints::LIB)
+}
+
+pub async fn release_document(client: &Client, id: i64) -> Result<Value, ()> {
+    let request = client.get(release_url(id)).timeout(Duration::from_secs(4));
+    let body = get(request, 4 << 20).await?;
+    if i64::from(number(&body["id"])) != id {
+        return Err(());
+    }
+    Ok(body)
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct Stream {
     pub(crate) height: u16,
     pub(crate) url: String,
 }
 
+pub(crate) fn available(card: &Value, year: i32) -> bool {
+    number(&card["id"]) > 0
+        && year > 0
+        && number(&card["year"]) == year
+        && card["is_blocked_by_geo"] == false
+        && card["is_blocked_by_copyrights"] == false
+}
+
 fn matches(q: &Query, card: &Value) -> bool {
     let id = number(&card["id"]);
     let kind = card["type"]["value"].as_str().unwrap_or_default();
-    if id <= 0
-        || q.year != number(&card["year"])
-        || card["is_blocked_by_geo"] != false
-        || card["is_blocked_by_copyrights"] != false
+    if !available(card, q.year)
         || !matches!(
             card["age_rating"]["is_adult"],
             Value::Null | Value::Bool(false)
@@ -112,6 +131,25 @@ pub(crate) fn unique_id(
     Ok(id)
 }
 
+// Torrent listings and online streams use different matching rules, but
+// neither may guess a release when more than one candidate qualifies.
+pub(crate) async fn document<F: Future<Output = Result<Value, ()>>>(
+    mut id: i32,
+    term: &str,
+    accepts: impl Fn(&Value) -> bool,
+    fetch: impl Fn(String) -> F,
+) -> Result<Option<(i32, Value)>, ()> {
+    if id <= 0 {
+        let options = fetch(endpoints::search(term)).await?;
+        let Some(found) = unique_id(&options, accepts)? else {
+            return Ok(None);
+        };
+        id = found;
+    }
+    let body = fetch(release_url(id.into())).await?;
+    Ok(Some((id, body)))
+}
+
 async fn resolve<F: Future<Output = Result<Value, ()>>>(
     q: &Query,
     fetch: impl Fn(String) -> F,
@@ -123,16 +161,11 @@ async fn resolve<F: Future<Output = Result<Value, ()>>>(
     {
         return Ok(vec![]);
     }
-    let mut id = q.liberty;
-    if id <= 0 {
-        let term = utf8_percent_encode(q.title.trim(), NON_ALPHANUMERIC);
-        let options = fetch(format!("{API}/app/search/releases?query={term}")).await?;
-        let Some(found) = crate::aniliberty::unique_id(&options, |c| matches(q, c))? else {
-            return Ok(vec![]);
-        };
-        id = found;
-    }
-    let release = fetch(format!("{API}/anime/releases/{id}")).await?;
+    let Some((id, release)) =
+        document(q.liberty, q.title.trim(), |card| matches(q, card), fetch).await?
+    else {
+        return Ok(vec![]);
+    };
     Ok(episode(q, id, &release))
 }
 

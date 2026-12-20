@@ -1,0 +1,8 @@
+[
+  {"request":{"op":"health"},"reply":{"ok":true,"protocol":"vesper-session-v1"}},
+  {"request":{"op":"browse","request":{"op":"query","query":"Ёж (2024)","latest":2026}},"reply":{"title":"Ёж","year":2024}},
+  {"request":{"op":"browse","request":{"op":"query","query":"86","anime":true,"latest":2026}},"reply":{"title":"86","year":0}},
+  {"request":{"op":"browse","request":{"op":"query","query":"2005","anime":true,"latest":2026}},"reply":{"title":"","year":2005}},
+  {"request":{"op":"browse","request":{"op":"version"}},"reply":{"version":"vesper-browse-v1"}},
+  {"request":{"op":"path","film":{"id":"zona/movies/test"}},"reply":{"path":"/movies/test"}}
+]

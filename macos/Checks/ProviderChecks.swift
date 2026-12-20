@@ -11,6 +11,21 @@ import Foundation
     struct Reply:Encodable { let sources:[Stream] }
 
     static func main() async throws {
+        if CommandLine.arguments.count == 2 {
+            let data=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))
+            let cases=try JSONSerialization.jsonObject(with:data) as! [[String:Any]]
+            for item in cases {
+                let body=try JSONSerialization.data(withJSONObject:item["request"]!)
+                var count=0
+                try await EngineSession.request(body) { bytes in
+                    let reply=try JSONSerialization.jsonObject(with:bytes) as! NSDictionary
+                    precondition(reply.isEqual(item["reply"]!))
+                    count+=1
+                }
+                precondition(count==1)
+            }
+            return
+        }
         let input=try JSONDecoder().decode(Request.self,from:FileHandle.standardInput.readDataToEndOfFile())
         do {
             if let op=input.op,op != "prepare" {
@@ -24,7 +39,10 @@ import Foundation
                 }
                 let result=try await task.value
                 switch op {
-                case "path":print(result.path ?? "")
+                case "path":
+                    let next=try await Lookup(op:op,film:item,section:"movies").run()
+                    precondition(result.path==next.path)
+                    print(result.path ?? "")
                 case "catalog":print(result.items?.first?.title ?? "")
                 case "gallery":print(result.images?.count ?? 0)
                 default:print(String(decoding:try JSONEncoder().encode(Reply(sources:result.sources ?? [])),as:UTF8.self))

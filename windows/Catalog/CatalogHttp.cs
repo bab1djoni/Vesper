@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -15,36 +14,20 @@ internal enum CatalogFetchKind
     Api
 }
 
-/// <summary>
-/// HTTPS-only client for catalog sources. Bounds response size, concurrency and time;
-/// keeps fresh responses in memory/disk and falls back to stale cached data when offline.
-/// </summary>
-internal static partial class CatalogHttp
+// Shared OS transport. The engine owns raw documents and completed pages.
+internal static class CatalogHttp
 {
     private const int GateLimit = 16;
-    private const int MemoryLimit = 384;
     private static readonly JsonElement Rules = PlaybackCore.Call(new { op = "provider.catalog" });
     internal static TimeSpan Duration(string key) => TimeSpan.FromSeconds(Rules.GetProperty(key).GetInt32());
-    private static readonly TimeSpan StaleRawAge = Duration("staleRaw");
 
     private static readonly HttpClient Client = CreateClient();
     private static readonly SemaphoreSlim ShikiGate = new(1, 1);
     private static long _lastShikiTicks;
     private static readonly SemaphoreSlim Gate = new(GateLimit, GateLimit);
-    private static readonly ConcurrentDictionary<string, RawEntry> Memory = new(StringComparer.Ordinal);
+    private static readonly SharedRequests<byte[]> Pending = new();
     private static readonly ConcurrentDictionary<string, ImageEntry> Images = new(StringComparer.Ordinal);
-    private static readonly object PruneSync = new();
-    private static readonly UTF8Encoding Utf8NoBom = new(false);
-    private sealed record RawEntry(string Body, long Expires, long Saved);
-
     private sealed record ImageEntry(bool Ok, long Expires);
-
-    internal sealed class RawDisk
-    {
-        public string Url { get; set; } = string.Empty;
-        public long Saved { get; set; }
-        public string Body { get; set; } = string.Empty;
-    }
 
     internal static string CacheRoot
     {
@@ -58,9 +41,6 @@ internal static partial class CatalogHttp
         }
     }
 
-    internal static string RawDir => Path.Combine(CacheRoot, "raw");
-    internal static string ResultsDir => Path.Combine(CacheRoot, "results");
-
     /// <summary>Test seam for the standalone catalog tests: simulates a network outage.</summary>
     internal static Func<string, CatalogFetchKind, CancellationToken, Task<string>>? NetworkOverride { get; set; }
 
@@ -69,7 +49,6 @@ internal static partial class CatalogHttp
 
     internal static void ClearMemory()
     {
-        Memory.Clear();
         Images.Clear();
     }
 
@@ -93,89 +72,35 @@ internal static partial class CatalogHttp
     private static int Limit(CatalogFetchKind kind, string field) =>
         Rules.GetProperty(kind.ToString()).GetProperty(field).GetInt32();
 
-    internal static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct)
+    internal static async Task<byte[]> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsHttps(url)) throw new IOException("Некорректный адрес");
-        long now = Environment.TickCount64;
-        if (!Refresh && Memory.TryGetValue(url, out RawEntry? hit) && hit.Expires > now) return hit.Body;
-
-        long ttlMs = 1000L * Limit(kind, "ttl");
-        long wall = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (TryReadDisk(url, out string diskBody, out long diskSaved))
+        string key = CacheRoot + "|" + kind + "|" + url;
+        return await Pending.ResolveAsync(key, ct, async () =>
         {
-            long age = wall - diskSaved;
-            if (!Refresh && age >= 0 && age <= ttlMs)
-            {
-                Memory[url] = new RawEntry(diskBody, now + (ttlMs - age), diskSaved);
-                return diskBody;
-            }
-        }
-
-        if (!url.StartsWith("https://shikimori.io/", StringComparison.Ordinal))
-            return await LoadAsync(url, kind, ttlMs, ct).ConfigureAwait(false);
-
-        await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
-        try
-        {
-            if (!Refresh && Memory.TryGetValue(url, out hit) && hit.Expires > Environment.TickCount64) return hit.Body;
-            long wait = _lastShikiTicks + Rules.GetProperty("shikiDelayMs").GetInt32() - Environment.TickCount64;
-            if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
+            bool shiki = url.StartsWith("https://shikimori.io/", StringComparison.Ordinal);
+            if (shiki) await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                return await LoadAsync(url, kind, ttlMs, ct).ConfigureAwait(false);
+                if (shiki)
+                {
+                    long wait = _lastShikiTicks + Rules.GetProperty("shikiDelayMs").GetInt32() - Environment.TickCount64;
+                    if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
+                }
+                return NetworkOverride is { } mock
+                    ? Encoding.UTF8.GetBytes(await mock(url, kind, ct).ConfigureAwait(false))
+                    : await FetchNetworkAsync(url, kind, ct).ConfigureAwait(false);
             }
             finally
             {
-                _lastShikiTicks = Environment.TickCount64;
-            }
-        }
-        finally
-        {
-            ShikiGate.Release();
-        }
-    }
-
-    private static async Task<string> LoadAsync(string url, CatalogFetchKind kind, long ttlMs,
-        CancellationToken ct)
-    {
-        try
-        {
-            string body;
-            if (NetworkOverride != null) body = await NetworkOverride(url, kind, ct).ConfigureAwait(false);
-            else body = await FetchNetworkAsync(url, kind, ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(body)) throw new IOException("Пустой ответ");
-            long saved = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            Memory[url] = new RawEntry(body, Environment.TickCount64 + ttlMs, saved);
-            TrimMemory();
-            WriteDisk(url, body, saved);
-            return body;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            long limit = (long)StaleRawAge.TotalMilliseconds;
-            if (Memory.TryGetValue(url, out RawEntry? stale) && stale.Body.Length > 0 &&
-                now - stale.Saved >= 0 && now - stale.Saved < limit)
-            {
-                CatalogCore.MarkStale();
-                return stale.Body;
-            }
-            if (TryReadDisk(url, out string oldBody, out long oldSaved))
-            {
-                long age = now - oldSaved;
-                if (age >= 0 && age < limit)
+                if (shiki)
                 {
-                    CatalogCore.MarkStale();
-                    return oldBody;
+                    _lastShikiTicks = Environment.TickCount64;
+                    ShikiGate.Release();
                 }
             }
-            throw new IOException("Сервис недоступен");
-        }
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -266,7 +191,7 @@ internal static partial class CatalogHttp
         Images[url] = new ImageEntry(ok, Environment.TickCount64 + (long)ttl.TotalMilliseconds);
     }
 
-    private static async Task<string> FetchNetworkAsync(string url, CatalogFetchKind kind, CancellationToken ct)
+    private static async Task<byte[]> FetchNetworkAsync(string url, CatalogFetchKind kind, CancellationToken ct)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(Limit(kind, "seconds")));
@@ -294,7 +219,7 @@ internal static partial class CatalogHttp
                 if (total > limit) throw new IOException("Ответ слишком большой");
                 memory.Write(buffer, 0, read);
             }
-            return DecodeBody(memory.GetBuffer(), (int)memory.Length, limit);
+            return memory.ToArray();
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -314,118 +239,11 @@ internal static partial class CatalogHttp
         }
     }
 
-    /// <summary>Decodes UTF-8 and transparently unpacks gzip when a server ignores Accept-Encoding: identity.</summary>
-    private static string DecodeBody(byte[] raw, int length, int limit)
-    {
-        if (length >= 2 && raw[0] == 0x1F && raw[1] == 0x8B)
-        {
-            using MemoryStream input = new(raw, 0, length, writable: false);
-            using System.IO.Compression.GZipStream gzip = new(input, System.IO.Compression.CompressionMode.Decompress);
-            using MemoryStream output = new();
-            byte[] buffer = new byte[16 * 1024];
-            int total = 0;
-            while (true)
-            {
-                int read = gzip.Read(buffer, 0, buffer.Length);
-                if (read <= 0) break;
-                total += read;
-                if (total > limit) throw new IOException("Ответ слишком большой");
-                output.Write(buffer, 0, read);
-            }
-            return Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length).TrimStart('\uFEFF');
-        }
-        return Encoding.UTF8.GetString(raw, 0, length).TrimStart('\uFEFF');
-    }
-
     private static bool IsHttps(string? url)
     {
         return !string.IsNullOrWhiteSpace(url) && url.Length <= 4096 &&
                url.StartsWith("https://", StringComparison.Ordinal) &&
                Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) &&
                uri.Scheme == Uri.UriSchemeHttps && !string.IsNullOrEmpty(uri.Host);
-    }
-
-    private static void TrimMemory()
-    {
-        if (Memory.Count <= MemoryLimit) return;
-        long now = Environment.TickCount64;
-        foreach (KeyValuePair<string, RawEntry> pair in Memory)
-            if (pair.Value.Expires <= now) Memory.TryRemove(pair.Key, out _);
-        if (Memory.Count <= MemoryLimit) return;
-        int remove = Memory.Count - (int)(MemoryLimit * 0.75);
-        foreach (string key in Memory.Keys.Take(Math.Max(1, remove)).ToList())
-            Memory.TryRemove(key, out _);
-    }
-
-    internal static string Hash(string value)
-    {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
-        return Convert.ToHexString(hash).ToLowerInvariant();
-    }
-
-    static partial void AfterWrite();
-
-    private static bool TryReadDisk(string url, out string body, out long saved)
-    {
-        body = string.Empty;
-        saved = 0;
-        try
-        {
-            string path = Path.Combine(RawDir, Hash(url) + ".json");
-            if (!File.Exists(path)) return false;
-            RawDisk? disk = ReadRaw(File.ReadAllText(path, Encoding.UTF8));
-            if (disk == null || !string.Equals(disk.Url, url, StringComparison.Ordinal)) return false;
-            if (string.IsNullOrEmpty(disk.Body)) return false;
-            body = disk.Body;
-            saved = disk.Saved;
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    private static void WriteDisk(string url, string body, long saved)
-    {
-        string? temp = null;
-        try
-        {
-            Directory.CreateDirectory(RawDir);
-            string path = Path.Combine(RawDir, Hash(url) + ".json");
-            temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            string json = WriteRaw(new RawDisk { Url = url, Saved = saved, Body = body });
-            File.WriteAllText(temp, json, Utf8NoBom);
-            File.Move(temp, path, true);
-            temp = null;
-            AfterWrite();
-        }
-        catch (Exception)
-        {
-            if (temp != null)
-            {
-                try { File.Delete(temp); } catch (Exception) { }
-            }
-        }
-    }
-
-    internal static void Prune(string directory, int maxFiles, int keepFiles)
-    {
-        try
-        {
-            if (!Directory.Exists(directory)) return;
-            lock (PruneSync)
-            {
-                string[] files = Directory.GetFiles(directory, "*.json");
-                if (files.Length <= maxFiles) return;
-                foreach (string file in files.OrderBy(File.GetLastWriteTimeUtc).Take(files.Length - keepFiles))
-                {
-                    try { File.Delete(file); } catch (Exception) { }
-                }
-            }
-        }
-        catch (Exception)
-        {
-        }
     }
 }

@@ -55,8 +55,12 @@ struct Film: Identifiable, Codable, Hashable {
     var kind: String { anime ? "Аниме" : serial ? "Сериал" : "Фильм" }
     var valid: Bool { id.range(of: #"^/(?:(?:movies|tvseries)/[a-z0-9][a-z0-9-]{0,110}|anime/[1-9][0-9]{0,8})$"#, options: .regularExpression) != nil }
     func player(season: Int, episode: Int) -> URL? {
-        guard valid, !anime, !serial || ((1...999).contains(season) && (1...99999).contains(episode)) else { return nil }
-        return URL(string: "https://w1.zona.im" + id + (serial ? "/season-\(season)/episode-\(episode)" : ""))
+        guard valid, !anime, serial == id.hasPrefix("/tvseries/") else { return nil }
+        let request: [String:Any] = ["kind":"player", "path":id,
+                                     "season":serial ? season : 0, "episode":serial ? episode : 0]
+        guard let address = PlaybackCore.call("catalog.plan",request)["url"] as? String,
+              !address.isEmpty else { return nil }
+        return URL(string:address)
     }
 }
 
@@ -99,11 +103,14 @@ actor ReleaseDocument {
     private var documents:[Int:(started:ContinuousClock.Instant,task:Task<Data,Error>)]=[:]
 
     func load(_ id:Int,refresh:Bool=false,fetch:@Sendable @escaping (Int) async throws -> Data = { id in
-        try await Catalog.get(Catalog.liberty + "/api/v1/anime/releases/" + String(id),timeout:4)
+        struct Release:Encodable { let op="release", id:Int }
+        return try await EngineSession.single(Release(id:id))
     }) async throws -> Data {
         guard id>0 else {throw URLError(.badURL)}
         let started=ContinuousClock.now
-        documents=documents.filter { $0.value.started.duration(to:started) < .seconds(120) }
+        let policy=PlaybackCore.call("provider.policy",["provider":"aniliberty"])
+        guard let ttl=policy["ttl"] as? Int else {throw URLError(.cannotParseResponse)}
+        documents=documents.filter { $0.value.started.duration(to:started) < .seconds(ttl) }
         if !refresh,let current=documents[id] {return try await current.task.value}
         if documents[id]==nil,documents.count>=3,
            let oldest=documents.min(by:{$0.value.started<$1.value.started})?.key {
@@ -127,18 +134,6 @@ actor ReleaseDocument {
 }
 
 enum Catalog {
-    static let site = "https://w140.zona.plus"
-    static let liberty = "https://aniliberty.top"
-    static let session: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 12
-        c.timeoutIntervalForResource = 25
-        c.httpShouldSetCookies = false
-        c.urlCache = nil
-        c.httpAdditionalHeaders = ["User-Agent":"Vesper/1.8.6 macOS"]
-        return URLSession(configuration: c)
-    }()
-
     static func trusted(_ raw: String?, _ domains: [String]) -> URL? {
         guard let raw, let u = URL(string: raw), u.scheme == "https", u.port == nil || u.port == 443,
               u.user == nil, u.password == nil, let host = u.host?.lowercased(),
@@ -156,68 +151,23 @@ enum Catalog {
         return trusted(url.absoluteString, domains) != nil
     }
 
-    static func get(_ address: String,timeout:TimeInterval=12) async throws -> Data {
-        guard let url = trusted(address, ["w140.zona.plus","aniliberty.top"]) else { throw URLError(.badURL) }
-        let (bytes, response) = try await session.bytes(for:URLRequest(url:url,timeoutInterval:timeout))
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url?.scheme == "https", http.url?.host == url.host else { throw URLError(.badServerResponse) }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 4 * 1024 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
-            data.append(byte)
-        }
-        return data
-    }
+    private struct Browse<T:Encodable>:Encodable { let op="browse", request:T }
 
     static func call<Request:Encodable, Reply:Decodable>(_ request:Request) async throws -> Reply {
-        let limit=16 << 20
-        let input=Pipe(), output=Pipe(), process=Process()
-        guard let helper=Bundle.main.url(forAuxiliaryExecutable:"vesper-engine") else {throw URLError(.fileDoesNotExist)}
-        process.executableURL=helper
-        process.arguments=["browse"]
-        process.standardInput=input
-        process.standardOutput=output
-        process.standardError=FileHandle.nullDevice
-        let data=try JSONEncoder().encode(request)
-        guard data.count <= limit else {throw URLError(.dataLengthExceedsMaximum)}
-        try Task.checkCancellation()
-        try process.run()
-        let deadline=DispatchWorkItem { if process.isRunning {process.terminate()} }
-        DispatchQueue.global().asyncAfter(deadline:.now()+6,execute:deadline)
-        defer {
-            deadline.cancel()
-            if process.isRunning {process.terminate()}
-        }
-        return try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            try input.fileHandleForWriting.write(contentsOf:data)
-            try input.fileHandleForWriting.close()
-            var reply=Data()
-            while let chunk=try output.fileHandleForReading.read(upToCount:65536), !chunk.isEmpty {
-                guard chunk.count <= limit-reply.count else {throw URLError(.dataLengthExceedsMaximum)}
-                reply.append(chunk)
-            }
-            process.waitUntilExit()
-            try Task.checkCancellation()
-            guard process.terminationStatus==0 else {throw URLError(.cannotParseResponse)}
-            return try JSONDecoder().decode(Reply.self,from:reply)
-        } onCancel: {if process.isRunning {process.terminate()}}
-    }
-
-    static func parseDetail(_ html: String, film: Film) async throws -> Detail {
-        struct Request:Encodable {let op="zona.detail", profile="swift", html:String, path:String, series:Bool}
-        struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
-        let row:Result=try await call(Request(html:html,path:film.id,series:film.serial))
-        return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
-                      seasons:row.seasons,episodes:row.numbers)
+        try JSONDecoder().decode(Reply.self,from:await EngineSession.single(Browse(request:request)))
     }
 
     static func detail(_ film: Film, season: Int? = nil) async throws -> Detail {
         guard film.valid else { throw URLError(.badURL) }
         if !film.anime {
-            let suffix = season.map { "/season-\($0)" } ?? ""
-            let html = try await get(site + film.id + suffix)
-            return try await parseDetail(String(decoding: html, as: UTF8.self), film: film)
+            struct Card:Encodable {let id:String, series:Bool}
+            struct Request:Encodable {let op="guide", profile="swift", film:Card, season:Int?}
+            struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
+            let card=Card(id:"zona"+film.id,series:film.serial)
+            let data=try await EngineSession.single(Request(film:card,season:season),timeout:8)
+            let row=try JSONDecoder().decode(Result.self,from:data)
+            return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
+                          seasons:row.seasons,episodes:row.numbers)
         }
         let data = try await ReleaseDocument.shared.load(film.liberty)
         try Task.checkCancellation()

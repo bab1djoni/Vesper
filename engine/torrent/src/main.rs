@@ -13,8 +13,8 @@ fn main() -> ExitCode {
             run_engine();
             ExitCode::SUCCESS
         }
-        (Some(command), None, None) if command == "desktop-v1" => {
-            run_desktop();
+        (Some(command), None, None) if command == "session-v1" => {
+            run_session();
             ExitCode::SUCCESS
         }
         (Some(command), None, None) if command == "catalog-v1" => {
@@ -49,6 +49,6 @@ async fn run_engine() {
 }
 
 #[tokio::main(worker_threads = 2)]
-async fn run_desktop() {
-    browse::desktop().await
+async fn run_session() {
+    browse::session().await
 }

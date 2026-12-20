@@ -1,7 +1,14 @@
 name: Windows
 on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: Check public providers without starting playback
+        required: false
+        default: false
+        type: boolean
   pull_request:
-    paths: ['windows/**', 'windows-tests/**', 'engine/torrent/**', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'windows-tests/**', 'engine/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
@@ -16,8 +23,11 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet build windows/Vesper.csproj -c Release
+      - run: dotnet build windows-tests/Cinema -c Release
+      - run: dotnet run --project windows-tests/Torrents -c Release
       - run: dotnet run --project windows-tests/State -c Release
       - run: dotnet run --project windows-tests/Catalog -c Release
+        id: catalog
       - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
       - run: dotnet run --project windows-tests/Anime -c Release
       - run: dotnet run --project windows-tests/Filters -c Release
@@ -25,3 +35,9 @@ jobs:
       - run: dotnet run --project windows-tests/Downloads -c Release
       - run: dotnet run --project windows-tests/Segmented -c Release
       - run: node windows-tests/site-handoff.cjs
+      - name: Check public anime providers
+        if: inputs.live
+        run: dotnet run --no-build --project windows-tests/Anime -c Release -- --live
+      - name: Check public catalog and search
+        if: "!cancelled() && inputs.live && steps.catalog.outcome == 'success'"
+        run: dotnet run --no-build --project windows-tests/Catalog -c Release -- --live

@@ -188,16 +188,89 @@ fn summary(row: &Value) -> Option<Card> {
     })
 }
 
+pub(super) fn verification_url(ids: &str, tv: bool) -> String {
+    let extra = if tv {
+        "members.role"
+    } else {
+        "episodes.preview,members.role,genres"
+    };
+    vesper_torrent::endpoints::release_list(
+        ids,
+        &format!("episodes.hls_480,episodes.hls_720,episodes.hls_1080,{extra}"),
+    )
+}
+
+// TV latest pages use two windows of 14 original positions. Invalid rows
+// must not pull older releases into a window or change the next request.
+pub(super) fn batches(body: &Value, request: &Value, tv: bool) -> Result<Value, ()> {
+    let source = body
+        .as_array()
+        .or_else(|| body["data"].as_array())
+        .ok_or(())?;
+    let latest = tv && request["latest"] == true;
+    let (_, indices) = select(
+        source,
+        request,
+        tv,
+        if tv && !latest {
+            15
+        } else {
+            page_limit(request)
+        },
+    );
+    let mut batches = Vec::new();
+    let (width, windows) = if latest { (14, 2) } else { (source.len(), 1) };
+    for window in 0..windows {
+        let mut selected = Vec::new();
+        let mut slots = HashMap::new();
+        for &i in &indices {
+            if !(window * width..(window + 1) * width).contains(&i) {
+                continue;
+            }
+            let id = int(&source[i]["id"]);
+            if id <= 0 {
+                return Err(());
+            }
+            let slot = *slots.entry(id).or_insert(selected.len());
+            if slot == selected.len() {
+                selected.push((id, i));
+            } else {
+                selected[slot] = (id, i);
+            }
+        }
+        for group in selected.chunks(50) {
+            let ids = group
+                .iter()
+                .map(|(id, _)| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let indices = group.iter().map(|(_, i)| *i).collect::<Vec<_>>();
+            batches.push(json!({"indices":indices,"url":verification_url(&ids,tv)}));
+        }
+    }
+    Ok(json!({"batches":batches,"hasMore":has_more(body,int(&request["page"]),source.len())}))
+}
+
 pub(super) fn page(body: &Value, req: &Value, tv: bool) -> Result<Value, ()> {
     let source = body
         .as_array()
         .or_else(|| body["data"].as_array())
         .ok_or(())?;
+    let (items, indices) = select(source, req, tv, page_limit(req));
+    Ok(
+        json!({"items":items,"indices":indices,"hasMore":has_more(body,int(&req["page"]),source.len())}),
+    )
+}
+
+fn page_limit(req: &Value) -> usize {
+    req["limit"].as_u64().unwrap_or(120).min(120) as usize
+}
+
+fn select(source: &[Value], req: &Value, tv: bool, limit: usize) -> (Vec<Card>, Vec<usize>) {
     let swift = req["profile"] == "swift";
     let latest = req["latest"] == true;
     let query = text(&req["query"]);
     let year = int(&req["year"]);
-    let limit = req["limit"].as_u64().unwrap_or(120).min(120) as usize;
     let mut seen = HashSet::new();
     let mut search_slots = HashMap::new();
     let mut items = Vec::new();
@@ -248,9 +321,7 @@ pub(super) fn page(body: &Value, req: &Value, tv: bool) -> Result<Value, ()> {
         indices.push(index);
         items.push(item);
     }
-    Ok(
-        json!({"items":items,"indices":indices,"hasMore":has_more(body,int(&req["page"]),source.len())}),
-    )
+    (items, indices)
 }
 
 pub(super) fn episodes(release: &Value, tv: bool) -> (i32, String) {

@@ -54,6 +54,11 @@ pub fn catalog() -> Value {
         json!({"ttl":ttl,"seconds":seconds,"bytes":bytes})
     };
     json!({
+        "origin":crate::endpoints::ZONA,"player":crate::endpoints::PLAYER,
+        "tv":{"pageMs":480000,"retryMs":600000,"spacingMs":700,
+              "creditConnectMs":2200,"creditReadMs":3000,"positiveSeconds":2400,
+              "negativeSeconds":480,"deadlineSeconds":12,"maxErrors":3,"previewRows":8,
+              "pageLimit":12,"detailsLimit":32,"creditsLimit":512},
         "page":PAGE_TTL,"search":SEARCH_TTL,"stalePage":STALE_PAGE,"staleRaw":STALE_RAW,
         "shikiDelayMs":SHIKI_DELAY_MS,"connect":CONNECT_SECONDS,"image":IMAGE_SECONDS,
         "Listing":limits(Listing),"Detail":limits(Detail),"Api":limits(Api),"Feed":limits(Feed)

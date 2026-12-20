@@ -17,39 +17,49 @@ public class VideoSearchTest {
             .put("hls_720","https://cdn.libria.fun/test.m3u8"));
         return data.put("episodes",items);
     }
+    private static int episodes(JSONObject release)throws JSONException{
+        return CatalogCore.call("anime.episodes",new JSONObject()
+            .put("tv",true).put("body",release)).getInt("episodes");
+    }
+    private static JSONArray searchRows(JSONArray data,String query,int year)throws JSONException{
+        JSONArray groups=VideoSearch.batches(data,query,year,false);
+        if(groups.length()==0)return new JSONArray();
+        assertEquals(1,groups.length());
+        return VideoSearch.candidates(data,groups.getJSONObject(0));
+    }
     @Test public void excludesUnrelatedTitlesOtherYearsAndBlockedReleases()throws Exception{
         JSONObject first=row();
         JSONArray data=new JSONArray().put(first).put(row().put("id",9).put("year",2006));
-        assertEquals(1,VideoSearch.candidates(data,"Ария",2005).size());
-        assertEquals(2,VideoSearch.candidates(data,"Aria",0).size());
-        assertTrue(VideoSearch.candidates(data,"Тетрадь смерти",0).isEmpty());
-        assertTrue(VideoSearch.candidates(data,"",2007).isEmpty());
+        assertEquals(1,searchRows(data,"Ария",2005).length());
+        assertEquals(2,searchRows(data,"Aria",0).length());
+        assertTrue(searchRows(data,"Тетрадь смерти",0).length()==0);
+        assertTrue(searchRows(data,"",2007).length()==0);
         first.put("is_blocked_by_geo",true);
-        assertTrue(VideoSearch.candidates(data,"",2005).isEmpty());
+        assertTrue(searchRows(data,"",2005).length()==0);
         first.put("is_blocked_by_geo",false).put("is_blocked_by_copyrights",true);
-        assertTrue(VideoSearch.candidates(data,"",2005).isEmpty());
+        assertTrue(searchRows(data,"",2005).length()==0);
     }
     @Test public void checksEachEpisodeAndRequiresVoicing()throws Exception{
-        assertEquals(2,VideoSearch.episodes(release(2,1)));
-        assertEquals(0,VideoSearch.episodes(release(1,3)));
-        assertEquals(0,VideoSearch.episodes(release(1,1)));
-        assertEquals(0,VideoSearch.episodes(release(1).put("members",new JSONArray())));
+        assertEquals(2,episodes(release(2,1)));
+        assertEquals(0,episodes(release(1,3)));
+        assertEquals(0,episodes(release(1,1)));
+        assertEquals(0,episodes(release(1).put("members",new JSONArray())));
         JSONObject data=release(1,2);
         JSONObject second=data.getJSONArray("episodes").getJSONObject(1);
         second.put("release_id",5);
-        assertEquals(0,VideoSearch.episodes(data));
+        assertEquals(0,episodes(data));
         second.put("release_id",9651).put("hls_720","https://libria.fun.example.org/v.m3u8");
-        assertEquals(0,VideoSearch.episodes(data));
+        assertEquals(0,episodes(data));
         second.put("hls_720","http://cdn.libria.fun/v.m3u8");
-        assertEquals(0,VideoSearch.episodes(data));
+        assertEquals(0,episodes(data));
         second.put("hls_1080","https://cdn.libria.fun/v.m3u8").put("ordinal",2.5);
-        assertEquals(0,VideoSearch.episodes(data));
+        assertEquals(0,episodes(data));
     }
     @Test public void mergesByIdAndNeverPersistsPlaybackLinks()throws Exception{
         JSONObject source=row();
-        Map<Integer,JSONObject> rows=VideoSearch.candidates(new JSONArray().put(source),"Ария",2005);
+        JSONArray rows=searchRows(new JSONArray().put(source),"Ария",2005);
         JSONArray batch=new JSONArray().put(release(1).put("id",500)).put(release(1,2));
-        Film f=VideoSearch.films(rows,batch).get(0);
+        Film f=VideoSearch.films(rows,batch,false).get(0);
         assertEquals("anime-477",f.id);
         assertEquals(9651,AnimeCatalog.value(f,"liberty"));
         assertEquals(477,AnimeCatalog.value(f,"shiki"));
@@ -57,8 +67,8 @@ public class VideoSearchTest {
         assertFalse(f.json.contains("m3u8"));
         source.getJSONObject("type").put("value","MOVIE");
         source.remove("shikimori");
-        assertTrue(VideoSearch.films(rows,batch).isEmpty());
-        Film movie=VideoSearch.films(rows,new JSONArray().put(release(1))).get(0);
+        assertTrue(VideoSearch.films(rows,batch,false).isEmpty());
+        Film movie=VideoSearch.films(rows,new JSONArray().put(release(1)),false).get(0);
         assertEquals("anime-lib-9651",movie.id);
         assertFalse(movie.series);
         assertEquals(0,AnimeCatalog.value(movie,"shiki"));
@@ -76,7 +86,7 @@ public class VideoSearchTest {
         StreamTarget first=StreamTarget.of(card,card.id+":1:1");
         StreamTarget next=StreamTarget.of(card,AnimeRoute.nextEpisode(first));
         assertEquals(2,next.episode);
-        AniLiberty online=new AniLiberty(()->new ProcessBuilder(binary).start());
+        AniLiberty online=new AniLiberty(new ProviderSession.Pool(()->new ProcessBuilder(binary,"session-v1").start()));
         Source selected=Source.best(online.resolve(next),1080);
         assertNotNull(selected);
         assertTrue(AniLiberty.video(selected.uri));

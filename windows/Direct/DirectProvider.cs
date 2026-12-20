@@ -6,7 +6,7 @@ using static Vesper.CatalogText;
 namespace Vesper;
 
 // Provider IDs belong to the engine. Keep the existing desktop names in saved preferences.
-internal sealed class DirectProvider : IVideoProvider
+internal sealed class DirectProvider
 {
     internal static readonly DirectProvider Rutube = new("rutube", "RUTUBE");
     internal static readonly DirectProvider Ok = new("ok", "ОК");
@@ -14,6 +14,7 @@ internal sealed class DirectProvider : IVideoProvider
     internal static readonly DirectProvider Archive = new("archive", "Internet Archive");
     internal static readonly DirectProvider Commons = new("commons", "Wikimedia Commons");
 
+    internal static readonly DirectProvider[] All = [Rutube, Ok, Mosfilm, Archive, Commons];
     private readonly string id;
     public string Name { get; }
     public TimeSpan Timeout { get; }
@@ -56,66 +57,59 @@ internal sealed class DirectProvider : IVideoProvider
         return request;
     }
 
-    public Task<IReadOnlyList<VideoSource>> FindAsync(VideoRequest request, CancellationToken ct) =>
-        SearchAsync(this, request, ct);
+    internal JsonObject RefreshRequest(VideoSource source) => Request(id, source.Request, source);
 
-    internal static Task<IReadOnlyList<VideoSource>> FindMobileAsync(VideoRequest request, CancellationToken ct) =>
-        SearchAsync(null, request, ct);
-
-    private static async Task<IReadOnlyList<VideoSource>> SearchAsync(DirectProvider? provider, VideoRequest query,
-        CancellationToken ct)
+    internal static JsonObject ResolveRequest(VideoRequest query)
     {
-        ct.ThrowIfCancellationRequested();
-        if (!Supports(provider?.id ?? "mobile", query)) return [];
-        using var reply = await ProviderEngine.CallAsync(Request(provider?.id ?? "mobile", query), ct, PlaybackCore.ProviderExchangeSeconds).ConfigureAwait(false);
-        return ReadSources(provider, query, reply.RootElement);
+        var request = Request("desktop", query);
+        request["mode"] = "resolve";
+        return request;
     }
 
-    internal static VideoSource[] ReadSources(DirectProvider? provider, VideoRequest query, JsonElement reply)
+    internal static IReadOnlyList<StreamOption> ReadResolved(VideoRequest request, JsonElement reply)
     {
-        if (!TryProp(reply, "sources", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
+        if (!TryProp(reply, "streams", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
             throw new InvalidDataException();
-        var result = new List<VideoSource>();
+        var result = new List<StreamOption>();
         foreach (var row in rows.EnumerateArray())
         {
-            string owner = Str(row, "provider"), key = Str(row, "key");
-            // Mobile search only contributes publication IDs for the registered OK and RUTUBE extractors.
-            var target = provider ?? (owner switch { "ok" => Ok, "rutube" => Rutube, _ => null });
-            if (target == null || target.id != owner || key.Length is 0 or > 128 || key.Contains("://")) continue;
-            result.Add(new(query, target.Name, key, Str(row, "voice"), Int(row, "seconds"), Str(row, "channel")));
+            var owner = All.FirstOrDefault(p => p.id == Str(row, "provider"));
+            if (owner == null || !TryProp(row, "publication", out var publication) || Str(publication, "provider") != owner.id)
+                continue;
+            var key = Str(publication, "key");
+            if (key.Length is 0 or > 128 || key.Contains("://")) continue;
+            var source = new VideoSource(request, owner.Name, key, Str(publication, "voice"),
+                Int(publication, "seconds"), Str(publication, "channel"));
+            if (owner.ReadStream(source, row) is { } option) result.Add(option);
         }
-        return result.ToArray();
-    }
-
-    public async Task<IReadOnlyList<StreamOption>> ExtractAsync(VideoSource source, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (source.Provider != Name || !Supports(source.Request)) return [];
-        using var reply = await ProviderEngine.CallAsync(Request(id, source.Request, source), ct, PlaybackCore.ProviderExchangeSeconds).ConfigureAwait(false);
-        return ReadStreams(source, reply.RootElement);
+        return result;
     }
 
     internal StreamOption[] ReadStreams(VideoSource source, JsonElement reply)
     {
         if (!TryProp(reply, "streams", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
             throw new InvalidDataException();
+        return rows.EnumerateArray().Select(row => ReadStream(source, row)).OfType<StreamOption>().ToArray();
+    }
+
+    private StreamOption? ReadStream(VideoSource source, JsonElement row)
+    {
+        if (Str(row, "provider") != id || Str(row, "key") != source.Key) return null;
+        string url = Str(row, "url"), voice = Str(row, "voice");
+        if (source.Voice.Length > 0 && !source.Voice.Equals(voice, StringComparison.OrdinalIgnoreCase)) return null;
+        int height = Int(row, "height");
+        if (height is < 1 or > 4320 || !Allowed(url)) return null;
         string label = id switch
         {
             "rutube" or "mosfilm" => source.Channel.Length == 0 ? Rutube.Name : $"{Rutube.Name} · {source.Channel}",
             "commons" => $"{Name} · WebM",
             _ => $"{Name} · MP4"
         };
-        var streams = new List<StreamOption>();
-        foreach (var row in rows.EnumerateArray())
+        return new StreamOption(label, url, height, voice)
         {
-            if (Str(row, "provider") != id || Str(row, "key") != source.Key) continue;
-            string url = Str(row, "url"), voice = Str(row, "voice");
-            if (source.Voice.Length > 0 && !source.Voice.Equals(voice, StringComparison.OrdinalIgnoreCase)) continue;
-            int height = Int(row, "height");
-            if (height is < 1 or > 4320 || !Allowed(url)) continue;
-            streams.Add(new(label, url, height, voice) { StreamSeconds = Int(row, "seconds"), RuntimeRank = Int(row, "rank") });
-        }
-        return streams.ToArray();
+            StreamSeconds = Int(row, "seconds"), RuntimeRank = Int(row, "rank"),
+            Source = source, ResolvedAt = Environment.TickCount64
+        };
     }
 
     private bool Allowed(string url)

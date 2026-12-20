@@ -852,7 +852,7 @@ internal static class CinemaOptionDiscovery
         {
             if (!Uri.TryCreate(uri, UriKind.Absolute, out Uri? parsed)) return false;
             string host = parsed.Host;
-            if (string.Equals(host, "w1.zona.im", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(host, CinemaPlayback.PlayerHost, StringComparison.OrdinalIgnoreCase)) return true;
             if (host.EndsWith(".zona.im", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith(".mzona.net", StringComparison.OrdinalIgnoreCase) ||
                 host.EndsWith(".zonasearch.com", StringComparison.OrdinalIgnoreCase))

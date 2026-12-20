@@ -13,7 +13,7 @@ async fn exact(s: &Session, film: &Value, unique: bool) -> Result<Option<Value>,
         return Ok(None);
     }
     let html = s
-        .get(&format!("{ZONA}/search/{}", escape(title)), Listing)
+        .get(&endpoints::zona(false, title, "", 1), Listing)
         .await?;
     let result = dispatch(
         &json!({"op":"zona.list","page":1,"html":&*html,"year":film["year"],"series":film["series"],"unique":unique,"exactTitle":title}),
@@ -66,7 +66,7 @@ fn single<'a>(filter: &'a Value, field: &str) -> Option<&'a str> {
     }
 }
 async fn section_url(s: &Session, series: bool, page: i64, f: &Value) -> String {
-    let mut url = format!("{ZONA}/{}", if series { "tvseries" } else { "movies" });
+    let url = endpoints::zona(series, "", "", 1);
     let genre = single(f, "include");
     let country = single(f, "yes");
     let options = if genre.is_some() || country.is_some() {
@@ -87,20 +87,14 @@ async fn section_url(s: &Session, series: bool, page: i64, f: &Value) -> String 
     };
     let year = num(&f["start"]);
     let rating = num(&f["rating"]);
-    let rules = [
-        slug("genres", genre),
-        ((1900..=2100).contains(&year) && year == num(&f["end"])).then(|| format!("year-{year}")),
-        slug("countries", country),
-        (rating > 0).then(|| format!("rating-{}", rating.min(9))),
-    ];
-    let path = rules.into_iter().flatten().collect::<Vec<_>>().join("/");
-    if !path.is_empty() {
-        url.push_str(&format!("/filter/{path}"))
-    }
-    if page > 1 {
-        url.push_str(&format!("?page={page}"))
-    }
-    url
+    let rules = endpoints::filters(
+        slug("genres", genre).into_iter().collect(),
+        slug("countries", country).into_iter().collect(),
+        year,
+        num(&f["end"]),
+        rating,
+    );
+    endpoints::zona(series, "", &rules, page)
 }
 pub async fn listing(
     s: &Session,
@@ -110,7 +104,7 @@ pub async fn listing(
     query: Option<(&str, i64)>,
 ) -> Result<Page, ()> {
     let (url, year) = match query {
-        Some((title, year)) => (format!("{ZONA}/search/{}", escape(title)), year),
+        Some((title, year)) => (endpoints::zona(false, title, "", 1), year),
         None => (section_url(s, series, page, f).await, 0),
     };
     let html = s.get(&url, Listing).await?;
@@ -133,12 +127,7 @@ pub async fn listing(
     Ok(result)
 }
 async fn feed(s: &Session, name: &str, series: Option<bool>) -> Result<Vec<Value>, ()> {
-    let raw = s
-        .get(
-            &format!("https://releases.yourok.ru/releases/{name}.json"),
-            Feed,
-        )
-        .await?;
+    let raw = s.get(&endpoints::feed(name), Feed).await?;
     let body = crate::release_feed::reply(raw.as_bytes().to_vec(), series).map_err(|_| ())?;
     let mut rows: Vec<Value> = serde_json::from_slice(&body).map_err(|_| ())?;
     for row in &mut rows {

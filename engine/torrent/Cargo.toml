@@ -13,6 +13,7 @@ sha1 = "0.10"
 tempfile = "3"
 getrandom = "0.4"
 
+flate2 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 regex = "1"

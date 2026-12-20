@@ -82,17 +82,14 @@ pub(super) async fn images(s: &Session, film: &Value, release: Option<&Value>) -
                 items = previews(doc, id)
             }
             if items.is_empty() {
-                if let Ok(doc)=s.json(&format!("{LIB}/anime/releases/list?ids={id}&include=id,episodes.ordinal,episodes.release_id,episodes.preview")).await{
-                    items=candidates(&doc,id);
+                if let Ok(doc) = s.json(&endpoints::previews(id)).await {
+                    items = candidates(&doc, id);
                 }
             }
         }
         let id = num(&film["shiki"]);
         if items.len() < 12 && (1..=99999999).contains(&id) {
-            if let Ok(doc) = s
-                .json(&format!("{SHIKI}/api/animes/{id}/screenshots"))
-                .await
-            {
+            if let Ok(doc) = s.json(&endpoints::screenshots(id)).await {
                 items.extend(screenshots(&doc));
             }
         }

@@ -24,7 +24,7 @@ public class TvFeaturesTest {
     private void live(boolean dub,StreamTarget target)throws Exception{
         String binary=System.getenv("VESPER_TEST_ENGINE");
         Assume.assumeTrue(binary!=null&&!binary.isEmpty());
-        VideoProviders video=new VideoProviders(()->new ProcessBuilder(binary).start());
+        VideoProviders video=new VideoProviders(new ProviderSession.Pool(()->new ProcessBuilder(binary,"session-v1").start()));
         List<Source> rows=video.anime(dub?AnimeRoute.ANIDUB:AnimeRoute.ANIMEDIA,target);
         assertFalse("No variants",rows.isEmpty());
         Source selected=video.prepare(rows.get(0));

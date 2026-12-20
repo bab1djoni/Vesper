@@ -19,7 +19,7 @@ use http::Http;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Hash, Eq, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Query {
     title: String,
@@ -52,7 +52,7 @@ impl Query {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 struct Source {
     provider: String,
@@ -82,6 +82,8 @@ struct Stream {
     seconds: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     rank: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publication: Option<Source>,
     provider: String,
     channel: String,
 }
@@ -224,18 +226,48 @@ fn publications(rows: &[Source], mobile: bool, minutes: i32) -> Vec<Vec<usize>> 
 }
 
 async fn direct(http: &Http, q: &Query, p: &str) -> Result<Vec<Stream>, Error> {
-    let sources = find(http, q, p).await?;
+    let cached = desktop::cached(q, p);
+    let sources = match &cached {
+        Some(rows) => rows.clone(),
+        None => find(http, q, p).await?,
+    };
+    let result = resolve_publications(q, p, &sources, |source| extract(http, q, source)).await;
+    if result.as_ref().is_ok_and(|streams| !streams.is_empty()) {
+        if cached.is_none() {
+            desktop::remember(q, p, sources);
+        }
+    } else {
+        desktop::forget(q, p);
+    }
+    result
+}
+
+async fn resolve_publications<'a, F, Fut>(
+    q: &Query,
+    p: &str,
+    sources: &'a [Source],
+    fetch: F,
+) -> Result<Vec<Stream>, Error>
+where
+    F: Fn(&'a Source) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Stream>, Error>>,
+{
     let groups = publications(
         &sources,
         p == "mobile",
         if q.series() { 0 } else { q.minutes },
     );
-    let sources = &sources;
+    let fetch = &fetch;
     let results = futures_util::future::join_all(groups.into_iter().map(|group| async move {
         let mut last = Ok(Vec::new());
         for index in group {
-            match extract(http, q, &sources[index]).await {
-                Ok(rows) if !rows.is_empty() => return Ok(rows),
+            match fetch(&sources[index]).await {
+                Ok(mut rows) if !rows.is_empty() => {
+                    for row in &mut rows {
+                        row.publication = Some(sources[index].clone());
+                    }
+                    return Ok(rows);
+                }
                 Err(Error::Legal | Error::Status(451)) => return Err(Error::Legal),
                 Err(e) => last = Err(e),
                 _ => {}
@@ -320,8 +352,15 @@ pub(crate) async fn run(first: &str) -> Result<(), &'static str> {
     crate::protocol::send(lookup(first).await?)
 }
 
-pub async fn lookup(first: &str) -> Result<serde_json::Value, &'static str> {
-    let r: Request = serde_json::from_str(first).map_err(|_| "invalid")?;
+async fn lookup(first: &str) -> Result<serde_json::Value, &'static str> {
+    lookup_request(serde_json::from_str(first).map_err(|_| "invalid")?).await
+}
+
+pub async fn lookup_value(value: serde_json::Value) -> Result<serde_json::Value, &'static str> {
+    lookup_request(serde_json::from_value(value).map_err(|_| "invalid")?).await
+}
+
+async fn lookup_request(r: Request) -> Result<serde_json::Value, &'static str> {
     let http = Http::new(&r.user_agent).map_err(|_| "invalid")?;
     let result = tokio::time::timeout(
         Duration::from_secs(crate::provider_policy::REQUEST_SECONDS),
@@ -333,6 +372,7 @@ pub async fn lookup(first: &str) -> Result<serde_json::Value, &'static str> {
         Error::Legal | Error::Status(451) => "legal",
         Error::Invalid => "invalid",
         Error::Status(403) => "denied",
+        Error::Status(408) => "timeout",
         _ => "network",
     })?;
     serde_json::to_value(reply).map_err(|_| "invalid")

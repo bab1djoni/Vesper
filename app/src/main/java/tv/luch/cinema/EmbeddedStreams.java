@@ -22,7 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** One native process per command. A play command keeps its pipes for random reads until exit. */
+/** A play command keeps its pipes for random reads until exit. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class EmbeddedStreams {
     private static final String MEDIA_URI="vesper://embedded/video";
@@ -249,6 +249,28 @@ final class EmbeddedStreams {
                     return reply;
                 },timeoutMs);
             }finally{stop();}
+        }
+        synchronized boolean alive(){
+            if(child==null||stopped)return false;
+            try{child.exitValue();return false;}
+            catch(IllegalThreadStateException running){return true;}
+        }
+        JSONObject command(JSONObject request,int timeoutMs)throws IOException{
+            JSONObject reply=call(()->{
+                if(child==null)connect();
+                byte[] body=request.toString().getBytes(UTF_8);
+                if(body.length>65536)throw new IOException(INVALID);
+                DataOutputStream frame=new DataOutputStream(output);
+                frame.writeInt(0);
+                frame.writeInt(body.length);
+                frame.write(body);
+                frame.flush();
+                JSONObject value=readReply();
+                if(!Boolean.TRUE.equals(readReply().opt("end")))throw new IOException(INVALID);
+                return value;
+            },timeoutMs);
+            if(reply.has("error"))throw error(reply.optString("error"));
+            return reply;
         }
         JSONObject start(JSONObject request,int timeoutMs)throws IOException{
             return start(request,timeoutMs,null);
