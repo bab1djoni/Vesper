@@ -1,0 +1,30 @@
+import Foundation
+
+@main struct DownloadCheck {
+    static func main() async throws {
+        let limit:Int64 = 64 << 30
+        let torrent = URL(string:"http://127.0.0.1:12345/video.mkv")!
+        let direct = URL(string:"https://example.org/video.mp4")!
+        precondition(FileTransfer.allows(torrent, bytes:limit+1, expected:limit+1))
+        precondition(!FileTransfer.allows(torrent, bytes:limit+2, expected:limit+1))
+        precondition(!FileTransfer.allows(torrent, bytes:limit+1, expected:-1))
+        precondition(FileTransfer.allows(direct, bytes:limit, expected:limit))
+        precondition(!FileTransfer.allows(direct, bytes:limit+1, expected:-1))
+        precondition(!FileTransfer.allows(direct, bytes:1, expected:limit+1))
+        print("PASS torrent and direct download limits")
+
+        let video = URL(fileURLWithPath:CommandLine.arguments[1])
+        try await Transfers.validateRemux(video)
+        let data = try Data(contentsOf:video)
+        let bad = video.deletingLastPathComponent().appendingPathComponent(UUID().uuidString+".mp4")
+        defer { try? FileManager.default.removeItem(at:bad) }
+        for bytes in [data.prefix(16),data.dropLast(),data + Data([0])] {
+            try bytes.write(to:bad)
+            do {
+                try await Transfers.validateRemux(bad)
+                fatalError("Accepted incomplete MP4")
+            } catch is URLError {}
+        }
+        print("PASS complete and truncated remux")
+    }
+}
