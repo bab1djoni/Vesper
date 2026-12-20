@@ -173,6 +173,38 @@ pub async fn load(
     let title = text(&parsed["title"]);
     let year = num(&parsed["year"]);
     let f = &filter;
+    // Home can show a row as soon as its artwork and filters are ready.
+    // Keep these cards out of pagination and the cache until the full page arrives.
+    let first = page == 1;
+    let home = first && section == "home";
+    let shown = std::cell::Cell::new(0);
+    let early = std::cell::RefCell::new(Vec::new());
+    let show = |items: &[Value]| -> Result<(), ()> {
+        if items.len() > shown.get() {
+            shown.set(items.len());
+            send(json!({"items":items,"preview":true}))?;
+        }
+        Ok(())
+    };
+    let ready = |item: &Value| -> Result<(), ()> {
+        if !home
+            || shown.get() >= 48
+            || text(&item["poster"]).is_empty()
+            || text(&item["backdrop"]).is_empty()
+        {
+            return Ok(());
+        }
+        let mut batch = early.borrow_mut();
+        let Some(card) = filtered(std::slice::from_ref(item), f)?.pop() else {
+            return Ok(());
+        };
+        batch.push(card);
+        // Keep UI updates bounded even for a long listing.
+        if matches!(batch.len(), 6 | 24 | 48) {
+            show(&batch)?;
+        }
+        Ok(())
+    };
     let mut jobs: Vec<(&str, LocalBoxFuture<'_, Result<Page, ()>>)> = Vec::new();
     let deadline = Instant::now()
         + Duration::from_secs(if matches!(section, "home" | "anime") {
@@ -182,14 +214,13 @@ pub async fn load(
         });
     // Leave time to return completed cards before the outer job is cancelled.
     let listing_deadline = deadline - Duration::from_millis(250);
-    let first = page == 1;
     let skip = || async { Ok(Page::empty()) }.boxed_local();
     match section {
         "movies" | "series" => {
             let series = section == "series";
             jobs.push((
                 "zona",
-                zona::listing(s, series, page, f, None, listing_deadline).boxed_local(),
+                zona::listing(s, series, page, f, None, listing_deadline, &ready).boxed_local(),
             ));
             jobs.push((
                 "feed",
@@ -203,11 +234,11 @@ pub async fn load(
         "home" => {
             jobs.push((
                 "movies",
-                zona::listing(s, false, page, f, None, listing_deadline).boxed_local(),
+                zona::listing(s, false, page, f, None, listing_deadline, &ready).boxed_local(),
             ));
             jobs.push((
                 "series",
-                zona::listing(s, true, page, f, None, listing_deadline).boxed_local(),
+                zona::listing(s, true, page, f, None, listing_deadline, &ready).boxed_local(),
             ));
             jobs.push(("anime", anime::kind(s, true, page, f).boxed_local()));
             for (name, series) in [("feedMovies", false), ("feedSeries", true)] {
@@ -251,6 +282,7 @@ pub async fn load(
                         f,
                         Some((title, zona_year)),
                         listing_deadline,
+                        &ready,
                     )
                     .boxed_local()
                 } else {
@@ -308,14 +340,9 @@ pub async fn load(
     ))
     .buffer_unordered(6);
     let mut parts = Vec::new();
-    let mut preview = first && section == "home";
     while let Some((index, name, result)) = pending.next().await {
-        if preview {
-            let items = filtered(&result.items, f)?;
-            if !items.is_empty() {
-                send(json!({"items":items,"preview":true}))?;
-                preview = false;
-            }
+        if home && shown.get() == 0 && name != "anime" {
+            show(&filtered(&result.items, f)?)?;
         }
         parts.push((index, name, result));
     }
@@ -362,7 +389,9 @@ pub async fn load(
         "filter":f,"sources":sources,"items":facts(&rows)}),
     )?;
     let items = select(&rows, &plan);
-    if plan["allOk"] != true && items.iter().any(|r| r["mobile"] == true) {
+    // If both cinema sources failed, prefer the last complete home page to anime alone.
+    let only_anime = section == "home" && items.iter().all(|r| r["anime"] == true);
+    if plan["allOk"] != true && (only_anime || items.iter().any(|r| r["mobile"] == true)) {
         if let Some(hit) = s.cached(section, &scope, rules::STALE_PAGE) {
             return Ok(hit);
         }

@@ -55,7 +55,7 @@ async fn detail(s: &Session, row: &Value) -> Result<Value, ()> {
     film["id"] = json!(format!("zona{path}"));
     film["year"] = row["year"].clone();
     film["series"] = row["series"].clone();
-    if !s.image(text(&film["backdrop"])).await {
+    if !s.catalog_image(text(&film["backdrop"])).await {
         film["backdrop"] = json!("")
     }
     Ok(card(film))
@@ -104,6 +104,7 @@ pub async fn listing(
     f: &Value,
     query: Option<(&str, i64)>,
     deadline: Instant,
+    ready: &dyn Fn(&Value) -> Result<(), ()>,
 ) -> Result<Page, ()> {
     let (url, year) = match query {
         Some((title, year)) => (endpoints::zona(false, title, "", 1), year),
@@ -113,7 +114,11 @@ pub async fn listing(
         return mobile::listing(s, series, page, query, deadline).await;
     };
     let rows = dispatch(&json!({"op":"zona.list","html":&*html,"page":page,"year":year}))?;
-    let jobs = array(&rows["cards"]).iter().map(|row| detail(s, row));
+    let jobs = array(&rows["cards"]).iter().map(|row| async move {
+        let item = detail(s, row).await?;
+        ready(&item)?;
+        Ok(item)
+    });
     let mut result = Page::good(vec![], query.is_none() && rows["hasMore"] == true);
     for answer in completed(jobs, deadline).await {
         match answer {
