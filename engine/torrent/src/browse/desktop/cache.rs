@@ -330,7 +330,7 @@ impl Session {
             _ => Err(()),
         }
     }
-    pub async fn image(&self, url: &str) -> bool {
+    pub async fn catalog_image(&self, url: &str) -> bool {
         if !vesper_torrent::image_url::gallery(url) {
             return false;
         }
@@ -357,7 +357,7 @@ impl Session {
         }
         valid
     }
-    async fn probe_image(&self, url: &str) -> bool {
+    pub(super) async fn probe_image(&self, url: &str) -> bool {
         if let Some(bridge) = &self.bridge {
             return bridge.fetch(url, "Image").await.is_ok_and(|s| s == b"1");
         }
@@ -556,14 +556,14 @@ mod tests {
         let stamp = json!(now() - 1000);
         write(&file, &stamp).unwrap();
         let mut s = offline(root);
-        assert!(s.image(url).await);
+        assert!(s.catalog_image(url).await);
         assert_eq!(read(&file, 64), Some(stamp.clone()));
         s.refresh = true;
-        assert!(s.image(url).await);
+        assert!(s.catalog_image(url).await);
         assert_ne!(read(&file, 64), Some(stamp));
         s.refresh = false;
         write(&file, &json!(now() - rules::PAGE_TTL * 1000 - 1)).unwrap();
-        assert!(s.image(url).await);
+        assert!(s.catalog_image(url).await);
         assert!(now() - read(&file, 64).unwrap().as_u64().unwrap() < 5000);
     }
 

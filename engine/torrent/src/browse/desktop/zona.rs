@@ -55,7 +55,7 @@ async fn detail(s: &Session, row: &Value) -> Result<Value, ()> {
     film["id"] = json!(format!("zona{path}"));
     film["year"] = row["year"].clone();
     film["series"] = row["series"].clone();
-    if !s.image(text(&film["backdrop"])).await {
+    if !s.catalog_image(text(&film["backdrop"])).await {
         film["backdrop"] = json!("")
     }
     Ok(card(film))
