@@ -16,6 +16,7 @@ final class CatalogPlan {
         if(seconds<=0)throw new IllegalStateException("Нет срока хранения "+kind);
         return seconds*1000;
     }
+    static final int AHEAD_SCREENS=rules.optInt("aheadScreens");
     static int limit(String key){
         int value=policy.optInt(key);
         if(value<=0)throw new IllegalStateException("Нет параметра каталога "+key);

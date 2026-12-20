@@ -10,7 +10,7 @@ import android.os.SystemClock;
 import android.widget.TextView;
 import java.util.Collections;
 
-/** Drive the real home view with an empty catalog, a cached image and two offline pages. */
+/** Drive the real home view with an empty catalog, a cached image and three offline pages. */
 final class HomeCheck {
     final Instrumentation test;
     HomeCheck(Instrumentation test){this.test=test;}
@@ -162,6 +162,9 @@ final class HomeCheck {
         Bitmap.createBitmap(160,90,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,png);
         cache.entry(image).save(png.toByteArray());
         Film old=new Film("{'id':'tt000000000001','name':'Saved title'}");
+        Film second=new Film("{'id':'second','name':'Second page','year':2023}");
+        ArrayList<Film> prefetched=new ArrayList<>(page);
+        prefetched.add(second);
         Film next=new Film("{'id':'next','name':'B','year':2099}");
         test.runOnMainSync(()->{
             app.prefs.edit().putBoolean("animeCatalog",false).apply();
@@ -170,7 +173,8 @@ final class HomeCheck {
             app.images.remove("w"+image);
             app.feed.remember(catalog,Collections.emptyList());
             app.pages.put(CinemaWeb.BASE+"/movies",Collections.emptyList());
-            app.pages.put(CinemaWeb.BASE+"/movies?page=2",Collections.singletonList(next));
+            app.pages.put(CinemaWeb.BASE+"/movies?page=2",Collections.singletonList(second));
+            app.pages.put(CinemaWeb.BASE+"/movies?page=3",Collections.singletonList(next));
         });
         Main m=(Main)test.startActivitySync(new Intent(app,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
@@ -187,7 +191,8 @@ final class HomeCheck {
             if(!ok[0])throw new AssertionError("Unexpected content on empty home");
             awaitCatalog(()->!m.busy[Main.MOVIE],"Catalog retry timeout");
             test.runOnMainSync(()->ok[0]=m.shelves.size()==1&&m.featured==page.get(0)
-                &&m.shelves.get(0).equals(page)&&m.movies.equals(page)&&m.primary.hasFocus());
+                &&m.offset[Main.MOVIE]==2&&m.shelves.get(0).equals(prefetched)
+                &&m.movies.equals(prefetched)&&m.primary.hasFocus()&&!m.railCount.getText().toString().contains("Загрузка"));
             if(!ok[0])throw new AssertionError("Catalog retry or first movie");
             test.runOnMainSync(()->{
                 m.browsing=true;m.featured=page.get(0);m.showFeature();
@@ -231,7 +236,7 @@ final class HomeCheck {
             controls(m,app,small);
             test.runOnMainSync(()->{
                 m.to(Main.MOVIE);
-                ok[3]=!m.anime&&!m.end[Main.MOVIE]&&m.results.equals(page)&&m.toolbar.findViewWithTag("more")==null;
+                ok[3]=!m.anime&&!m.end[Main.MOVIE]&&m.results.equals(prefetched)&&m.toolbar.findViewWithTag("more")==null;
                 m.changeCatalog();
                 Main.Panel menu=m.panels.get(0);
                 ok[3]&=menu.list.getChildCount()==2&&m.catalogName().equals("Фильмы")&&
@@ -253,22 +258,23 @@ final class HomeCheck {
                 m.sort=1;m.showGrid(10);
                 selected[0]=m.tiles[11].film.id;
                 m.moveGrid(10,22);
-                ok[3]=m.busy[Main.MOVIE];
+                ok[3]=m.busy[Main.MOVIE]&&"Загрузка…".contentEquals(m.range.getText());
             });
-            awaitCatalog(()->m.offset[Main.MOVIE]==2&&!m.results.isEmpty()&&m.results.get(0)==next,"Sorted prefetch timeout");
+            awaitCatalog(()->m.offset[Main.MOVIE]==3&&!m.results.isEmpty()&&m.results.get(0)==next,"Sorted prefetch timeout");
             test.runOnMainSync(()->{
-                ok[3]&=!m.anime&&m.offset[Main.MOVIE]==2&&m.results.get(0)==next&&
+                ok[3]&=!m.anime&&m.offset[Main.MOVIE]==3&&m.results.get(0)==next&&!"Загрузка…".contentEquals(m.range.getText())&&
                         m.getCurrentFocus() instanceof Main.Cover c&&c.film.id.equals(selected[0]);
             });
             if(!ok[3])throw new AssertionError("Catalog prefetch or sorted focus");
             filters(m);
-            return "PASS: legacy history retained outside home, empty home, retry, catalog only, pictures, poster reuse, favorite feedback, resume, sorted prefetch, filter focus, empty page, retry";
+            return "PASS: legacy history retained outside home, empty home, retry, catalog only, pictures, poster reuse, favorite feedback, resume, early second page, loading indicator, sorted prefetch, filter focus, empty page, retry";
         }finally{
             test.runOnMainSync(()->{
                 m.finish();
                 app.prefs.edit().putBoolean("animeCatalog",anime).apply();
                 app.resetHistory(old);app.byId.remove(old.id);app.prefs.edit().remove("item:"+old.id).apply();
                 app.feed.clear();app.pages.remove(CinemaWeb.BASE+"/movies");app.pages.remove(CinemaWeb.BASE+"/movies?page=2");
+                app.pages.remove(CinemaWeb.BASE+"/movies?page=3");
             });
             test.waitForIdleSync();
         }
