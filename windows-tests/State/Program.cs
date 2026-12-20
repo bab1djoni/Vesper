@@ -653,9 +653,12 @@ internal static class Program
         var fresh = new StreamOption("label", "renewed", 720, "Дубляж") { Source = publication };
         Check(online!.RestoreAudio(fresh).Track == online.Track, "renewed URL must keep the audio track");
         Check(online.RestoreAudio(fresh with { Source = publication with { Key = "456" } }).Track == null &&
-            online.RestoreAudio(fresh with { Studio = "Другая" }).Track == null &&
-            online.RestoreAudio(fresh with { Height = 1080 }).Track == null,
-            "a different publication, voice or rendition must not inherit the audio track");
+            online.RestoreAudio(fresh with { Studio = "Другая" }).Track == null,
+            "a different publication or voice must not inherit the audio track");
+        Check(online.RestoreAudio(fresh with { Height = 1080 }).Track == online.Track,
+            "changing resolution on the same publication must keep the audio track");
+        Check((online with { Key = null }).RestoreAudio(fresh with { Height = 1080, Source = null }).Track == null,
+            "a missing publication key cannot establish a match across resolutions");
 
         var saved = StateStore.GetProgress(series.Id, 2, 1)?.Source;
         Check(saved?.AudioFor("release-id", 2) is { Id: 4, Label: "Оригинал" }, "torrent audio lost on restart");
