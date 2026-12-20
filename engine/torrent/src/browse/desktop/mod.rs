@@ -46,6 +46,7 @@ enum Operation {
     Release,
     Document,
     Catalog,
+    TvListing,
     Path,
     Guide,
     Gallery,
@@ -104,6 +105,7 @@ async fn process(request: Value, bridge: &bridge::Bridge) -> Result<(), ()> {
                 .ok_or(())?;
             send(session.release(id).await?)?;
         }
+        TvListing => send(mobile::tv_listing(&session, &request).await?)?,
         Catalog => send(pages::load(&session, &request, send).await?)?,
         Path => {
             send(json!({"path":zona::resolve(&session,film,request["byTitle"] == true).await?}))?

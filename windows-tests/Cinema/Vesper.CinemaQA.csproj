@@ -40,6 +40,7 @@
     <Compile Include="../../windows/StateStore.cs" Link="StateStore.cs" />
     <Compile Include="../../windows/Models.cs" Link="Models.cs" />
     <Compile Include="../../windows/Catalog/*.cs" Link="Catalog/%(Filename)%(Extension)" />
+    <Compile Include="../../windows/Torrents/TorrentEngine.cs" Link="Torrents/TorrentEngine.cs" />
     <Compile Include="../../windows/Player/*.cs" Link="Player/%(Filename)%(Extension)" />
     <Compile Include="../../windows/Torrents/TorrentStudio.cs" Link="Torrents/TorrentStudio.cs" />
     <Compile Include="../../windows/Cinema/*.cs" Link="Cinema/%(Filename)%(Extension)" />

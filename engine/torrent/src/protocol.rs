@@ -121,7 +121,7 @@ async fn dispatch() -> Reply {
     tokio::select! {
         result=async {
             if matches!(cmd.op.as_str(), "rewind" | "save") {
-                return crate::transfer::run(&cmd.op, &cmd.origin, cmd.budget, cmd.height).await;
+                return crate::transfer::run(&cmd.op, &cmd.origin, cmd.budget, cmd.height, lines).await;
             }
             if cmd.op=="movie" {
                 return stream::serve(stream::Source::movie(&cmd.origin)?).await;

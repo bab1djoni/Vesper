@@ -67,6 +67,8 @@ final class EmbeddedStreams {
             File engine=new File(app.getApplicationInfo().nativeLibraryDir,"libvesper.so");
             ProcessBuilder builder=new ProcessBuilder(engine.getAbsolutePath()).directory(app.getCacheDir());
             builder.command().addAll(java.util.Arrays.asList(arguments));
+            if(arguments.length==1&&"session-v1".equals(arguments[0]))
+                builder.environment().put("VESPER_CATALOG_CACHE",new File(app.getCacheDir(),"catalog-v3").getAbsolutePath());
             if(Build.VERSION.SDK_INT>=26)builder.redirectError(new File("/dev/null"));
             Process child=builder.start();
             if(Build.VERSION.SDK_INT<26){
@@ -297,6 +299,12 @@ final class EmbeddedStreams {
             }
             if(reply.has("error"))throw error(reply.optString("error"));
             return reply;
+        }
+        long buffered(long position,long duration)throws IOException{
+            return call(()->{
+                writeLine(new JSONObject().put("position",position).put("duration",duration).toString());
+                return readReply().getLong("end");
+            },3000);
         }
         private JSONObject readReply()throws Exception {
             ByteArrayOutputStream line=new ByteArrayOutputStream();

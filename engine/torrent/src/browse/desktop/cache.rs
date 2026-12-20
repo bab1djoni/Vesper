@@ -163,7 +163,7 @@ impl Session {
         let client = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent("Vesper/2.5.1 Windows")
+            .user_agent("Vesper/2.5.2 Windows")
             .connect_timeout(Duration::from_secs(rules::CONNECT_SECONDS))
             .build()
             .map_err(|_| ())?;
@@ -526,6 +526,15 @@ mod tests {
             &json!({"data":[entry,other,bad]}).to_string(),
             0,
         );
+        let tv = mobile::tv_listing(&s, &json!({"series":true,"page":1,"cooldown":true}))
+            .await
+            .unwrap();
+        assert_eq!(tv["mobile"], true);
+        assert_eq!(tv["cards"][0]["id"], "num-tv-42");
+        let search = mobile::tv_listing(&s, &json!({"query":"Тест","page":1,"cooldown":true}))
+            .await
+            .unwrap();
+        assert_eq!(array(&search["cards"]).len(), 2);
         let result = pages::load(&s, &req, |_| panic!()).await.unwrap();
         assert_eq!(array(&result["items"]).len(), 2);
         let item = &result["items"][0];

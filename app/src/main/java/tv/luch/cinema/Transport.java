@@ -112,7 +112,7 @@ final class Transport {
                     player!=null&&player.isCurrentMediaItemLive()?"Эфир":"Нет длительности");
             lastTime=pos/1000;
         }
-        timeline.duration=dur;timeline.position=pos;timeline.loaded=web==null?player.getBufferedPosition():web.buffered;timeline.invalidate();
+        timeline.duration=dur;timeline.position=pos;timeline.loaded=web==null?Math.max(player.getBufferedPosition(),a.bufferedEnd(pos)):web.buffered;timeline.invalidate();
         Format fmt=web==null?player.getVideoFormat():null;
         int height=web!=null?web.height:fmt==null?0:fmt.height;
         String q=a.direct()?"Источник":height>0?height+"p":"Видео";

@@ -11,14 +11,14 @@ fn cache(input: &Value) -> Option<Value> {
     let free = input["free"].as_u64()?;
     let tv = input["tv"].as_bool().unwrap_or(false);
     let low = tv && (input["lowRam"].as_bool()? || input["heapMiB"].as_u64()? <= 192);
-    let limit = if tv { 192 * MIB } else { MAX_CACHE };
-    let capacity = if free < MAX_CACHE {
+    let limit = if tv { 768 * MIB } else { MAX_CACHE };
+    let capacity = if free < 256 * MIB {
         0
     } else {
         limit.min(free / 8)
     };
     Some(json!({
-        "capacity":capacity, "usable":free >= 128 * MIB,
+        "capacity":capacity, "aheadMs":cache_policy::AHEAD_MS, "historyMs":cache_policy::HISTORY_MS, "usable":free >= 128 * MIB,
         "fragment":2 * MIB, "buffer":if low {32 * MIB} else {48 * MIB},
         "backMs":if low {10000} else {25000}, "minMs":12000, "maxMs":33000,
         "startMs":1000, "restartMs":2200,
@@ -188,13 +188,13 @@ mod tests {
                 .as_u64()
                 .unwrap()
         };
-        assert_eq!(desktop(MAX_CACHE - 1), 0);
-        assert_eq!(desktop(MAX_CACHE), 32 * MIB);
+        assert_eq!(desktop(256 * MIB - 1), 0);
+        assert_eq!(desktop(256 * MIB), 32 * MIB);
         assert_eq!(desktop(u64::MAX), MAX_CACHE);
         for (heap, low, back) in [(192, false, 10000), (512, true, 10000), (512, false, 25000)] {
             let policy =
                 cache(&json!({"free":u64::MAX,"tv":true,"heapMiB":heap,"lowRam":low})).unwrap();
-            assert_eq!(policy["capacity"], 192 * MIB);
+            assert_eq!(policy["capacity"], 768 * MIB);
             assert_eq!(policy["backMs"], back);
         }
     }

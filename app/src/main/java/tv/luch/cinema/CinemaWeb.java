@@ -13,6 +13,7 @@ final class CinemaWeb {
     static final String BASE=CatalogPlan.origin("origin");
     final Map<String,String> countries=new ConcurrentHashMap<>(), genres=new ConcurrentHashMap<>();
     final Luch app;
+    private volatile long retryWebAt;
     private final Luch.Requests<Film> fetching=new Luch.Requests<>();
     final CatalogCache<Film> details=new CatalogCache<>("Detail",40);
     CinemaWeb(Luch app){this.app=app;}
@@ -110,12 +111,22 @@ final class CinemaWeb {
         JSONObject listing;
         try{listing=CatalogCore.call("zona.list",page(html));}
         catch(JSONException e){throw new IOException("Недоступная страница",e);}
+        return cards(listing,genres,countries);
+    }
+    static List<Film> cards(JSONObject listing,Map<String,String> genres,Map<String,String> countries)throws JSONException{
         collect(listing.getJSONObject("genres"),genres);
         collect(listing.getJSONObject("countries"),countries);
         JSONArray cards=listing.getJSONArray("cards");
         List<Film> out=new ArrayList<>(cards.length());
         for(int i=0;i<cards.length();i++){
             JSONObject card=cards.getJSONObject(i);
+            if(listing.optBoolean("mobile")){
+                card.put("name",card.getString("title")).put("type",card.getBoolean("series")?"series":"movie")
+                    .put("imdbRating",card.optDouble("rating",0)).put("desc",card.optString("overview"))
+                    .put("bg",card.optString("backdrop")).put("country",Film.joined(card.optJSONArray("countries")));
+                out.add(new Film(card));
+                continue;
+            }
             String path=card.getString("path");
             if(!allowed(BASE+path))continue;
             JSONObject obj=new JSONObject().put("id",CatalogContract.WEB+path).put("web",BASE+path)
@@ -133,7 +144,12 @@ final class CinemaWeb {
         if(!app.listings.first(url,done))return;
         app.io.execute(()->{
             try{
-                List<Film> rows=parse(html(url),genres,countries);
+                boolean cooling=android.os.SystemClock.elapsedRealtime()<retryWebAt;
+                JSONObject listing=app.providers.exchange(new JSONObject().put("op","tvlisting").put("series",series)
+                    .put("query",term).put("rules",rules).put("page",page+1).put("cooldown",cooling),17000);
+                List<Film> rows=cards(listing,genres,countries);
+                if(!listing.optBoolean("mobile"))retryWebAt=0;
+                else if(!cooling)retryWebAt=android.os.SystemClock.elapsedRealtime()+listing.getLong("retryMs");
                 app.ui.post(()->{
                     if(!rows.isEmpty()||!term.isEmpty()||page>0||!rules.isEmpty())app.pages.put(url,rows);
                     app.listings.finish(url,rows);
