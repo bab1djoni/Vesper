@@ -403,18 +403,32 @@ internal static class StateStore
 
     private static bool IsWatchedCore(Film film, IReadOnlyList<WatchedEntry> entries)
     {
+        return CompletedIds([film], entries).Count > 0;
+    }
+
+    internal static HashSet<string> CompletedIds(IReadOnlyList<Film> films)
+    {
+        EnsureLoaded();
+        WatchedEntry[] watched;
+        lock (Gate) watched = _data.Watched.Where(w => w.Film != null).ToArray();
+        return CompletedIds(films, watched);
+    }
+
+    private static HashSet<string> CompletedIds(IReadOnlyList<Film> films, IReadOnlyList<WatchedEntry> entries)
+    {
+        if (entries.Count == 0 || films.Count == 0) return new(StringComparer.Ordinal);
         var result = PlaybackCore.Call(new
         {
             op = "library.completed",
-            films = new[] { new { id = film.Id.Trim(), series = film.Series, anime = film.Anime,
-                season = Math.Max(0, film.Season), total = film.Episodes } },
+            films = films.Select(f => new { id = f.Id.Trim(), series = f.Series, anime = f.Anime,
+                season = Math.Max(0, f.Season), total = f.Episodes }),
             rows = entries.Select(w => new
             {
                 id = w.Film!.Id, season = w.Season, episode = w.Episode, finished = true,
                 perEpisode = w.PerEpisode && w.Film.Series && w.Film.Anime
             })
         });
-        return result.GetProperty("ids").GetArrayLength() > 0;
+        return result.GetProperty("ids").EnumerateArray().Select(id => id.GetString()!).ToHashSet(StringComparer.Ordinal);
     }
 
     public static ProgressEntry? GetProgress(string? id)

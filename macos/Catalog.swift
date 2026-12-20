@@ -35,9 +35,19 @@ struct Film: Identifiable, Codable, Hashable {
         (info?.genres ?? []).map{["Короткий метр":"Короткометражка","Реалити":"Реальное ТВ"][$0] ?? $0}
     }
     var countries: [String] { (info?.countries ?? []).map{$0=="Южная Корея" ? "Корея Южная" : $0} }
-    var catalogKey:String {
-        let name=title.lowercased().replacingOccurrences(of:"ё",with:"е").filter{$0.isLetter || $0.isNumber}
-        return name.isEmpty ? id : "\(multiple)-\(year)-"+name
+    static func newCards(_ films:[Film], seen:inout Set<String>) -> [Film] {
+        guard !films.isEmpty else {return []}
+        let rows:[[String:Any]] = films.map {
+            ["id":$0.id,"title":$0.title,"series":$0.multiple,"year":$0.year,
+             "anime":$0.anime,"liberty":$0.liberty,"shiki":$0.info?.shiki ?? 0]
+        }
+        guard let keys = PlaybackCore.call("catalog.keys",["rows":rows])["keys"] as? [[String]],
+              keys.count == films.count else {return []}
+        return zip(films,keys).compactMap { film, values in
+            guard seen.isDisjoint(with:values) else {return nil}
+            seen.formUnion(values)
+            return film
+        }
     }
     var liberty: Int { info?.liberty ?? (anime ? Int(id.dropFirst(7)) ?? 0 : 0) }
     var numericRating: Double { Double(rating.replacingOccurrences(of:",",with:".")) ?? 0 }
@@ -58,30 +68,61 @@ struct Detail {
 }
 
 struct Criteria: Codable, Hashable {
+    var pageRules:Criteria {
+        var rules=self
+        rules.sort=0
+        rules.fresh=false
+        return rules
+    }
     var start = 0, end = 0, rating = 0, sort = 0
     var fresh = false
     var include:[String] = [], exclude:[String] = [], yes:[String] = [], no:[String] = []
     var count:Int { include.count + exclude.count + yes.count + no.count + [start>0 || end>0,rating>0,fresh,sort>0].filter{$0}.count }
 
     func apply(_ list:[Film], watched:Set<String>) async throws -> [Film] {
-        guard count > 0, !list.isEmpty else {return list}
-        struct Item:Encodable {
-            let title:String, year:Int, rating:Double, genres:[String], countries:[String], watched:Bool
+        guard fresh || sort != 0, !list.isEmpty else {return list}
+        let rows:[[String:Any]]=list.map {
+            ["title":$0.title,"year":$0.year,"rating":$0.numericRating,"watched":fresh && watched.contains($0.id)]
         }
-        struct Request:Encodable { let op="filter", filter:Criteria, items:[Item] }
-        struct Result:Decodable { let indices:[Int] }
-        let items=list.map { f in
-            Item(title:f.title, year:f.year, rating:f.numericRating, genres:f.categories,
-                 countries:f.countries, watched:watched.contains(f.id))
+        let reply=PlaybackCore.call("catalog.order",["rows":rows,"sort":sort==3 ? 0 : sort])
+        guard let indices=reply["indices"] as? [Int],indices.allSatisfy(list.indices.contains) else {
+            throw URLError(.cannotParseResponse)
         }
-        var filter=self
-        // Finder-style localized collation also orders numeric suffixes ("2" before "10").
-        if sort == 3 { filter.sort=0 }
-        let reply:Result = try await Catalog.call(Request(filter:filter,items:items))
-        guard reply.indices.allSatisfy(list.indices.contains), Set(reply.indices).count == reply.indices.count
-        else {throw URLError(.cannotParseResponse)}
-        let result=reply.indices.map{list[$0]}
+        let result=indices.map{list[$0]}
         return sort == 3 ? result.sorted{$0.title.localizedStandardCompare($1.title) == .orderedAscending} : result
+    }
+}
+
+// Share responses in RAM across helpers, including overlapping preview and foreground loads.
+actor ReleaseDocument {
+    static let shared = ReleaseDocument()
+    private var documents:[Int:(started:ContinuousClock.Instant,task:Task<Data,Error>)]=[:]
+
+    func load(_ id:Int,refresh:Bool=false,fetch:@Sendable @escaping (Int) async throws -> Data = { id in
+        try await Catalog.get(Catalog.liberty + "/api/v1/anime/releases/" + String(id),timeout:4)
+    }) async throws -> Data {
+        guard id>0 else {throw URLError(.badURL)}
+        let started=ContinuousClock.now
+        documents=documents.filter { $0.value.started.duration(to:started) < .seconds(120) }
+        if !refresh,let current=documents[id] {return try await current.task.value}
+        if documents[id]==nil,documents.count>=3,
+           let oldest=documents.min(by:{$0.value.started<$1.value.started})?.key {
+            documents[oldest]=nil
+        }
+        let task=Task {
+            let data=try await fetch(id)
+            struct Release:Decodable {let id:Int}
+            guard data.count <= 4<<20,try JSONDecoder().decode(Release.self,from:data).id==id else {
+                throw URLError(.badServerResponse)
+            }
+            return data
+        }
+        documents[id]=(started,task)
+        do {return try await task.value}
+        catch {
+            if documents[id]?.started==started {documents[id]=nil}
+            throw error
+        }
     }
 }
 
@@ -118,9 +159,9 @@ enum Catalog {
         return trusted(url.absoluteString, domains) != nil
     }
 
-    static func get(_ address: String) async throws -> Data {
+    static func get(_ address: String,timeout:TimeInterval=12) async throws -> Data {
         guard let url = trusted(address, ["w140.zona.plus","aniliberty.top"]) else { throw URLError(.badURL) }
-        let (bytes, response) = try await session.bytes(from: url)
+        let (bytes, response) = try await session.bytes(for:URLRequest(url:url,timeoutInterval:timeout))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url?.scheme == "https", http.url?.host == url.host else { throw URLError(.badServerResponse) }
         var data = Data()
@@ -228,8 +269,8 @@ enum Catalog {
             let html = try await get(site + film.id + suffix)
             return try await parseDetail(String(decoding: html, as: UTF8.self), film: film)
         }
-        let id = String(film.id.dropFirst(7))
-        let data = try await get(liberty + "/api/v1/anime/releases/" + id)
+        let data = try await ReleaseDocument.shared.load(film.liberty)
+        try Task.checkCancellation()
         return Detail(summary:film.summary, episodes:try await episodeNumbers(data,release:film.liberty))
     }
 

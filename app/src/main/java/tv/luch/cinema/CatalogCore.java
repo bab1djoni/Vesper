@@ -6,31 +6,74 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.json.*;
 
-/** One bounded, offline request. The engine returns positions, never replacement Film objects. */
+/** A bounded stream of offline requests. The engine returns positions, never replacement Film objects. */
 final class CatalogCore {
     private static final int LIMIT=16*1024*1024;
-    private static volatile EmbeddedStreams.Launcher engine;
+    private static volatile Session engine;
+    private static boolean installed;
 
     private CatalogCore(){}
 
+    static final class Session implements AutoCloseable {
+        private final EmbeddedStreams.Launcher launcher;
+        private EmbeddedStreams.Channel channel;
+        private final Timer timer=new Timer("VesperCatalogIdle",true);
+        private TimerTask expiry;
+
+        Session(EmbeddedStreams.Launcher launcher){this.launcher=launcher;}
+
+        synchronized byte[] exchange(int op,byte[] request,int limit)throws IOException{
+            if(request.length>limit||Thread.currentThread().isInterrupted())throw new IOException();
+            if(channel==null)channel=new EmbeddedStreams.Channel(launcher);
+            if(expiry!=null)expiry.cancel();
+            try{
+                byte[] reply=channel.catalog(op,request,limit);
+                expiry=new TimerTask(){
+                    @Override public void run(){
+                        synchronized(Session.this){if(expiry==this)disconnect();}
+                    }
+                };
+                timer.schedule(expiry,5000);
+                return reply;
+            }catch(IOException failure){
+                disconnect();
+                throw failure;
+            }
+        }
+        public synchronized void close(){disconnect();timer.cancel();}
+        private void disconnect(){
+            if(expiry!=null)expiry.cancel();
+            if(channel!=null)channel.stop();
+            expiry=null;
+            channel=null;
+        }
+    }
+
     static void install(Luch app){
-        engine=EmbeddedStreams.launcher(app,"browse");
+        installed=true;
+        engine=new Session(EmbeddedStreams.launcher(app,"catalog-v1"));
+    }
+
+    private static synchronized Session session()throws IOException{
+        if(engine==null){
+            String binary=System.getProperty("vesper.catalog.engine",System.getenv("VESPER_TEST_ENGINE"));
+            if(binary==null||binary.isEmpty())throw new IOException("Не задан путь к движку каталога");
+            engine=new Session(()->new ProcessBuilder(binary,"catalog-v1").start());
+        }
+        if(installed&&Looper.myLooper()==Looper.getMainLooper())
+            throw new IllegalStateException("Движок каталога нельзя вызывать в потоке интерфейса");
+        return engine;
+    }
+
+    static byte[] feed(Boolean series,byte[] raw,int limit)throws IOException{
+        return session().exchange(series==null?'A':series?'T':'M',raw,limit);
     }
 
     static JSONObject call(String op,JSONObject fields)throws JSONException{
-        EmbeddedStreams.Launcher launcher=engine;
-        if(launcher==null){
-            // Host unit tests use the desktop executable. On TV Luch installs the bundled engine.
-            String binary=System.getProperty("vesper.catalog.engine",System.getenv("VESPER_TEST_ENGINE"));
-            if(binary==null||binary.isEmpty())throw new JSONException("Не задан путь к движку каталога");
-            launcher=()->new ProcessBuilder(binary,"browse").start();
-        }else if(Looper.myLooper()==Looper.getMainLooper()){
-            throw new IllegalStateException("Движок каталога нельзя вызывать в потоке интерфейса");
-        }
         byte[] request=fields.put("op",op).toString().getBytes(StandardCharsets.UTF_8);
         if(request.length>LIMIT)throw new JSONException("Слишком большой запрос каталога");
         try{
-            byte[] reply=new EmbeddedStreams.Channel(launcher).exchange(request,LIMIT,10000);
+            byte[] reply=session().exchange('B',request,LIMIT);
             JSONObject response=new JSONObject(new String(reply,StandardCharsets.UTF_8));
             if(response.has("error"))throw new JSONException("Не удалось обработать каталог");
             return response;
@@ -39,9 +82,26 @@ final class CatalogCore {
         }
     }
 
+    static final class Query {
+        final String title;
+        final int year;
+
+        Query(String term,boolean anime){
+            JSONObject parsed=PlaybackCore.call("catalog.query","query",term,"anime",anime,
+                "latest",Calendar.getInstance().get(Calendar.YEAR)+2);
+            title=parsed.optString("title");
+            year=parsed.optInt("year");
+        }
+    }
+
     private static JSONObject title(Film film)throws JSONException{
-        return new JSONObject().put("id",film.id).put("title",film.name)
+        JSONObject row=new JSONObject().put("id",film.id).put("title",film.name)
             .put("year",film.year).put("series",film.series);
+        if(AnimeCatalog.owns(film)){
+            JSONObject data=new JSONObject(film.json);
+            row.put("anime",true).put("shiki",data.optInt("shiki")).put("liberty",data.optInt("liberty"));
+        }
+        return row;
     }
 
     static JSONArray titles(List<Film> films)throws JSONException{

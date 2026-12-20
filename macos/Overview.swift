@@ -34,6 +34,7 @@ struct Overview:View {
     @State var full=false
     @State var notice=""
     @State var fetched=Date.distantPast
+    @State var preparation:Task<Void,Never>?
     @State var pending:Stream?
     @State var resolvedEpisode: String?
     @State var pendingMark=""
@@ -120,7 +121,7 @@ struct Overview:View {
         }
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)){_ in if playback != nil {full=true}}
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didExitFullScreenNotification)){_ in full=false}
-        .onDisappear{torrents.reset();playback?.engine?.stop()}
+        .onDisappear{preparation?.cancel();torrents.reset();playback?.engine?.stop()}
         .onExitCommand {
             if selectedImage != nil {selectedImage=nil}
             else if playback == nil {back()}
@@ -286,6 +287,7 @@ struct Overview:View {
         ZStack {
             if let playback {
                 Screen(playback:playback,available:playback.streams.isEmpty ? [] : streams,selected:{ row in
+                    updateStream(row)
                     if film.anime {origin=row.origin;height=0}
                 },interacting:selectedImage==nil){self.playback=nil;full=false;scrollRequest="sources"}.id(playback.id)
             } else {
@@ -301,6 +303,7 @@ struct Overview:View {
     }
     func switchSource(_ next:Int) {
         guard next != tab else {return}
+        preparation?.cancel();notice=""
         waiting=false
         if !savePending {pending=nil}
         if tab==2 {torrents.cancelPlayback()}
@@ -356,7 +359,33 @@ struct Overview:View {
         scrollRequest = "sources"
     }
     func choose(_ row:Stream,save:Bool=false){
+        preparation?.cancel()
+        if row.master != nil {
+            let id=mark.id
+            waiting=false
+            notice="Подключаемся…"
+            preparation=Task {
+                do {
+                    let ready=try await row.prepared(download:save)
+                    guard !Task.isCancelled,mark.id==id else {return}
+                    notice=""
+                    if !save {updateStream(ready)}
+                    open(ready,save:save)
+                } catch {
+                    guard !Task.isCancelled,mark.id==id else {return}
+                    notice="Эта версия недоступна. Выберите другую."
+                }
+            }
+            return
+        }
+        notice=""
         if Date().timeIntervalSince(fetched)>300 {pending=row;pendingMark=mark.id;savePending=save;refresh+=1;return}
+        open(row,save:save)
+    }
+    func updateStream(_ row:Stream) {
+        if let index=streams.firstIndex(where:{$0.id==row.id}) {streams[index]=row}
+    }
+    func open(_ row:Stream,save:Bool) {
         if save {downloads.save(mark,url:row.url,key:row.id,folder:library.folder);downloadsOpen()}
         else {
             if film.anime {origin=row.origin}
@@ -364,6 +393,7 @@ struct Overview:View {
         }
     }
     func begin(_ release:Release,_ save:Bool, resume:WatchSource? = nil) {
+        preparation?.cancel()
         waiting=false;notice=""
         let chosen=mark
         var resumeFile:Int?
@@ -409,6 +439,8 @@ struct Overview:View {
         }
     }
     func resolve() async {
+        preparation?.cancel()
+        let newEpisode=resolvedEpisode != mark.id
         if playback?.mark.id != mark.id {playback=nil}
         if resolvedEpisode != nil && resolvedEpisode != mark.id {
             waiting = false
@@ -418,7 +450,7 @@ struct Overview:View {
         if playback != nil {waiting=false}
         if pendingMark != mark.id {pending=nil}
         streams=[];sourceSearch = .searching;notice="";height=0;voice="";allVariants=false
-        findTorrents(usePrepared:refresh==0)
+        if newEpisode {findTorrents(usePrepared:refresh==0)}
         let current=mark
         if waiting && tab==2 && !torrents.busy {quick()}
         var outcome = SourceSearch.complete
@@ -426,7 +458,7 @@ struct Overview:View {
             append(warm,current)
         } else {
             do {
-                _=try await Lookup(op:"sources",film:film.record,season:season,episode:episode).run {result in
+                _=try await Lookup(op:"sources",film:film.record,season:season,episode:episode,refresh:!newEpisode).run {result in
                     await append(result.sources ?? [],current)
                 }
             } catch {

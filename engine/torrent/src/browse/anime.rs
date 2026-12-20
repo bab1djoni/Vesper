@@ -59,16 +59,7 @@ fn rows(v: &Value) -> &[Value] {
 }
 
 fn season(title: &str) -> i32 {
-    static RE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"(?i)(?:^|\s)(?:сезон\s+([0-9]{1,2})|([0-9]{1,2})(?:-й|nd|rd|th|st)?\s+(?:сезон|season))(?:\s|$|[.:])"
-    ).unwrap()
-    });
-    RE.captures(title)
-        .and_then(|m| m.get(1).or_else(|| m.get(2)))
-        .and_then(|s| s.as_str().parse::<i32>().ok())
-        .unwrap_or(1)
-        .max(1)
+    vesper_torrent::anime_season(title).map_or(1, |(_, n)| n.max(1))
 }
 
 fn clean(v: &Value, tv: bool) -> String {

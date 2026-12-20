@@ -25,7 +25,7 @@ public static class CatalogService
 
     private sealed record MemoryResult(CatalogPage Page, long Expires, long Saved);
 
-    private sealed record PageCore(List<Film> Items, bool HasMore, bool AllOk);
+    private sealed record PageCore(List<Film> Items, bool HasMore, bool AllOk, bool Cacheable = true);
 
     private sealed record SourcePage(List<Film> Films, bool HasMore, bool Ok);
 
@@ -33,6 +33,7 @@ public static class CatalogService
         string section, int page, CatalogFilter filter, CancellationToken caller,
         (string Name, SourcePage Source)[] parts, string query = "", int year = 0)
     {
+        if (parts.Any(p => !p.Source.Ok)) CatalogCore.MarkStale();
         var items = parts.SelectMany(part => part.Source.Films).ToList();
         var result = await CatalogCore.CallAsync("page", w =>
         {
@@ -106,7 +107,7 @@ public static class CatalogService
         string rawQuery = NormalizeQuery(query);
         if (name == "search" && rawQuery.Length == 0)
             return new CatalogPage(Array.Empty<Film>(), false);
-        filter ??= new CatalogFilter();
+        filter = (filter ?? new CatalogFilter()) with { Sort = 0, Fresh = false };
         page = Math.Max(1, page);
         string queryKey = CatalogText.Fold(rawQuery);
         string scope = ScopeKey(queryKey, page, filter);
@@ -117,14 +118,14 @@ public static class CatalogService
         MemoryResult? stale = null;
         if (Memory.TryGetValue(memoryKey, out MemoryResult? hit))
         {
-            if (hit.Expires > now) return hit.Page;
+            if (!CatalogHttp.Refresh && hit.Expires > now) return hit.Page;
             stale = hit;
             Memory.TryRemove(memoryKey, out _);
         }
-        if (!CatalogHttp.Refresh && CatalogCache.TryLoad(name, scope, ttl, out IReadOnlyList<Film> fresh, out bool freshHasMore))
+        if (!CatalogHttp.Refresh && CatalogCache.TryLoad(name, scope, ttl, out IReadOnlyList<Film> fresh, out bool freshHasMore, out long saved))
         {
             CatalogPage cached = new(fresh, freshHasMore);
-            RememberMemory(memoryKey, cached, ttl);
+            RememberMemory(memoryKey, cached, ttl, saved);
             return cached;
         }
 
@@ -147,8 +148,11 @@ public static class CatalogService
         {
             IReadOnlyList<Film> items = core.Items.AsReadOnly();
             CatalogPage result = new(items, core.HasMore);
-            RememberMemory(memoryKey, result, ttl);
-            if (items.Count > 0) CatalogCache.Save(name, scope, core.Items, core.HasMore);
+            if (core.Cacheable)
+            {
+                RememberMemory(memoryKey, result, ttl, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                if (items.Count > 0) CatalogCache.Save(name, scope, core.Items, core.HasMore);
+            }
             return result;
         }
         if (core != null && core.Items.Count > 0)
@@ -219,7 +223,7 @@ public static class CatalogService
         return age >= -60_000 && age <= (long)maxAge.TotalMilliseconds;
     }
 
-    private static void RememberMemory(string key, CatalogPage page, TimeSpan ttl)
+    private static void RememberMemory(string key, CatalogPage page, TimeSpan ttl, long saved)
     {
         long now = Environment.TickCount64;
         if (Memory.Count > 128)
@@ -228,8 +232,8 @@ public static class CatalogService
                 if (pair.Value.Expires <= now) Memory.TryRemove(pair.Key, out _);
             if (Memory.Count > 128) Memory.Clear();
         }
-        Memory[key] = new MemoryResult(
-            page, now + (long)ttl.TotalMilliseconds, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        long age = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - saved);
+        Memory[key] = new MemoryResult(page, now + (long)ttl.TotalMilliseconds - age, saved);
     }
 
     private static async Task<PageCore> LoadCorePageAsync(
@@ -251,7 +255,7 @@ public static class CatalogService
         CancellationToken ct = budget.Token;
         try
         {
-            return section switch
+            var result = section switch
             {
                 "home" => await LoadHomePageAsync(page, filter, caller, ct, preview).ConfigureAwait(false),
                 "movies" => await LoadRegularPageAsync(false, page, filter, caller, ct).ConfigureAwait(false),
@@ -262,6 +266,7 @@ public static class CatalogService
                 "search" => await LoadSearchPageAsync(query, page, filter, caller, ct).ConfigureAwait(false),
                 _ => new PageCore(new List<Film>(), false, true)
             };
+            return CatalogCore.UsedStale ? result with { Cacheable = false } : result;
         }
         catch (OperationCanceledException) when (caller.IsCancellationRequested)
         {
@@ -390,7 +395,6 @@ public static class CatalogService
         const int batchSize = 8;
         const int maxAttempts = 64;
         int attempts = 0;
-        int successes = 0;
         int networkFailures = 0;
         using SemaphoreSlim gate = new(6, 6);
         while (attempts < Math.Min(items.Count, maxAttempts) && output.Count < target)
@@ -412,7 +416,7 @@ public static class CatalogService
             output.AddRange(matches.Take(target - output.Count));
             if (Volatile.Read(ref networkFailures) > 0) break;
         }
-        bool sourceOk = networkFailures == 0 || successes > 0;
+        bool sourceOk = networkFailures == 0;
         return new SourcePage(output, false, sourceOk);
 
         async Task Work(int index, CatalogFeedItem item, Film?[] batchResults)
@@ -431,7 +435,6 @@ public static class CatalogService
                     Interlocked.Increment(ref networkFailures);
                     return;
                 }
-                Interlocked.Increment(ref successes);
                 if (art == null) return;
                 Film film = CatalogReleaseFeed.ToFilm(item, art);
                 if (string.IsNullOrWhiteSpace(film.Poster) || string.IsNullOrWhiteSpace(film.Backdrop)) return;
@@ -643,46 +646,6 @@ public static class CatalogService
     private static async Task<SourcePage> SearchShikimoriAsync(
         string text, int year, int page, CatalogFilter filter, CancellationToken ct)
     {
-        HashSet<string> earlierIds = new(StringComparer.Ordinal);
-        HashSet<string> earlierKeys = new(StringComparer.Ordinal);
-        if (page > 1)
-        {
-            try
-            {
-                (List<Film> firstLib, bool firstLibOk, _) =
-                    await AniLibertyCatalog.SearchPageAsync(text, year, 1, ct).ConfigureAwait(false);
-                if (firstLibOk)
-                    foreach (Film film in firstLib) earlierIds.Add(film.Id);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-            }
-            try
-            {
-                (List<ZonaCard> firstZona, bool firstZonaOk, _) =
-                    await ZonaCatalog.SearchPageAsync(text, year, 1, ct).ConfigureAwait(false);
-                if (firstZonaOk)
-                {
-                    foreach (ZonaCard card in firstZona)
-                    {
-                        string key = (card.Series ? "s:" : "m:") + card.Year.ToString(CultureInfo.InvariantCulture) +
-                                     ":" + CatalogText.Normalized(card.Title);
-                        earlierKeys.Add(key);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception)
-            {
-            }
-        }
         string? genreId = await ShikimoriCatalog.GenreFilterAsync(filter, ct).ConfigureAwait(false);
         (List<Film> films, bool ok, bool hasMore) =
             await ShikimoriCatalog.SearchVerifiedPageAsync(text, year, page, int.MaxValue, genreId, ct)
@@ -690,17 +653,6 @@ public static class CatalogService
         if (ok && films.Count > 0)
         {
             films = films.Where(film => !string.IsNullOrWhiteSpace(film.Poster)).ToList();
-            if (earlierIds.Count > 0)
-                films = films.Where(film => !earlierIds.Contains(film.Id)).ToList();
-            if (earlierKeys.Count > 0)
-            {
-                films = films.Where(film =>
-                {
-                    string key = (film.Series ? "s:" : "m:") + film.Year.ToString(CultureInfo.InvariantCulture) +
-                                 ":" + CatalogText.Normalized(film.Title);
-                    return !earlierKeys.Contains(key);
-                }).ToList();
-            }
         }
         return new SourcePage(films, hasMore, ok);
     }

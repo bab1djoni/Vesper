@@ -1,10 +1,8 @@
 //! Offline catalog operations. Input is a single document, never a playback command.
 //! Indices address the client's original objects, including any platform-only fields.
-use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
-use std::sync::LazyLock;
 
 mod anime;
 mod pages;
@@ -51,21 +49,14 @@ fn dispatch(request: &Value) -> Result<Value, ()> {
             let mut indices: Vec<_> = (0..items.len())
                 .filter(|&i| filter.matches(&items[i], tv))
                 .collect();
-            match filter.sort {
-                1 => indices.sort_by_key(|&i| std::cmp::Reverse(items[i].year)),
-                2 => indices.sort_by(|&a, &b| items[b].rating.total_cmp(&items[a].rating)),
-                3 => indices.sort_by_cached_key(|&i| {
-                    // Android compareToIgnoreCase and .NET OrdinalIgnoreCase place Ё differently.
-                    let title = &items[i].title;
-                    let key = if tv {
-                        title.to_lowercase()
-                    } else {
-                        title.to_uppercase()
-                    };
-                    key.encode_utf16().collect::<Vec<_>>()
-                }),
-                _ => {}
-            }
+            catalog::order(
+                &mut indices,
+                filter.sort,
+                tv,
+                |i| items[i].year,
+                |i| items[i].rating,
+                |i| items[i].title.clone(),
+            );
             Ok(json!({"indices":indices}))
         }
         "tvSearch" | "tvUnique" | "tvPage" | "tvFeed" => tv::handle(op, request),
@@ -75,38 +66,9 @@ fn dispatch(request: &Value) -> Result<Value, ()> {
     }
 }
 
-fn fold(value: &str) -> String {
-    value.trim().to_lowercase().replace('ё', "е")
-}
-
-fn normalized(value: &str) -> String {
-    static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{Nd}]+").unwrap());
-    BREAK.replace_all(&fold(value), " ").trim().to_owned()
-}
-
-fn query(request: &Value) -> Result<Value, ()> {
-    static YEAR: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(.+?)(?:\s*\(\s*((?:19|20)[0-9]{2})\s*\)|\s+((?:19|20)[0-9]{2}))$").unwrap()
-    });
-    let raw = request["query"].as_str().ok_or(())?;
-    let latest = request["latest"].as_u64().ok_or(())?;
-    let mut title = raw.trim();
-    let mut year = 0;
-    if let Some(m) = YEAR.captures(title) {
-        let n = m
-            .get(2)
-            .or_else(|| m.get(3))
-            .ok_or(())?
-            .as_str()
-            .parse::<u64>()
-            .map_err(|_| ())?;
-        if n <= latest && m[1].chars().any(char::is_alphanumeric) {
-            year = n;
-            title = m.get(1).ok_or(())?.as_str().trim();
-        }
-    }
-    Ok(json!({"title":title,"year":year}))
-}
+#[path = "../playback/catalog.rs"]
+mod catalog;
+use catalog::{fold, normalized, query};
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -128,6 +90,20 @@ struct Item {
     available: bool,
     server_filtered: bool,
     fresh_ticks: i64,
+}
+
+impl Item {
+    fn keys(&self) -> Vec<String> {
+        catalog::keys(
+            &self.id,
+            &self.title,
+            self.year,
+            self.series,
+            self.anime,
+            self.liberty,
+            self.shiki,
+        )
+    }
 }
 
 fn items(request: &Value) -> Result<Vec<Item>, ()> {

@@ -57,7 +57,7 @@ public class RussianReleasesTest {
     public static void main(String[] args)throws Exception{
         RussianReleases filter=new RussianReleases();
         for(String term:args){
-            String url=AnimeBackup.url(false,0,0,term,0,2026);
+            String url=AnimeBackup.url(false,0,0,new CatalogCore.Query(term,true),0,2026);
             String raw=new String(Luch.get(url,3*1024*1024),"UTF-8");
             List<Film> rows=AnimeBackup.parse(raw,AnimeCatalog.queryYear(term),"");
             int checked=0;

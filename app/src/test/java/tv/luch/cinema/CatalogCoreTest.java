@@ -6,6 +6,12 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CatalogCoreTest {
+    @Test public void querySeparatesOnlyAValidReleaseYear(){
+        assertEquals("Бегущий по лезвию 2049",new CatalogCore.Query("Бегущий по лезвию 2049",false).title);
+        assertEquals("1917",new CatalogCore.Query("1917 2019",false).title);
+        assertEquals(2021,new CatalogCore.Query("Дюна ( 2021 )",false).year);
+        assertEquals(1917,new CatalogCore.Query("1917",true).year);
+    }
     private static Film film(String id,String title,int year,double rating)throws JSONException{
         return new Film(new JSONObject().put("id",id).put("name",title)
                 .put("year",year).put("imdbRating",rating));

@@ -1,5 +1,6 @@
 //! Synchronous decisions only. Media bytes, network access, files and native
 //! player handles never cross this interface.
+mod catalog;
 mod downloads;
 mod library;
 mod selection;
@@ -13,6 +14,41 @@ const MAX_REQUEST: usize = 32 << 20;
 fn decide(bytes: &[u8]) -> Option<CString> {
     let input: Value = serde_json::from_slice(bytes).ok()?;
     let result = match input["op"].as_str()?.split_once('.')?.0 {
+        "catalog" => match input["op"].as_str()? {
+            "catalog.query" => catalog::query(&input).ok(),
+            "catalog.order" => {
+                let rows = input["rows"].as_array()?;
+                let mut indices: Vec<_> = (0..rows.len())
+                    .filter(|&i| rows[i]["watched"] != true)
+                    .collect();
+                catalog::order(
+                    &mut indices,
+                    input["sort"].as_i64()? as i32,
+                    false,
+                    |i| rows[i]["year"].as_i64().unwrap_or_default() as i32,
+                    |i| rows[i]["rating"].as_f64().unwrap_or_default(),
+                    |i| rows[i]["title"].as_str().unwrap_or_default().to_owned(),
+                );
+                Some(serde_json::json!({"indices":indices}))
+            }
+            "catalog.keys" => {
+                let mut keys = Vec::new();
+                for row in input["rows"].as_array()? {
+                    let num = |field: &str| row[field].as_i64().unwrap_or(0) as i32;
+                    keys.push(catalog::keys(
+                        row["id"].as_str()?,
+                        row["title"].as_str()?,
+                        num("year"),
+                        row["series"] == true,
+                        row["anime"] == true,
+                        num("liberty"),
+                        num("shiki"),
+                    ));
+                }
+                Some(serde_json::json!({"keys":keys}))
+            }
+            _ => None,
+        },
         "downloads" => downloads::handle(&input),
         "library" => library::handle(&input),
         "selection" => selection::handle(&input),

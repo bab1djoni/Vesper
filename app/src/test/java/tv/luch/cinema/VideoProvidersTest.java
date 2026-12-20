@@ -198,7 +198,7 @@ public class VideoProvidersTest {
         String id="rutube-"+"aF".repeat(16);
         Reply reply=new Reply("{'films':[{'id':'"+id+"','name':'Кино','year':2020,'type':'movie',"+
             "'poster':'https://pic.rtbcdn.ru/star.jpg','imdbRating':7.4}]}");
-        Film film=new VideoProviders(()->reply).catalog("Кино (2020)").get(0);
+        Film film=new VideoProviders(()->reply).catalog(new CatalogCore.Query("Кино (2020)",false)).get(0);
         assertEquals(id,film.id);
         assertTrue(film.media.isEmpty());
         JSONObject query=reply.request("rutube","catalog").getJSONObject("query");

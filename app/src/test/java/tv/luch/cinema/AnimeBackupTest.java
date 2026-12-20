@@ -34,12 +34,12 @@ public class AnimeBackupTest {
         assertEquals(3,AnimeCatalog.value(parse(0,"tv",r).get(0),"episodes"));
     }
     @Test public void backupSearchAndPaging()throws Exception{
-        String year=AnimeBackup.url(false,0,0,"2005",0,2026);
+        String year=AnimeBackup.url(false,0,0,new CatalogCore.Query("2005",true),0,2026);
         assertTrue(year.contains("year=2005"));assertFalse(year.contains("query="));
-        assertTrue(AnimeBackup.url(false,0,0,"Death Note 2006",0,2026).contains("query=Death%20Note&year=2006"));
-        assertTrue(AnimeBackup.url(false,0,0,"Ария (2005)",0,2026).contains("&year=2005"));
-        assertTrue(AnimeBackup.url(true,0,1,"",2005,2026).endsWith("type=tv&year=2005&limit=28&offset=28"));
-        assertTrue(AnimeBackup.url(true,1,0,"",0,2026).contains("isAiring=1"));
-        assertTrue(AnimeBackup.url(false,1,0,"",0,2026).contains("type=movie&isAiring=0&year=2026"));
+        assertTrue(AnimeBackup.url(false,0,0,new CatalogCore.Query("Death Note 2006",true),0,2026).contains("query=Death%20Note&year=2006"));
+        assertTrue(AnimeBackup.url(false,0,0,new CatalogCore.Query("Ария (2005)",true),0,2026).contains("&year=2005"));
+        assertTrue(AnimeBackup.url(true,0,1,null,2005,2026).endsWith("type=tv&year=2005&limit=28&offset=28"));
+        assertTrue(AnimeBackup.url(true,1,0,null,0,2026).contains("isAiring=1"));
+        assertTrue(AnimeBackup.url(false,1,0,null,0,2026).contains("type=movie&isAiring=0&year=2026"));
     }
 }

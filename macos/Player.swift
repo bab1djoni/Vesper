@@ -140,6 +140,8 @@ struct Screen: View {
     @State var resume: Double?
     @State private var keyMonitor: Any?
     @State var shown = true
+    @State var changeTask:Task<Void,Never>?
+    @State var changeFailed=false
     @State var hideTask: Task<Void,Never>?
 
     var withOptions:Playback {
@@ -188,9 +190,22 @@ struct Screen: View {
         }
     }
     func flush() { if let last { library.record(last) } }
-    func leave() { flush(); close() }
+    func leave() { changeTask?.cancel(); flush(); close() }
     func change(_ url:URL) {
-        if let row=available.first(where:{$0.url==url}) {selected?(row)}
+        changeTask?.cancel()
+        let row=withOptions.streams.first(where:{$0.url==url})
+        guard let row,row.master != nil else {activate(url,row);return}
+        changeTask=Task {
+            do {
+                let ready=try await row.prepared()
+                if !Task.isCancelled {activate(ready.url,ready)}
+            } catch {
+                if !Task.isCancelled {changeFailed=true}
+            }
+        }
+    }
+    func activate(_ url:URL,_ row:Stream?) {
+        if let row {selected?(row)}
         let bookmark = last?.resume ?? playback.mark.resume
         let plan = PlaybackCore.call("transport.resume", [
             "position":control.ready && !control.ended ? PlaybackCore.millis(control.seconds) : -1,
@@ -198,7 +213,7 @@ struct Screen: View {
         ])
         resume = (plan["target"] as? NSNumber).map { $0.doubleValue / 1000 } ?? bookmark
         if playback.engine == nil {
-            control.chosenAudio = (last ?? playback.mark).providerAudio(for:provider(for:url))
+            control.chosenAudio = (last ?? playback.mark).providerAudio(for:row?.watchSource ?? provider(for:url))
         }
         source = url
         control.reload()
@@ -286,7 +301,9 @@ struct Screen: View {
             if let keyMonitor {NSEvent.removeMonitor(keyMonitor);self.keyMonitor=nil}
             if interacting {keyMonitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:key)}
         }
+        .alert("Выбранное качество недоступно",isPresented:$changeFailed) {Button("Закрыть") {}}
         .onDisappear {
+            changeTask?.cancel()
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             hideTask?.cancel()
             control.command = nil
