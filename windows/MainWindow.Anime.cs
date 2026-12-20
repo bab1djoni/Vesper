@@ -11,6 +11,8 @@ public partial class MainWindow
     internal Func<Film, int, string, CancellationToken, Task<IReadOnlyList<StreamOption>>> ResolveAnime { get; set; }
         = AnimeService.ResolveAsync;
 
+    internal event Action<string>? AnimeProbeFailed;
+
     private void ResetAnimeProviders()
     {
         foreach (var chip in ProviderPanel.Children.OfType<RadioButton>())
@@ -49,6 +51,7 @@ public partial class MainWindow
 
     private async Task<StreamOption[]?> ProbeAnimeAsync(Film film, int episode, string provider, CancellationToken ct)
     {
+        long started = Environment.TickCount64;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         try
@@ -56,8 +59,14 @@ public partial class MainWindow
             var rows = await ResolveAnime(film, episode, provider, timeout.Token).WaitAsync(timeout.Token);
             return rows.Where(row => !string.IsNullOrWhiteSpace(row?.Url)).Select(row => row with { AnimeProvider = provider }).ToArray();
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            if (!ct.IsCancellationRequested)
+            {
+                string reason = timeout.IsCancellationRequested || error.InnerException is TimeoutException
+                    ? "timeout" : (error.InnerException ?? error).GetType().Name;
+                AnimeProbeFailed?.Invoke($"anime provider={provider} reason={reason} elapsedMs={Environment.TickCount64 - started}");
+            }
             return null;
         }
     }

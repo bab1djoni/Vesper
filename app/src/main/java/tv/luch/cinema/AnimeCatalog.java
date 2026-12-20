@@ -110,8 +110,24 @@ final class AnimeCatalog {
     void list(boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
         CatalogPlan plan=CatalogPlan.anime(tv,mode,index,term,archiveYear);
         if(plan.primary.isEmpty()){app.ui.post(()->done.accept(null));return;}
-        cached(plan.primary,route(plan,false).optString("url"),
-            ()->load(plan,rows->app.ui.post(()->preview.accept(rows))),done);
+        String key=route(plan,false).optString("url");
+        cached(plan.primary,key,()->{
+            if(term==null&&mode!=0)return load(plan,rows->app.ui.post(()->preview.accept(rows)));
+            Future<List<Film>> extra=app.io.submit(()->videos.animeCatalog(term,tv,index+1,archiveYear));
+            List<Film> items=new ArrayList<>();
+            String loadedKey=key;
+            Exception failure=null;
+            try{
+                Page page=load(plan,rows->app.ui.post(()->preview.accept(rows)));
+                loadedKey=page.key;
+                items.addAll(page.rows);
+            }catch(IOException|JSONException e){failure=e;}
+            try{
+                items.addAll(extra.get(6,TimeUnit.SECONDS));
+            }catch(ExecutionException|TimeoutException e){extra.cancel(true);}
+            if(items.isEmpty()&&failure!=null)throw failure;
+            return new Page(loadedKey,CombinedCatalog.unique(items));
+        },done);
     }
     void videoSearch(CatalogCore.Query term,Luch.Answer<List<Film>> done){
         String key="video:"+term.title+"|"+term.year;

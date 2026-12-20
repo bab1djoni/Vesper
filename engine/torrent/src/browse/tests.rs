@@ -197,3 +197,15 @@ fn common_title_keys_and_season_markers() {
         json!([0, 1, 4, 5, 6, 7])
     );
 }
+
+#[test]
+fn animego_supplements_existing_titles_without_replacing_saved_ids() {
+    let result = apply(
+        json!({"op":"page","section":"anime-series","page":1,"filter":{},
+        "sources":[source("anime",1,true),source("animego",2,true)],"items":[
+         {"id":"anime-63367","shiki":63367,"title":"Бирус","year":2026,"anime":true,"series":true},
+         {"id":"anime-go-3894","title":"Бирус","year":2026,"anime":true,"series":true},
+         {"id":"anime-go-2430","title":"Фрирен","year":2023,"anime":true,"series":true}]}),
+    );
+    assert_eq!(result["indices"], json!([0, 2]));
+}

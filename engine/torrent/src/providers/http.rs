@@ -36,7 +36,7 @@ impl Http {
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(11))
             .user_agent(if agent.is_empty() {
-                "Vesper/1.8.6"
+                "Vesper/2.5.0"
             } else {
                 agent
             })
@@ -89,6 +89,12 @@ impl Http {
         } else {
             self.client.get(url)
         };
+        if url.starts_with("https://animego.me/player/") {
+            req = req.header("X-Requested-With", "XMLHttpRequest");
+        }
+        if url.starts_with("https://aniboom.one/embed/") {
+            req = req.header("Referer", "https://animego.me/");
+        }
         if url.starts_with("https://apirn1.mzona.net/") {
             req = req.header("Accept", "application/json");
         }

@@ -76,6 +76,7 @@ struct Stream: Codable, Identifiable, Hashable {
     }
     var id: String { [provider,voice,key,String(height)].joined(separator:"|") }
     var studio: String {
+        if provider=="animego" { return voice.clean }
         if let name = Self.names[provider] { return name }
         return voice.isEmpty ? provider : voice.clean
     }
@@ -83,8 +84,8 @@ struct Stream: Codable, Identifiable, Hashable {
     var tier:Int {
         PlaybackCore.call("selection.tier", ["height":height])["height"] as? Int ?? 0
     }
-    var quality: String { height > 0 ? String(height)+"p" : "Авто" }
-    static let names = ["aniliberty":"AniLiberty","animevost":"AnimeVost","tsm":"TSM","animedia":"AniMedia","sameband":"Студийная Банда","anidub":"AniDUB"]
+    var quality: String { provider=="animego" ? "Авто" : height > 0 ? String(height)+"p" : "Авто" }
+    static let names = ["animego":"Плеер сайта","aniliberty":"AniLiberty","animevost":"AnimeVost","tsm":"TSM","animedia":"AniMedia","sameband":"Студийная Банда","anidub":"AniDUB"]
 }
 struct Lookup: Encodable {
     let op:String
@@ -113,7 +114,7 @@ struct Lookup: Encodable {
         if op=="prepare" {
             guard let selected,selected.provider=="anidub",let master=selected.master else {throw URLError(.badURL)}
             request=["op":"provider","mode":"refresh","provider":"anidub","master":master,
-                     "height":selected.height,"userAgent":download ? "Vesper/1.8.6 Windows" : "Vesper/1.8.6"]
+                     "height":selected.height,"userAgent":download ? "Vesper/2.5.0 Windows" : "Vesper/2.5.0"]
         } else if op=="sources",let film,!film.anime {
             let video:[String:Any]=["filmId":film.id,"title":film.title,"original":film.original,
                 "year":film.year,"poster":film.poster,"minutes":film.minutes,

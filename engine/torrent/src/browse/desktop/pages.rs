@@ -149,7 +149,12 @@ pub async fn load(
     }
     filter["sort"] = json!(0);
     filter["fresh"] = json!(false);
-    let scope = scope(&raw, page, &filter);
+    let add_go = matches!(section, "anime" | "anime-movies" | "anime-series")
+        || (section == "search" && page == 1);
+    let mut scope = scope(&raw, page, &filter);
+    if add_go {
+        scope.push_str("|go1");
+    }
     if !s.refresh {
         if let Some(hit) = s.cached(
             section,
@@ -276,6 +281,18 @@ pub async fn load(
         }
         _ => return Err(()),
     }
+    if add_go && v["clientCards"] != true {
+        let series = match section {
+            "anime-movies" => Some(false),
+            "anime-series" => Some(true),
+            _ => None,
+        };
+        let term = if section == "search" { title } else { "" };
+        jobs.push((
+            "animego",
+            anime::go(s, series, page, term, year).boxed_local(),
+        ));
+    }
     let mut pending = stream::iter(jobs.into_iter().enumerate().map(
         |(index, (name, job))| async move {
             (
@@ -289,7 +306,7 @@ pub async fn load(
             )
         },
     ))
-    .buffer_unordered(5);
+    .buffer_unordered(6);
     let mut parts = Vec::new();
     let mut preview = first && section == "home";
     while let Some((index, name, result)) = pending.next().await {
@@ -309,10 +326,13 @@ pub async fn load(
         .map(|(_, name, result)| (name, result))
         .collect();
     if section == "anime"
-        && parts.iter().all(|(_, p)| p.items.is_empty())
-        && (first || parts.iter().any(|(_, p)| !p.ok))
+        && parts
+            .iter()
+            .filter(|(name, _)| *name != "animego")
+            .all(|(_, p)| p.items.is_empty())
+        && (first || parts.iter().any(|(name, p)| *name != "animego" && !p.ok))
     {
-        for (name, p) in &mut parts {
+        for (name, p) in parts.iter_mut().filter(|(name, _)| *name != "animego") {
             let backup = timeout_at(
                 deadline,
                 anime::shiki(s, Some(*name == "series"), page, f, None),
@@ -327,6 +347,7 @@ pub async fn load(
             }
         }
     }
+    parts.retain(|(name, p)| *name != "animego" || !p.items.is_empty());
     let mut sources = vec![];
     let mut rows = vec![];
     for (name, p) in parts {

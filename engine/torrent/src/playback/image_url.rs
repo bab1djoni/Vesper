@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 pub(crate) static PUBLIC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
     r"\Ahttps://(?:",
+    r"img\.animego\.me/v/250x350/anime/[a-f0-9]{2}/[a-f0-9]{12,48}|",
     r"smotret-anime\.org/posters/[0-9]{1,10}\.[0-9]{1,20}\.(?:jpg|jpeg|png|webp)|",
     r"shikimori\.io/(?:system/animes/original/[0-9]{1,10}|uploads/poster/animes/[0-9]{1,9}/main(?:_alt)?-[a-f0-9]{32})\.(?:jpg|jpeg|png|webp)|",
     r"(?:aniliberty\.top|api\.anilibria\.app)/storage/releases/posters/[0-9]{1,10}/[A-Za-z0-9_-]{1,95}\.(?:jpg|webp|png)|",
@@ -62,6 +63,12 @@ pub fn resolve(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn animego_posters_use_the_shared_allowlist() {
+        let url = "https://img.animego.me/v/250x350/anime/ab/123456abcdef";
+        assert_eq!(resolve(url).as_deref(), Some(url));
+        assert!(resolve(&url.replace(".me/", ".me.invalid/")).is_none());
+    }
     #[test]
     fn saved_artwork_uses_current_host_and_preserves_cache_identity() {
         for path in [

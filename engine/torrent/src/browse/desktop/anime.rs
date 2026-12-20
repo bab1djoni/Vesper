@@ -200,3 +200,25 @@ pub async fn kind(s: &Session, series: bool, page: i64, f: &Value) -> Result<Pag
     }
     Ok(backup)
 }
+
+pub async fn go(
+    _session: &Session,
+    series: Option<bool>,
+    page: i64,
+    title: &str,
+    year: i64,
+) -> Result<Page, ()> {
+    #[cfg(test)]
+    if _session.offline {
+        return Err(());
+    }
+    let request = json!({
+        "provider":"animego","mode":"catalog","page":page,"series":series,
+        "query":{"title":title,"year":year}
+    });
+    let reply = vesper_torrent::lookup_value(request)
+        .await
+        .map_err(|_| ())?;
+    let items = array(&reply["films"]).iter().cloned().map(card).collect();
+    Ok(Page::good(items, false))
+}

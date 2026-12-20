@@ -21,7 +21,7 @@ internal static class LiveGalleryChecks
             ConnectTimeout = TimeSpan.FromSeconds(10)
         };
         HttpClient client = new(handler) { Timeout = TimeSpan.FromSeconds(25) };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/1.8.6 Windows");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.0 Windows");
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "image/*,*/*;q=0.5");
         return client;
     }

@@ -4,6 +4,7 @@ import java.util.*;
 
 /** Persisted route values for manual online voiceover selection. */
 enum AnimeRoute {
+    ANIMEGO("animego","Аниме","Плеер сайта"),
     ANILIBERTY("anime","AniLiberty","AniLiberty"),
     SAMEBAND("sameband","SameBand","Студийная Банда"),
     ANIMEVOST("animevost","AnimeVost","AnimeVost"),

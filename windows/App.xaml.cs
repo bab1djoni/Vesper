@@ -43,6 +43,7 @@ public partial class App : Application
         }
 
         Record("start");
+        window.AnimeProbeFailed += Record;
         window.SourceInitialized += (_, _) =>
         {
             if (PresentationSource.FromVisual(window) is HwndSource source)
