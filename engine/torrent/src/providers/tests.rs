@@ -96,8 +96,10 @@ async fn archive_requires_matching_metadata_before_range_probe() {
     let mut variants = doc.clone();
     for fallback in [false, true] {
         if fallback {
-            variants["files"][1] =
-                json!({"name":"low.mp4","height":360,"length":"5500","size":"65432"});
+            variants["files"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"name":"low.mp4","height":360,"length":"5500","size":"65432"}));
         }
         let body = variants.to_string();
         let http = Http::mock(move |url, range| match range {
