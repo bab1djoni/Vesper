@@ -101,11 +101,12 @@ pub(super) async fn images(s: &Session, film: &Value, release: Option<&Value>) -
         .filter_map(|field| resolve(text(&film[field])))
         .collect::<std::collections::HashSet<_>>();
     items.retain(|url| allowed(url) && seen.insert(url.clone()));
+    // A frame can disappear after the catalog used it as a backdrop.
     let mut checks = stream::iter(
         items
             .into_iter()
             .take(12)
-            .map(|url| async move { s.image(&url).await.then_some(url) }),
+            .map(|url| async move { s.probe_image(&url).await.then_some(url) }),
     )
     .buffered(6);
     let mut result = vec![];
