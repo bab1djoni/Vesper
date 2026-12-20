@@ -18,7 +18,8 @@ import org.json.*;
 public final class Main extends Stage {
     final StreamMenu streams=new StreamMenu(this);
     static final int HOME=0,MOVIE=1,SERIES=2,LIB=3,SEARCH=4;
-    int tab,history,sort,page,version,providerVersion,searchSerial;
+    int tab,history,sort,page,version,providerVersion;
+    private volatile int searchSerial;
     int line,index,railStart;
     boolean browsing;
     private long lastMove,fastUntil;
@@ -162,6 +163,7 @@ public final class Main extends Stage {
         }
     }
     @Override protected void onDestroy(){
+        searchSerial++;
         handler.removeCallbacksAndMessages(null);
         for(Panel p:panels)streams.onPop(p);
         super.onDestroy();
@@ -774,7 +776,7 @@ public final class Main extends Stage {
             }
         }
         AnimePage page=new AnimePage();
-        app.anime.list(dest==SERIES,animeModes[dest],offset[dest],"",animeYear(dest),
+        app.anime.list(dest==SERIES,animeModes[dest],offset[dest],null,animeYear(dest),
             items->page.receive(items,false),items->page.receive(items,true));
     }
     private void refreshCatalog(int dest,boolean home){
@@ -837,7 +839,7 @@ public final class Main extends Stage {
         }
         Page page=new Page();
         app.cinema.list(dest==SERIES,"",index,args,page::web);
-        if(index==0)app.feed.list(dest==SERIES,year,"",page::feed);
+        if(index==0)app.feed.list(dest==SERIES,year,null,page::feed);
     }
     void refreshGrid(){
         if(!panels.isEmpty()||tab==HOME)return;
@@ -877,10 +879,19 @@ public final class Main extends Stage {
 
         searching=!term.isEmpty();showGrid(-2);
         if(!searching)return;
-        String query=term;
+        CatalogCore.Query parsed=new CatalogCore.Query(term,anime);
+        String query=parsed.title;
         class Search {
             final List<Film> primary=new ArrayList<>(),extra=new ArrayList<>(),rutube=new ArrayList<>();
             boolean webDone,feedDone,rutubeDone,hasResponse;
+            volatile int revision;
+            void submit(Luch.CatalogJob<List<Film>> job,boolean complete){
+                int snapshot=++revision;
+                // A faster feed may already have contributed a newer, cumulative snapshot.
+                app.browse(()->serial==searchSerial&&snapshot==revision?job.run():null,rows->{
+                    if(snapshot==revision)update(rows,complete);
+                });
+            }
             boolean current(){return !gone()&&serial==searchSerial;}
             void update(List<Film> rows,boolean complete){
                 if(!current())return;
@@ -894,14 +905,14 @@ public final class Main extends Stage {
                 hasResponse=items!=null;
                 if(items!=null)primary.addAll(items);
                 List<Film> snapshot=new ArrayList<>(primary);
-                app.browse(()->CombinedCatalog.unique(snapshot),rows->update(rows,complete));
+                submit(()->CombinedCatalog.unique(snapshot),complete);
             }
             void publish(){
                 if(!current())return;
                 boolean complete=webDone&&feedDone&&rutubeDone;
                 List<Film> first=new ArrayList<>(primary),supplement=new ArrayList<>(extra);
                 supplement.addAll(rutube);
-                app.browse(()->CombinedCatalog.search(first,supplement,query),rows->update(rows,complete));
+                submit(()->CombinedCatalog.search(first,supplement,query),complete);
             }
             void web(List<Film> items){
                 if(!current())return;
@@ -920,15 +931,22 @@ public final class Main extends Stage {
         if(anime){
             blend.primary.addAll(search);
             Luch.Answer<List<Film>> receive=items->blend.anime(items,true);
-            if(videoSearch)app.anime.videoSearch(term,receive);
-            else app.anime.list(false,0,0,term,0,items->blend.anime(items,false),receive);
+            if(videoSearch)app.anime.videoSearch(parsed,receive);
+            else app.anime.list(false,0,0,parsed,0,items->blend.anime(items,false),receive);
             return;
         }
-        app.cinema.list(false,query,0,"",blend::web);
-        app.feed.search(query,blend::feed,()->{blend.feedDone=true;if(blend.webDone)blend.publish();});
+        app.cinema.list(false,query,0,"",items->{
+            if(items!=null&&parsed.year>0){
+                items=new ArrayList<>(items);
+                items.removeIf(f->f.year!=parsed.year);
+            }
+            blend.web(items);
+        });
+        app.feed.search(parsed,blend::feed,()->{blend.feedDone=true;if(blend.webDone)blend.publish();});
         app.io.execute(()->{
             List<Film> rows=new ArrayList<>();
-            try{rows.addAll(app.videos.catalog(query));}catch(Exception ignored){}
+            if(serial!=searchSerial)return;
+            try{rows.addAll(app.videos.catalog(parsed));}catch(Exception ignored){}
             app.ui.post(()->{
                 if(!blend.current())return;
                 blend.rutubeDone=true;

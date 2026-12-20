@@ -66,7 +66,7 @@ public class VideoSearchTest {
     @Test public void searchFilterAndResolveNextEpisodeWithoutPlayback()throws Exception{
         String binary=System.getenv("VESPER_TEST_ENGINE");
         org.junit.Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE"))&&binary!=null&&!binary.isEmpty());
-        List<Film> hits=VideoSearch.search("Магическая битва 2020");
+        List<Film> hits=VideoSearch.search(new CatalogCore.Query("Магическая битва 2020",true));
         Film.Filter filter=new Film.Filter();
         filter.start=filter.end=2020;
         List<Film> results=CatalogCore.filter(hits,filter,0,false,f->false,f->false);
@@ -86,7 +86,7 @@ public class VideoSearchTest {
     public static void main(String[] args)throws Exception{
         for(String term:args){
             long start=System.nanoTime();
-            List<Film> films=VideoSearch.search(term);
+            List<Film> films=VideoSearch.search(new CatalogCore.Query(term,true));
             System.out.println(term+" "+(System.nanoTime()-start)/1000000+" ms, "+films.size());
             for(Film f:films)System.out.println(f.id+" "+f.name+" "+f.year+" "+AnimeCatalog.value(f,"episodes"));
         }

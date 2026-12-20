@@ -1,37 +1,18 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-fn title_key(row: &Item) -> String {
-    format!("{}:{}:{}", row.series, row.year, normalized(&row.title))
-}
-
-fn unique(indices: &mut Vec<usize>, rows: &[Item]) {
-    let mut ids = HashSet::new();
-    let mut titles = HashSet::new();
-    let mut liberty = HashSet::new();
-    let mut shiki = HashSet::new();
+pub(super) fn unique(indices: &mut Vec<usize>, rows: &[Item]) {
+    let mut seen = HashSet::new();
     indices.retain(|&i| {
         let row = &rows[i];
-        let name = title_key(row);
-        let season = (row.series, row.year, row.shiki);
+        let keys = row.keys();
         if row.id.trim().is_empty()
             || row.title.trim().is_empty()
-            || ids.contains(&row.id)
-            || titles.contains(&name)
-            || row.anime
-                && (row.liberty > 0 && liberty.contains(&row.liberty)
-                    || row.shiki > 0 && shiki.contains(&season))
+            || keys.iter().any(|k| seen.contains(k))
         {
             return false;
         }
-        ids.insert(&row.id);
-        titles.insert(name);
-        if row.anime && row.shiki > 0 {
-            shiki.insert(season);
-        }
-        if row.anime && row.liberty > 0 {
-            liberty.insert(row.liberty);
-        }
+        seen.extend(keys);
         true
     });
 }
@@ -171,9 +152,7 @@ pub(super) fn feed(r: &Value) -> Result<Value, ()> {
     let split = indices.partition_point(|&i| i < primary);
     let newest = |&i: &usize| std::cmp::Reverse(rows[i].fresh_ticks);
     indices[..split].sort_by_key(newest);
-    let mut ids = HashSet::new();
-    let mut titles = HashSet::new();
-    indices.retain(|&i| ids.insert(&rows[i].id) && titles.insert(title_key(&rows[i])));
+    unique(&mut indices, &rows);
     let extra = indices.len() < 3 && year == 0;
     indices.sort_by_key(newest);
     let start = ((page - 1).min(indices.len() as u64) as usize * 10).min(indices.len());

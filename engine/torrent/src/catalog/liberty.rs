@@ -42,7 +42,18 @@ fn matches(card: &Value, q: &Query) -> bool {
     }
 }
 
-pub(super) async fn search(client: &Client, q: &Query) -> Result<Vec<Release>, ()> {
+pub(super) async fn search(
+    client: &Client,
+    q: &Query,
+    release: Option<&Value>,
+) -> Result<Vec<Release>, ()> {
+    if let Some(detail) = release {
+        return if number(&detail["id"]) == q.liberty && q.liberty > 0 {
+            Ok(results(detail, q))
+        } else {
+            Err(())
+        };
+    }
     let mut id = q.liberty;
     if id <= 0 {
         let options = get(
@@ -52,21 +63,10 @@ pub(super) async fn search(client: &Client, q: &Query) -> Result<Vec<Release>, (
             MAX_RESPONSE,
         )
         .await?;
-        for card in options
-            .as_array()
-            .ok_or(())?
-            .iter()
-            .filter(|c| matches(c, q))
-        {
-            let other = number(&card["id"]);
-            if id > 0 && id != other {
-                return Ok(vec![]);
-            }
-            id = other;
-        }
-        if id <= 0 {
+        let Some(found) = crate::aniliberty::unique_id(&options, |c| matches(c, q))? else {
             return Ok(vec![]);
-        }
+        };
+        id = found;
     }
     let detail = get(
         client.get(format!("{API}/anime/releases/{id}")),

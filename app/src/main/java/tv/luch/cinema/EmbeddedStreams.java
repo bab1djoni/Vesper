@@ -221,6 +221,22 @@ final class EmbeddedStreams {
             input=new DataInputStream(new BufferedInputStream(child.getInputStream()));
             output=child.getOutputStream();
         }
+        byte[] catalog(int op,byte[] request,int limit)throws IOException{
+            return call(()->{
+                if(child==null)connect();
+                DataOutputStream frame=new DataOutputStream(output);
+                frame.writeByte(op);
+                frame.writeInt(request.length);
+                frame.write(request);
+                frame.flush();
+                int length=input.readInt();
+                if(length<=0||length>limit)throw new IOException(INVALID);
+                byte[] reply=new byte[length];
+                input.readFully(reply);
+                return reply;
+            },10000);
+        }
+
         // Bulk commands consume the complete request up to EOF before emitting any rows.
         byte[] exchange(byte[] request,int limit,int timeoutMs)throws IOException{
             try{

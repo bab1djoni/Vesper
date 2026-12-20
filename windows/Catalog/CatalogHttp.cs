@@ -111,13 +111,17 @@ internal static partial class CatalogHttp
         _ => 4 * 1024 * 1024
     };
 
+    // A parsed feed must not outlive the exact HTTP response it came from.
+    internal static long FreshUntil(string url, string body) =>
+        Memory.TryGetValue(url, out RawEntry? hit) && ReferenceEquals(hit.Body, body) ? hit.Expires : 0;
+
     internal static async Task<string> GetAsync(string url, CatalogFetchKind kind, CancellationToken ct,
         Func<CancellationToken, Task<string>>? load = null)
     {
         ct.ThrowIfCancellationRequested();
         if (!IsHttps(url)) throw new IOException("Некорректный адрес");
         long now = Environment.TickCount64;
-        if (Memory.TryGetValue(url, out RawEntry? hit) && hit.Expires > now) return hit.Body;
+        if (!Refresh && Memory.TryGetValue(url, out RawEntry? hit) && hit.Expires > now) return hit.Body;
 
         long ttlMs = (long)Ttl(kind).TotalMilliseconds;
         long wall = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -137,7 +141,7 @@ internal static partial class CatalogHttp
         await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (Memory.TryGetValue(url, out hit) && hit.Expires > Environment.TickCount64) return hit.Body;
+            if (!Refresh && Memory.TryGetValue(url, out hit) && hit.Expires > Environment.TickCount64) return hit.Body;
             long wait = _lastShikiTicks + 160 - Environment.TickCount64;
             if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
             try
@@ -177,13 +181,20 @@ internal static partial class CatalogHttp
         }
         catch (Exception)
         {
-            if (Memory.TryGetValue(url, out RawEntry? stale) && stale.Body.Length > 0) return stale.Body;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long limit = (long)StaleRawAge.TotalMilliseconds;
+            if (Memory.TryGetValue(url, out RawEntry? stale) && stale.Body.Length > 0 &&
+                now - stale.Saved >= 0 && now - stale.Saved < limit)
+            {
+                CatalogCore.MarkStale();
+                return stale.Body;
+            }
             if (TryReadDisk(url, out string oldBody, out long oldSaved))
             {
-                long age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - oldSaved;
-                if (age <= (long)StaleRawAge.TotalMilliseconds)
+                long age = now - oldSaved;
+                if (age >= 0 && age < limit)
                 {
-                    Memory[url] = new RawEntry(oldBody, Environment.TickCount64 + 60_000, oldSaved);
+                    CatalogCore.MarkStale();
                     return oldBody;
                 }
             }

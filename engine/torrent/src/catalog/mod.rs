@@ -497,6 +497,14 @@ pub struct Report {
 type Lookup<'a> = BoxFuture<'a, Result<Vec<Release>, ()>>;
 
 pub async fn search(origin: &str, q: &Query) -> Result<(Vec<Release>, Report), ()> {
+    search_with_release(origin, q, None).await
+}
+
+pub(crate) async fn search_with_release(
+    origin: &str,
+    q: &Query,
+    release: Option<&serde_json::Value>,
+) -> Result<(Vec<Release>, Report), ()> {
     let mut q = q.clone();
     q.title = q.title.trim().into();
     q.original = q.original.trim().into();
@@ -513,7 +521,7 @@ pub async fn search(origin: &str, q: &Query) -> Result<(Vec<Release>, Report), (
     if origin.is_empty() || origin == DEFAULT_ORIGIN {
         if q.anime && q.year > 0 {
             if q.shiki > 0 || q.liberty > 0 {
-                sources.push(liberty::search(&client, &q).boxed());
+                sources.push(liberty::search(&client, &q, release).boxed());
             }
             sources.push(senu::search(&client, &q).boxed());
         }

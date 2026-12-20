@@ -463,6 +463,8 @@ internal static class Program
 
         var shortCompleted = Film("zona/movie/short-completed", "Short Completed");
         StateStore.UpdateProgress(shortCompleted, 1, 1, 980, 1_000);
+        var unseen = Film("zona/movie/short-unseen", "Unseen");
+        Check(StateStore.CompletedIds([shortCompleted, unseen]).SetEquals([shortCompleted.Id]), "batch watched flags");
         Check(StateStore.IsWatched(shortCompleted.Id), "finished short clip must be watched");
         Check(StateStore.GetProgress(shortCompleted.Id) is null, "finished short clip must not keep progress");
         Check(StateStore.SaveNow(out string? error), "save failed: " + error);

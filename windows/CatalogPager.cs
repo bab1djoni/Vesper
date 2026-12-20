@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Vesper;
@@ -55,24 +54,9 @@ internal sealed class CatalogPager
 
         var items = page.Items ?? Array.Empty<Film>();
         var signature = BuildSignature(items);
-        var added = 0;
-        foreach (var film in items)
-        {
-            if (film is null || string.IsNullOrWhiteSpace(film.Id))
-                continue;
-            var id = film.Id.Trim();
-            var idKey = "i:" + id;
-            if (_keys.Contains(idKey))
-                continue;
-            var titleKey = TitleKey(film);
-            if (titleKey.Length > 0 && _keys.Contains(titleKey))
-                continue;
-            _keys.Add(idKey);
-            if (titleKey.Length > 0)
-                _keys.Add(titleKey);
-            _films.Add(film);
-            added++;
-        }
+        var batch = NewCards(items, _keys);
+        _films.AddRange(batch);
+        var added = batch.Count;
         LastAddedCount = added;
 
         var cycle = false;
@@ -101,24 +85,26 @@ internal sealed class CatalogPager
 
     internal static List<Film> Dedupe(IEnumerable<Film>? source)
     {
-        var result = new List<Film>();
-        if (source is null)
-            return result;
+        return source == null ? new() : NewCards(source, new(StringComparer.Ordinal));
+    }
 
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var film in source)
+    private static List<Film> NewCards(IEnumerable<Film> source, HashSet<string> seen)
+    {
+        var films = source.Where(f => f != null && !string.IsNullOrWhiteSpace(f.Id)).ToList();
+        if (films.Count == 0) return films;
+        var reply = PlaybackCore.Call(new
         {
-            if (film is null || string.IsNullOrWhiteSpace(film.Id))
-                continue;
-            var idKey = "i:" + film.Id.Trim();
-            if (keys.Contains(idKey))
-                continue;
-            var titleKey = TitleKey(film);
-            if (titleKey.Length > 0 && keys.Contains(titleKey))
-                continue;
-            keys.Add(idKey);
-            if (titleKey.Length > 0)
-                keys.Add(titleKey);
+            op = "catalog.keys",
+            rows = films.Select(f => new { f.Id, f.Title, f.Year, f.Series, f.Anime, f.Liberty, f.Shiki })
+        });
+        var result = new List<Film>();
+        int i = 0;
+        foreach (var row in reply.GetProperty("keys").EnumerateArray())
+        {
+            var film = films[i++];
+            var keys = row.EnumerateArray().Select(k => k.GetString()!).ToArray();
+            if (keys.Any(seen.Contains)) continue;
+            seen.UnionWith(keys);
             result.Add(film);
         }
         return result;
@@ -137,18 +123,9 @@ internal sealed class CatalogPager
                 builder.Append("?|");
                 continue;
             }
-            var key = string.IsNullOrWhiteSpace(film.Id) ? TitleKey(film) : film.Id.Trim();
+            var key = string.IsNullOrWhiteSpace(film.Id) ? film.Title : film.Id.Trim();
             builder.Append(key).Append('|');
         }
         return builder.ToString();
-    }
-
-    private static string TitleKey(Film film)
-    {
-        var title = CatalogText.Normalized(film.Title);
-        if (title.Length == 0)
-            return string.Empty;
-        var type = film.Series ? "s:" : "m:";
-        return type + film.Year.ToString(CultureInfo.InvariantCulture) + ":" + title;
     }
 }
