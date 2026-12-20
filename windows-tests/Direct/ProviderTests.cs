@@ -23,6 +23,14 @@ internal static class ProviderTests
         check((string?)extract["mode"] == "extract" && (string?)extract["source"]?["provider"] == "ok"
             && (string?)extract["source"]?["key"] == "123" && (string?)extract["source"]?["voice"] == "Дубляж"
             && (int?)extract["source"]?["seconds"] == 3900, "refresh sends the selected publication");
+        var hint = source with { DurationSeconds = 0, Voice = "" };
+        using var resolved = JsonDocument.Parse("""
+            {"streams":[{"provider":"ok","key":"123","height":720,"seconds":10800,"voice":"Дубляж",
+                "url":"https://vd12.okcdn.ru/?id=123&expires=1999999999&sig=fixture"}]}
+            """);
+        var mobile = DirectProvider.Ok.ReadStreams(hint, resolved.RootElement).Single() with { Source = hint };
+        check(mobile.RuntimeWarning == "180 мин вместо 65 мин" && mobile.Source.DurationSeconds == 0,
+            "show extracted duration without changing the mobile hint used for refresh");
         foreach (var (provider, id, url, label) in new[]
         {
             (DirectProvider.Ok, "ok", "https://vd12.okcdn.ru/?id=123&expires=1999999999&sig=fixture", "ОК · MP4"),

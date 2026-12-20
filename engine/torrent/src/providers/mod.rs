@@ -97,6 +97,37 @@ enum Error {
     Network,
     Legal,
 }
+impl Error {
+    fn record_probe_failure(self, failure: &mut Option<Self>) -> Result<(), Self> {
+        match self {
+            Self::Legal | Self::Status(451) => return Err(Self::Legal),
+            Self::Network | Self::Status(403 | 408 | 429 | 500..=599) => *failure = Some(self),
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn verified_streams(
+    results: impl IntoIterator<Item = Result<Option<Stream>, Error>>,
+) -> Result<Vec<Stream>, Error> {
+    let mut streams = Vec::new();
+    let mut failure = None;
+    for result in results {
+        match result {
+            Ok(Some(stream)) => streams.push(stream),
+            Err(e) => e.record_probe_failure(&mut failure)?,
+            Ok(None) => {}
+        }
+    }
+    if streams.is_empty() {
+        if let Some(e) = failure {
+            return Err(e);
+        }
+    }
+    Ok(streams)
+}
+
 impl From<serde_json::Error> for Error {
     fn from(_: serde_json::Error) -> Self {
         Self::Invalid

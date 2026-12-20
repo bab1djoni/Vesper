@@ -50,6 +50,9 @@ public class TvFeaturesTest {
         assertNull(session.resume(exact.identity(),exact.preference()));
         session.complete(Collections.singletonList(exact));
         assertSame(exact,session.resume(exact.identity(),exact.preference()));
+        Option lower=new Option(Provider.OK,"a","Студия",480,"lower");
+        session.options=Arrays.asList(fallback,lower);
+        assertSame(lower,session.resume(exact.identity(),exact.preference()));
         session.options=Arrays.asList(wrong,fallback);
         assertSame(fallback,session.resume(exact.identity(),exact.preference()));
         assertNull(session.resume("","OK|720|Нет"));

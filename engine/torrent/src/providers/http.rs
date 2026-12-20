@@ -129,8 +129,8 @@ impl Http {
             .send()
             .await
             .map_err(|_| Error::Network)?;
-        if response.status() == 451 {
-            return Err(Error::Legal);
+        if !response.status().is_success() {
+            return Err(Error::Status(response.status().as_u16()));
         }
         let headers = response.headers();
         let header = |name: &str| {

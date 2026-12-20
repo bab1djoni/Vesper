@@ -214,3 +214,21 @@ fn search_reads_video_props_and_checks_identity_and_duration() {
     let other = Query { episode: 3, ..q };
     assert!(candidates(&other, &props(json!([row]))).is_empty());
 }
+
+#[tokio::test]
+async fn failed_file_probe_is_not_an_empty_result() {
+    let http = Http::mock(|url, _| match url {
+        "https://ok.ru/video/123" => Ok(page(metadata())),
+        "https://vd12.okcdn.ru/video.m3u8" => Ok(PLAYLIST.into()),
+        FILE => Err(Error::Network),
+        _ => panic!("unexpected request"),
+    });
+    let source = Source {
+        key: "123".into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        extract(&http, &movie(), &source).await,
+        Err(Error::Network)
+    ));
+}

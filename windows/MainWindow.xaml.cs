@@ -962,7 +962,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         HeroFavoriteLabel.Text = favorite ? "В избранном" : "В избранное";
         AutomationProperties.SetName(HeroFavoriteButton, favorite ? "Убрать из избранного" : "В избранное");
 
-        var progress = StateStore.GetProgress(_heroFilm.Id);
+        var progress = StateStore.ContinueProgress(_heroFilm.Id);
         if (progress is not null && progress.DurationMs > 0 && progress.PositionMs >= StateStore.ResumeThresholdMs)
         {
             HeroWatchLabel.Text = $"Продолжить с {UiText.FormatTime(progress.PositionMs)}";
@@ -980,7 +980,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private void HeroWatch_Click(object sender, RoutedEventArgs e)
     {
-        if (_heroFilm is { } film) OpenCard(film, HeroWatchButton, StateStore.GetProgress(film.Id), true);
+        if (_heroFilm is { } film) OpenCard(film, HeroWatchButton, StateStore.ContinueProgress(film.Id), true);
     }
 
     private void HeroDetails_Click(object sender, RoutedEventArgs e)
@@ -3208,7 +3208,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         var order = PlaybackCore.Call(new
         {
             op = "selection.order", saved,
-            rows = options.Select(o => new { rank = o.Source?.RuntimeRank ?? 0, o.Preference })
+            rows = options.Select(o => new { rank = o.RuntimeRank, o.Preference })
         }).GetProperty("order");
         return order.EnumerateArray().Select(i => options[i.GetInt32()]).ToArray();
     }

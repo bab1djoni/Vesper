@@ -45,17 +45,23 @@ internal static class Program {
                     Send(new(Sources:found.Select(s=>Map(s,s.Source?.Provider ?? "Видео")).ToArray()));
                 } else {
                     string[] providers = ["aniliberty","animevost","tsm","animedia","sameband","anidub"];
-                    await Task.WhenAll(providers.Where(p=>film.Series||!AnimeService.SeriesOnly(p)).Select(async p=>{
+                    var results = await Task.WhenAll(providers.Where(p=>film.Series||!AnimeService.SeriesOnly(p)).Select(async p=>{
+                        var options = new List<Source>();
+                        bool failed = false;
                         try {
                             var items=await AnimeService.ResolveAsync(film,film.Series?q.Episode:0,p,ct);
-                            var options=new List<Source>();
                             foreach(var s in items) {
-                                var ready = await DirectStreams.Default.RefreshAsync(s,ct);
-                                options.Add(Map(ready,p));
+                                try {
+                                    var ready = await DirectStreams.Default.RefreshAsync(s,ct);
+                                    options.Add(Map(ready,p));
+                                } catch(CinemaPlayback.PageUnavailableException) { failed = true; }
                             }
-                            Send(new(Sources:options.ToArray()));
-                        } catch(Exception) { Send(new(Sources:[])); }
+                        } catch(Exception) when (!ct.IsCancellationRequested) { failed = true; }
+                        finally { Send(new(Sources:options.ToArray())); }
+                        return (found:options.Count > 0, failed);
                     }));
+                    if (!results.Any(r=>r.found) && results.Any(r=>r.failed))
+                        Send(new(Error:"Источник недоступен"));
                 }
                 break;
             }
