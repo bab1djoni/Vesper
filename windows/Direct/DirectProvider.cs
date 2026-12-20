@@ -112,7 +112,7 @@ internal sealed class DirectProvider : IVideoProvider
             if (source.Voice.Length > 0 && !source.Voice.Equals(voice, StringComparison.OrdinalIgnoreCase)) continue;
             int height = Int(row, "height");
             if (height is < 1 or > 4320 || !Allowed(url)) continue;
-            streams.Add(new(label, url, height, voice));
+            streams.Add(new(label, url, height, voice) { StreamSeconds = Int(row, "seconds") });
         }
         return streams.ToArray();
     }

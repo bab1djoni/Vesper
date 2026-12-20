@@ -44,9 +44,11 @@ internal sealed record VideoRequest(string FilmId, string Title, string Original
 internal sealed record VideoSource(VideoRequest Request, string Provider, string Key,
     string Voice, int DurationSeconds, string Channel = "")
 {
-    internal int RuntimeRank => Request.Series || Request.Minutes <= 0 ? 0
-        : DurationSeconds <= 0 ? 1
-        : Math.Abs(DurationSeconds - Request.Minutes * 60L) > Math.Max(900L, Request.Minutes * 12L) ? 2 : 0;
+    internal int RuntimeRank => RankFor(DurationSeconds);
+
+    internal int RankFor(int seconds) => Request.Series || Request.Minutes <= 0 ? 0
+        : seconds <= 0 ? 1
+        : Math.Abs(seconds - Request.Minutes * 60L) > Math.Max(900L, Request.Minutes * 12L) ? 2 : 0;
 }
 
 internal sealed record SavedAudio(int Id, string Label);
@@ -63,8 +65,11 @@ public sealed record StreamOption(
     internal string? AnimeProvider { get; init; }
     internal string? AniDubMaster { get; init; }
     internal string? Preference => Source is null ? null : $"{Source.Provider}|{Height}|{Studio}";
-    internal string RuntimeWarning => Source is { RuntimeRank: 2 } s
-        ? $"{(s.DurationSeconds + 30) / 60} мин вместо {s.Request.Minutes} мин" : "";
+    internal int StreamSeconds { get; init; }
+    private int DurationSeconds => StreamSeconds > 0 ? StreamSeconds : Source?.DurationSeconds ?? 0;
+    internal int RuntimeRank => Source?.RankFor(DurationSeconds) ?? 0;
+    internal string RuntimeWarning => RuntimeRank == 2 && Source is { } s
+        ? $"{(DurationSeconds + 30L) / 60} мин вместо {s.Request.Minutes} мин" : "";
     internal long ResolvedAt { get; init; }
 }
 

@@ -668,6 +668,8 @@ internal static class Program
         Check(StateStore.GetProgress(series.Id, 2, 1) is null, "completed season 2 episode still has progress");
         Check(StateStore.GetProgress(series.Id, 1, 1) is { PositionMs: 100_000 },
             "completing season 2 episode erased season 1 episode progress");
+        Check(StateStore.ContinueProgress(series.Id) == null,
+            "completing the latest episode must hide the title from Continue Watching");
         ProgressEntry? remaining = StateStore.GetProgress(series.Id);
         Check(remaining is not null && remaining.Season == 1 && remaining.Episode == 1 && remaining.PositionMs == 100_000,
             "latest progress after completion should be season 1 episode 1");
@@ -688,6 +690,7 @@ internal static class Program
         ProgressEntry? latest = StateStore.GetProgress(series.Id);
         Check(latest is not null && latest.Season == 1 && latest.Episode == 1 && latest.PositionMs == 100_000,
             "latest progress after completion did not survive restart");
+        Check(StateStore.ContinueProgress(series.Id) == null, "finished title returned to Continue Watching after restart");
         Check(CountProgress(series.Id) == 1, "expected only season 1 progress after restart");
         Check(StateStore.GetProgress(movie.Id, 0, 0) is { PositionMs: 60_000 }, "movie progress lost after restart");
     }
