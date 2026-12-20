@@ -71,6 +71,15 @@ pub(super) fn page(r: &Value) -> Result<Value, ()> {
         "search" => &["liberty", "zona", "feed", "shiki", "rutube"],
         _ => return Err(()),
     };
+    let mut order = order.to_vec();
+    if map.contains_key("animego")
+        && matches!(
+            section,
+            "anime" | "anime-series" | "anime-movies" | "search"
+        )
+    {
+        order.push("animego");
+    }
     if map.len() != order.len() || !order.iter().all(|n| map.contains_key(n)) {
         return Err(());
     }

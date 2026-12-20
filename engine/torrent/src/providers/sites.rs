@@ -131,7 +131,7 @@ fn unique<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
     values.all(|other| other == first).then_some(first)
 }
 
-fn variants(playlist: &str) -> Vec<(i32, &str)> {
+pub(super) fn variants(playlist: &str) -> Vec<(i32, &str)> {
     let mut lines = playlist
         .lines()
         .map(str::trim)

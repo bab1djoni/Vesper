@@ -51,6 +51,7 @@ struct Stream: Codable, Identifiable, Hashable {
     }
     var id: String { [provider,voice,key,String(height)].joined(separator:"|") }
     var studio: String {
+        if provider=="animego" { return voice.clean }
         if let name = Self.names[provider] { return name }
         return voice.isEmpty ? provider : voice.clean
     }
@@ -58,8 +59,8 @@ struct Stream: Codable, Identifiable, Hashable {
     var tier:Int {
         PlaybackCore.call("selection.tier", ["height":height])["height"] as? Int ?? 0
     }
-    var quality: String { height > 0 ? String(height)+"p" : "Авто" }
-    static let names = ["aniliberty":"AniLiberty","animevost":"AnimeVost","tsm":"TSM","animedia":"AniMedia","sameband":"Студийная Банда","anidub":"AniDUB"]
+    var quality: String { provider=="animego" ? "Авто" : height > 0 ? String(height)+"p" : "Авто" }
+    static let names = ["animego":"Плеер сайта","aniliberty":"AniLiberty","animevost":"AnimeVost","tsm":"TSM","animedia":"AniMedia","sameband":"Студийная Банда","anidub":"AniDUB"]
 }
 struct Lookup: Encodable {
     let op:String

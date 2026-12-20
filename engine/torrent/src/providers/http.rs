@@ -89,6 +89,12 @@ impl Http {
         } else {
             self.client.get(url)
         };
+        if url.starts_with("https://animego.me/player/") {
+            req = req.header("X-Requested-With", "XMLHttpRequest");
+        }
+        if url.starts_with("https://aniboom.one/embed/") {
+            req = req.header("Referer", "https://animego.me/");
+        }
         if url.starts_with("https://apirn1.mzona.net/") {
             req = req.header("Accept", "application/json");
         }

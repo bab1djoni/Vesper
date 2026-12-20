@@ -96,7 +96,20 @@ final class AnimeCatalog {
     void list(boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
         CatalogPlan plan=CatalogPlan.anime(tv,mode,index,term,archiveYear);
         if(plan.primary.isEmpty()){app.ui.post(()->done.accept(null));return;}
-        cached(plan.primary,()->load(plan,rows->app.ui.post(()->preview.accept(rows))),done);
+        cached(plan.primary,()->{
+            if(term==null&&mode!=0)return load(plan,rows->app.ui.post(()->preview.accept(rows)));
+            Future<List<Film>> extra=app.io.submit(()->videos.animeCatalog(term,tv,index+1,archiveYear));
+            List<Film> items=new ArrayList<>();
+            Exception failure=null;
+            try{
+                items.addAll(load(plan,rows->app.ui.post(()->preview.accept(rows))));
+            }catch(IOException|JSONException e){failure=e;}
+            try{
+                items.addAll(extra.get(6,TimeUnit.SECONDS));
+            }catch(ExecutionException|TimeoutException e){extra.cancel(true);}
+            if(items.isEmpty()&&failure!=null)throw failure;
+            return CombinedCatalog.unique(items);
+        },done);
     }
     void videoSearch(CatalogCore.Query term,Luch.Answer<List<Film>> done){
         cached("video:"+term.title+"|"+term.year,()->VideoSearch.search(term),done);

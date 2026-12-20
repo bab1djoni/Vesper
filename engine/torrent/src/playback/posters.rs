@@ -14,6 +14,7 @@ static PUBLIC: LazyLock<Regex> = LazyLock::new(|| {
     r"\Ahttps://(?:",
     r"smotret-anime\.org/posters/[0-9]{1,10}\.[0-9]{1,20}\.(?:jpg|jpeg|png|webp)|",
     r"shikimori\.io/(?:system/animes/original/[0-9]{1,10}|uploads/poster/animes/[0-9]{1,9}/main(?:_alt)?-[a-f0-9]{32})\.(?:jpg|jpeg|png|webp)|",
+    r"img\.animego\.me/v/250x350/anime/[a-f0-9]{2}/[a-f0-9]{12,48}|",
     r"aniliberty\.top/storage/releases/posters/[0-9]{1,10}/[A-Za-z0-9_-]{1,95}\.(?:jpg|webp|png)|",
     r"image\.tmdb\.org/t/p/(?:w92|w154|w185|w342|w500|w780|original)/[A-Za-z0-9_-]{1,90}\.(?:jpg|png|webp)|",
     r"img[1-4]\.zonapic\.com/images/film_[0-9]{2,4}/[0-9]{1,8}/[0-9]{1,12}\.jpg|",

@@ -188,6 +188,8 @@ internal static class CatalogText
         if (host == "pic.rtbcdn.ru")
             return url.StartsWith("https://pic.rtbcdn.ru/", StringComparison.OrdinalIgnoreCase)
                 && uri.Fragment.Length == 0 && uri.AbsolutePath.Length > 1;
+        if (host == "img.animego.me")
+            return Regex.IsMatch(url, @"\Ahttps://img\.animego\.me/v/250x350/anime/[a-f0-9]{2}/[a-f0-9]{12,48}\z");
         if (host == "aniliberty.top")
             return IsLibertyPosterPathFromUrl(uri) || IsLibertyPreviewPathFromUrl(uri) || IsLibertyBackgroundPathFromUrl(uri);
         if (host == "shikimori.io")

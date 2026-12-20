@@ -91,6 +91,7 @@ public final class Watch extends Stage {
     }
     private void switchAnime(Source selected){
         source=selected;
+        if(animeRoute()==AnimeRoute.ANIMEGO)app.prefs.edit().putString("animeVoice:"+film,selected.voice).apply();
         getIntent().putExtra("animeHeight",selected.height);
         app.prefs.edit().putInt("animeQuality",selected.height).putInt("animeHeight:"+id,selected.height).apply();
         setVideo(videoItem(),player.getCurrentPosition());
@@ -291,7 +292,12 @@ public final class Watch extends Stage {
             discovery=app.io.submit(()->{
                 try{
                     List<Source> options=route.resolve(app.anime,target);
-                    Source chosen=options.isEmpty()?null:app.videos.prepare(Source.best(options,wanted));
+                    Source pick=Source.best(options,wanted);
+                    if(route==AnimeRoute.ANIMEGO){
+                        String saved=app.prefs.getString("animeVoice:"+film,"");
+                        for(Source item:options)if(item.voice.equals(saved)){pick=item;break;}
+                    }
+                    Source chosen=pick==null?null:app.videos.prepare(pick);
                     app.ui.post(()->{
                         if(!valid(run))return;
                         if(chosen==null){route.clear(app.anime);error("Этот выпуск сейчас недоступен в "+studio+".");return;}

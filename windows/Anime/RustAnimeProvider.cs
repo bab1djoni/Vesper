@@ -94,6 +94,7 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
                 options.Any(o => o.Url == url)) continue;
             string label = provider switch
             {
+                "animego" => "Плеер сайта · Авто",
                 "sameband" => "SameBand",
                 "animedia" => "AniMedia",
                 "anidub" => "AniDUB",
