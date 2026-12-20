@@ -25,7 +25,7 @@ internal static class ProviderTests
             && (int?)extract["source"]?["seconds"] == 3900, "refresh sends the selected publication");
         var hint = source with { DurationSeconds = 0, Voice = "" };
         using var resolved = JsonDocument.Parse("""
-            {"streams":[{"provider":"ok","key":"123","height":720,"seconds":10800,"voice":"Дубляж",
+            {"streams":[{"provider":"ok","key":"123","height":720,"seconds":10800,"rank":2,"voice":"Дубляж",
                 "url":"https://vd12.okcdn.ru/?id=123&expires=1999999999&sig=fixture"}]}
             """);
         var mobile = DirectProvider.Ok.ReadStreams(hint, resolved.RootElement).Single() with { Source = hint };

@@ -3,6 +3,39 @@ use std::cmp::Reverse;
 pub(crate) const MIB: u64 = 1 << 20;
 pub(crate) const MAX_CACHE: u64 = 256 * MIB;
 
+pub(crate) const HLS_LIMIT: u64 = 16 << 30;
+
+pub(crate) fn check_range(
+    value: &str,
+    start: u64,
+    end: u64,
+    length: u64,
+) -> Result<u64, &'static str> {
+    let (span, total) = value
+        .strip_prefix("bytes ")
+        .and_then(|v| v.split_once('/'))
+        .ok_or("range")?;
+    let total = total.parse::<u64>().map_err(|_| "range")?;
+    if end < start
+        || total > i64::MAX as u64
+        || total <= start
+        || length != 0 && length != total
+        || span != format!("{start}-{}", end.min(total - 1))
+    {
+        return Err("range");
+    }
+    Ok(total)
+}
+
+// Weak ETags cannot be used with If-Match. Reject a changed validator
+// even when an origin ignores the precondition and serves another 206.
+pub(crate) fn same_entity(expected: Option<&str>, received: Option<&str>) -> bool {
+    match (expected, received) {
+        (Some(old), Some(new)) => old == new,
+        _ => true,
+    }
+}
+
 // A short initial probe keeps startup cheap. Subsequent ranges are aligned
 // relative to the end of the probe, including after an arbitrary seek.
 pub(crate) fn block(offset: u64, length: u64) -> (u64, u64) {

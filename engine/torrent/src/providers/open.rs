@@ -148,13 +148,13 @@ async fn archive_streams(http: &Http, q: &Query, key: &str) -> Result<Vec<Stream
         .into_iter()
         .filter(|(h, s, ..)| longest - s <= 30.0 && seen.insert(*h))
         .take(6)
-        .map(|(h, _, name, size)| {
+        .map(|(h, seconds, name, size)| {
             let url = format!("https://{host}{dir}/{}", encode(name));
             async move {
-                Ok(http
-                    .probe(&url, Some(size))
-                    .await?
-                    .then(|| Stream::new(h, url, "")))
+                Ok(http.probe(&url, Some(size)).await?.then(|| Stream {
+                    seconds: seconds.round() as i32,
+                    ..Stream::new(h, url, "")
+                }))
             }
         });
     super::verified_streams(futures_util::future::join_all(probes).await)

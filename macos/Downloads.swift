@@ -33,12 +33,13 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping(URLRequest?)->Void) {
         completionHandler(request.url?.scheme=="https" && request.url?.host==url.host ? request:nil)
     }
+    private static let directLimit = (PlaybackCore.call("downloads.limits")["direct"] as? NSNumber)?.int64Value ?? 0
+
     static func allows(_ url:URL, bytes:Int64, expected:Int64) -> Bool {
         if url.scheme=="http", url.host=="127.0.0.1", expected>0 {
             return bytes <= expected
         }
-        let limit:Int64 = 64 << 30
-        return bytes <= limit && expected <= limit
+        return bytes <= directLimit && expected <= directLimit
     }
     func urlSession(_ session:URLSession,dataTask:URLSessionDataTask,didReceive data:Data){
         do {
@@ -99,6 +100,9 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
         phase = next
         return reply
     }
+    func finalizing() {
+        if transition("Finalizing") != nil { state="Сохранение файла…" }
+    }
     func finish(at target:URL?=nil) {
         let next = target != nil ? "Completed" : (Task.isCancelled ? "Canceled":"Failed")
         guard transition(next) != nil else { return }
@@ -121,7 +125,7 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
     var jobs=[Job]()
     var running:Int { jobs.filter{$0.task != nil}.count }
     func stopAll(){for job in jobs where job.task != nil {job.cancel()}}
-    func save(_ mark:Mark,url:URL,key:String,folder:URL,engine:EngineProcess?=nil) {
+    func save(_ mark:Mark,url:URL,key:String,folder:URL,height:Int=0,engine:EngineProcess?=nil) {
         let admission=PlaybackCore.call("downloads.begin",[
             "torrent":engine != nil,"film":mark.film.id,"season":mark.season,"episode":mark.episode,
             "source":key,"active":jobs.compactMap { $0.task != nil ? $0.key : nil }
@@ -151,10 +155,11 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
                 let format=["mkv","mp4","m4v","webm","avi","ts","m2ts","mov","mpg","mpeg"].contains(ext) ? ext : "mp4"
                 guard raw.scheme=="https" || engine != nil && raw.scheme=="http" && raw.host=="127.0.0.1" else {throw URLError(.badURL)}
                 if ext=="m3u8" {
-                    try await savePlaylist(raw, in:scratch, job:job)
+                    try await savePlaylist(raw, height:height, in:scratch, job:job)
                 }else{
                     let download=try FileTransfer(raw,to:temp){n,length in Task{@MainActor in if job.task != nil {job.update(n,length)}}}
                     try await download.start()
+                    job.finalizing()
                 }
                 try Task.checkCancellation()
                 let safe=String(title.replacingOccurrences(of:"[/\\\\:\\x00-\\x1f]",with:"-",options:.regularExpression).prefix(70))
@@ -172,16 +177,17 @@ final class FileTransfer:NSObject,URLSessionDataDelegate,@unchecked Sendable {
         let done, remux: Bool?
     }
 
-    private func savePlaylist(_ source:URL, in folder:URL, job:Job) async throws {
+    private func savePlaylist(_ source:URL, height:Int, in folder:URL, job:Job) async throws {
         let worker=try EngineProcess(directory:folder)
         job.engine=worker
         defer {worker.stop();job.engine=nil}
-        try worker.send(["op":"save","origin":source.absoluteString])
+        try worker.send(["op":"save","origin":source.absoluteString,"height":max(0,height)])
         for try await line in worker.output.fileHandleForReading.bytes.lines {
             try Task.checkCancellation()
             let reply=try JSONDecoder().decode(DownloadReply.self,from:Data(line.utf8))
             if let bytes=reply.bytes {job.update(bytes,0)}
             if reply.done == true {
+                job.finalizing()
                 if reply.remux == true {try await remux(in:folder,job:job)}
                 return
             }

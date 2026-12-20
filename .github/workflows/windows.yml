@@ -7,7 +7,7 @@ permissions:
 jobs:
   desktop:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,4 +19,9 @@ jobs:
       - run: dotnet run --project windows-tests/State -c Release
       - run: dotnet run --project windows-tests/Catalog -c Release
       - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
+      - run: dotnet run --project windows-tests/Anime -c Release
+      - run: dotnet run --project windows-tests/Filters -c Release
+      - run: dotnet run --project windows-tests/Gallery -c Release
+      - run: dotnet run --project windows-tests/Downloads -c Release
+      - run: dotnet run --project windows-tests/Segmented -c Release
       - run: node windows-tests/site-handoff.cjs

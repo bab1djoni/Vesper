@@ -1,6 +1,6 @@
 use super::{address, get, read, Client, Result, Url};
 use crate::{
-    cache_policy::{block, slot, MAX_CACHE},
+    cache_policy::{block, check_range, same_entity, slot, MAX_CACHE},
     protocol::send,
     stream::range,
 };
@@ -85,21 +85,6 @@ struct Direct {
     etag: Option<HeaderValue>,
 }
 
-fn check_range(value: &str, start: u64, end: u64, length: u64) -> Result<u64> {
-    let (span, total) = value
-        .strip_prefix("bytes ")
-        .and_then(|v| v.split_once('/'))
-        .ok_or("range")?;
-    let total = total.parse::<u64>().map_err(|_| "range")?;
-    if total <= start
-        || length != 0 && length != total
-        || span != format!("{start}-{}", end.min(total - 1))
-    {
-        return Err("range");
-    }
-    Ok(total)
-}
-
 impl Direct {
     async fn part(&mut self, offset: u64) -> Result<(u64, Vec<u8>)> {
         let (start, end) = block(offset, self.length);
@@ -120,15 +105,15 @@ impl Direct {
             .and_then(|v| v.to_str().ok())
             .ok_or("range")?;
         let total = check_range(range, start, end, self.length)?;
-        let tag = response
-            .headers()
-            .get(header::ETAG)
-            .filter(|v| v.as_bytes().starts_with(b"\""));
-        if self.etag.is_some() && tag.is_some() && self.etag.as_ref() != tag {
+        let tag = response.headers().get(header::ETAG);
+        if !same_entity(
+            self.etag.as_ref().and_then(|v| v.to_str().ok()),
+            tag.and_then(|v| v.to_str().ok()),
+        ) {
             return Err("range");
         }
         if self.length == 0 {
-            self.etag = tag.cloned()
+            self.etag = tag.filter(|v| v.as_bytes().starts_with(b"\"")).cloned()
         }
         self.length = total;
         let size = (end.min(total - 1) - start + 1) as usize;
@@ -146,6 +131,8 @@ struct Playlist {
     urls: Vec<Url>,
     client: Client,
     store: Mutex<Store>,
+    // Serialize a miss only with readers of the same segment.
+    pending: Vec<Mutex<()>>,
 }
 
 fn rewrite(text: &str, origin: &Url) -> Result<(Vec<u8>, Vec<Url>)> {
@@ -198,8 +185,9 @@ impl Playlist {
             .ok_or("url")?;
         let url = self.urls.get(index).ok_or("url")?;
         let key = index as u64;
-        let mut store = self.store.lock().await;
-        let bytes = match store.read(key) {
+        let _fetch = self.pending[index].lock().await;
+        let cached = self.store.lock().await.read(key);
+        let bytes = match cached {
             Some(bytes) => bytes,
             None => {
                 let bytes = read(
@@ -207,7 +195,7 @@ impl Playlist {
                     24 << 20,
                 )
                 .await?;
-                store.write(key, &bytes);
+                self.store.lock().await.write(key, &bytes);
                 bytes
             }
         };
@@ -237,6 +225,7 @@ impl Stream {
                 rewrite(std::str::from_utf8(&text).map_err(|_| "playlist")?, &base)?;
             Ok(Self::Playlist(Playlist {
                 manifest,
+                pending: urls.iter().map(|_| Mutex::new(())).collect(),
                 urls,
                 client,
                 store: Mutex::new(store),
@@ -445,6 +434,7 @@ mod tests {
             .unwrap();
         let stream = Stream::Playlist(Playlist {
             manifest,
+            pending: urls.iter().map(|_| Mutex::new(())).collect(),
             urls,
             client: offline,
             store: Mutex::new(store),

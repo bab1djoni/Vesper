@@ -1,7 +1,13 @@
 import Foundation
 
 @main struct DownloadCheck {
-    static func main() async throws {
+    @MainActor static func main() async throws {
+        let job=Job("Test",key:"test")
+        job.update(1,2)
+        job.finalizing()
+        job.update(2,2)
+        precondition(job.state=="Сохранение файла…" && job.bytes==1)
+        print("PASS late progress during finalization")
         let limit:Int64 = 64 << 30
         let torrent = URL(string:"http://127.0.0.1:12345/video.mkv")!
         let direct = URL(string:"https://example.org/video.mp4")!

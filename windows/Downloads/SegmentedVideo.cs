@@ -8,14 +8,14 @@ namespace Vesper;
 internal static partial class SegmentedVideo
 {
     internal const int MaxPlaylistBytes = 1024 * 1024;
-    internal const long MaxTotalMediaBytes = 16L * 1024 * 1024 * 1024;
+    internal static readonly long MaxTotalMediaBytes = PlaybackCore.Call(new { op = "downloads.limits" }).GetProperty("hls").GetInt64();
     internal const long MaxSegmentBytes = 512L * 1024 * 1024;
     internal const int MaxFragmentBytes = 128 * 1024 * 1024;
     internal const int MaxMapBytes = 32 * 1024 * 1024;
     private const int MediaTimeoutSeconds = 120;
 
     internal static async Task SaveAsync(Uri source, string tempPath, IProgress<long>? bytes, CancellationToken ct,
-        int preferredHeight = 0)
+        int preferredHeight = 0, Action? finalizing = null)
     {
         ct.ThrowIfCancellationRequested();
         if (source == null) throw new ArgumentNullException(nameof(source));
@@ -34,31 +34,20 @@ internal static partial class SegmentedVideo
             transport = new SegmentedTransport();
             await transport.ValidateDestinationAsync(source, ct).ConfigureAwait(false);
             SegmentedText rootText = await transport.GetTextAsync(source, MaxPlaylistBytes, ct).ConfigureAwait(false);
-            SegmentedHlsPlaylist root = SegmentedHlsParser.Parse(rootText.Text, rootText.FinalUri);
+            SegmentedHlsPlaylist root = SegmentedHlsParser.Parse(rootText.Text, rootText.FinalUri, preferredHeight);
             SegmentedHlsMedia media;
             if (root.IsMaster)
             {
-                var variants = root.Master!.Variants;
-                var selection = PlaybackCore.Call(new
-                {
-                    op = "downloads.variants", height = preferredHeight,
-                    variants = variants.Select(v => new
-                    {
-                        width = v.Width, height = v.Height, bandwidth = v.Bandwidth,
-                        compatible = v.Muxed && v.CodecsCompatible
-                    })
-                });
-                var candidates = selection.GetProperty("order").EnumerateArray()
-                    .Select(index => variants[index.GetInt32()]).ToList();
+                var candidates = root.Master!;
                 if (candidates.Count == 0)
                     throw new SegmentedUnsupportedException(preferredHeight > 0
                         ? "Requested HLS quality is not available" : "No compatible muxed HLS variant");
                 SegmentedHlsMedia? chosen = null;
                 SegmentedUnsupportedException? lastUnsupported = null;
-                foreach (SegmentedHlsVariant variant in candidates)
+                foreach (Uri variant in candidates)
                 {
                     ct.ThrowIfCancellationRequested();
-                    SegmentedText variantText = await transport.GetTextAsync(variant.Url, MaxPlaylistBytes, ct)
+                    SegmentedText variantText = await transport.GetTextAsync(variant, MaxPlaylistBytes, ct)
                         .ConfigureAwait(false);
                     try
                     {
@@ -121,6 +110,8 @@ internal static partial class SegmentedVideo
                     }
                     await output.FlushAsync(ct).ConfigureAwait(false);
                 }
+                ct.ThrowIfCancellationRequested();
+                finalizing?.Invoke();
                 SegmentedMp4Inspector.ValidateFile(fullTemp, requireFragmented: true);
             }
             else
@@ -150,6 +141,8 @@ internal static partial class SegmentedVideo
                     await ts.FlushAsync(ct).ConfigureAwait(false);
                 }
                 validator.EndStream();
+                ct.ThrowIfCancellationRequested();
+                finalizing?.Invoke();
                 await SegmentedRemuxer.RemuxTsToMp4Async(inputTs, outputMp4, ct).ConfigureAwait(false);
                 SegmentedMp4Inspector.ValidateFile(outputMp4, requireFragmented: false);
 

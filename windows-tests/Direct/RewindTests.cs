@@ -11,6 +11,7 @@ internal static class RewindTests
         internal int Calls;
         internal bool Offline;
         internal bool NoRange;
+        internal string? Tag;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -28,7 +29,9 @@ internal static class RewindTests
             int last = Math.Min((int)range.To!.Value, Movie.Length - 1);
             var content = new ByteArrayContent(Movie, first, last - first + 1);
             content.Headers.ContentRange = new ContentRangeHeaderValue(first, last, Movie.Length);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content });
+            var reply = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
+            if (Tag != null) reply.Headers.ETag = new EntityTagHeaderValue(Tag);
+            return Task.FromResult(reply);
         }
     }
 
@@ -54,12 +57,28 @@ internal static class RewindTests
         origin.Offline = true;
         byte[] rewind = await Read(200000, 320000);
         check(rewind.SequenceEqual(origin.Movie[200000..520000]) && origin.Calls == calls, "rewind MP4 without network");
+        var changing = new Origin { Tag = "\"v1\"" };
+        await using var unstable = await RewindSession.TryOpenAsync(file, default, changing);
+        changing.Tag = "\"v2\"";
+        using (var request = new HttpRequestMessage(HttpMethod.Get, unstable!.Url))
+        {
+            request.Headers.Range = new RangeHeaderValue(300000, 300100);
+            try
+            {
+                using var response = await client.SendAsync(request);
+                response.EnsureSuccessStatusCode();
+            }
+            catch (HttpRequestException) { }
+            check(unstable.ReadFailed, "rewind rejects changed ETag");
+        }
         var hls = new Origin();
         new Random(222).NextBytes(hls.Movie);
         await using var vod = await RewindSession.TryOpenAsync(PlayerMedia.Resolve("https://media.example.org/v.m3u8"), default, hls);
         string manifest = await client.GetStringAsync(vod!.Url);
         var segment = new Uri(new Uri(vod.Url), manifest.Split('\n').Single(s => s.EndsWith(".ts")));
-        byte[] first = await client.GetByteArrayAsync(segment);
+        var pair = await Task.WhenAll(client.GetByteArrayAsync(segment), client.GetByteArrayAsync(segment));
+        byte[] first = pair[0];
+        check(pair[1].SequenceEqual(first) && hls.Calls == 2, "concurrent rewind requests share one segment fetch");
         hls.Offline = true;
         byte[] second = await client.GetByteArrayAsync(segment);
         check(first.SequenceEqual(hls.Movie) && second.SequenceEqual(first) && hls.Calls == 2, "rewind HLS segment without network");

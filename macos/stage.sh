@@ -7,12 +7,11 @@ w="${VESPER_BUILD:-$PWD/.work}"
 case "$1" in
   providers)
     out="$w/Providers"
-    mkdir -p "$out"/{Anime,Catalog,Direct,Downloads}
+    mkdir -p "$out"/{Anime,Catalog}
     cp ../windows/Models.cs Providers/{Program.cs,Vesper.csproj} "$out/"
-    for dir in Anime Catalog Direct; do
+    for dir in Anime Catalog; do
       cp "../windows/$dir/"*.cs "$out/$dir/"
     done
-    cp ../windows/Downloads/{DownloadHttp,DownloadSources,SegmentedConfig,SegmentedHls,SegmentedNet}.cs "$out/Downloads/"
     cp Providers/Catalog/*.cs "$out/Catalog/"
     ;;
   *) exit 2 ;;
