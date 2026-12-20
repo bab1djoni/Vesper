@@ -161,13 +161,13 @@ internal static class LiveGalleryChecks
             Film film = new(
                 "anime-lib-9827",
                 "Тетрадь дружбы Нацумэ 7", "Natsume Yuujinchou Shichi", 2024, true, true,
-                "https://aniliberty.top/storage/releases/posters/9827/WERGSytmErjvzwrkago9ZI8lzN2b2oFb.jpg",
-                "https://aniliberty.top/storage/releases/episodes/previews/9827/12/EaVYzwgdzbxrfdrV.jpg",
+                "https://api.anilibria.app/storage/releases/posters/9827/WERGSytmErjvzwrkago9ZI8lzN2b2oFb.jpg",
+                "https://api.anilibria.app/storage/releases/episodes/previews/9827/12/EaVYzwgdzbxrfdrV.jpg",
                 "", 8.0, 12, 7, 0, 9827);
             IReadOnlyList<string> urls = await GalleryService.LoadAsync(film, CancellationToken.None);
             Console.WriteLine("  AniLiberty previews=" + urls.Count);
             Assert(urls.Count is >= 6 and <= 12, "AniLiberty count " + urls.Count);
-            Assert(urls.All(url => url.StartsWith("https://aniliberty.top/storage/releases/episodes/previews/9827/", StringComparison.Ordinal)),
+            Assert(urls.All(url => url.StartsWith("https://api.anilibria.app/storage/releases/episodes/previews/9827/", StringComparison.Ordinal)),
                 "AniLiberty preview host: " + string.Join(",", urls));
             Assert(!urls.Contains(film.Backdrop), "AniLiberty backdrop preview repeated");
             await VerifyImagesAsync(urls, "AniLiberty").ConfigureAwait(false);

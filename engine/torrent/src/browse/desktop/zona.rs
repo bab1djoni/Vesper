@@ -2,6 +2,7 @@ use super::*;
 use pages::{card, Page};
 use regex::Regex;
 use std::sync::LazyLock;
+use tokio::time::{timeout_at, Instant};
 fn valid_path(path: &str, series: bool) -> bool {
     static PATH: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^/(?:movies|tvseries)/[a-z0-9][a-z0-9-]{0,110}$").unwrap());
@@ -102,17 +103,19 @@ pub async fn listing(
     page: i64,
     f: &Value,
     query: Option<(&str, i64)>,
+    deadline: Instant,
 ) -> Result<Page, ()> {
     let (url, year) = match query {
         Some((title, year)) => (endpoints::zona(false, title, "", 1), year),
         None => (section_url(s, series, page, f).await, 0),
     };
-    let html = s.get(&url, Listing).await?;
+    let Ok(html) = s.get(&url, Listing).await else {
+        return mobile::listing(s, series, page, query, deadline).await;
+    };
     let rows = dispatch(&json!({"op":"zona.list","html":&*html,"page":page,"year":year}))?;
+    let jobs = array(&rows["cards"]).iter().map(|row| detail(s, row));
     let mut result = Page::good(vec![], query.is_none() && rows["hasMore"] == true);
-    let mut pending =
-        stream::iter(array(&rows["cards"]).iter().map(|row| detail(s, row))).buffered(12);
-    while let Some(answer) = pending.next().await {
+    for answer in completed(jobs, deadline).await {
         match answer {
             Err(_) => result.ok = false,
             Ok(row)
@@ -126,7 +129,45 @@ pub async fn listing(
     }
     Ok(result)
 }
-async fn feed(s: &Session, name: &str, series: Option<bool>) -> Result<Vec<Value>, ()> {
+// A slow first card must not block later cards. Keep source order even
+// when the page deadline expires with requests still in flight.
+async fn completed<F: std::future::Future<Output = Result<Value, ()>>>(
+    jobs: impl Iterator<Item = F>,
+    deadline: Instant,
+) -> Vec<Result<Value, ()>> {
+    let mut pending = stream::iter(
+        jobs.enumerate()
+            .map(|(index, job)| async move { (index, job.await) }),
+    )
+    .buffer_unordered(12);
+    let mut done = Vec::new();
+    loop {
+        match timeout_at(deadline, pending.next()).await {
+            Ok(Some(pair)) => done.push(pair),
+            Ok(None) => break,
+            Err(_) => {
+                done.push((usize::MAX, Err(())));
+                break;
+            }
+        }
+    }
+    done.sort_unstable_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, value)| value).collect()
+}
+
+#[tokio::test]
+async fn deadline_keeps_later_cards_and_reports_partial_page() {
+    let jobs = (0..3).map(|i| async move {
+        if i == 0 {
+            std::future::pending::<()>().await
+        }
+        Ok(json!(i))
+    });
+    let items = completed(jobs, Instant::now() + Duration::from_millis(20)).await;
+    assert_eq!(items, vec![Ok(json!(1)), Ok(json!(2)), Err(())]);
+}
+
+pub(super) async fn feed(s: &Session, name: &str, series: Option<bool>) -> Result<Vec<Value>, ()> {
     let raw = s.get(&endpoints::feed(name), Feed).await?;
     let body = crate::release_feed::reply(raw.as_bytes().to_vec(), series).map_err(|_| ())?;
     let mut rows: Vec<Value> = serde_json::from_slice(&body).map_err(|_| ())?;

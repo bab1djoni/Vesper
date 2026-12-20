@@ -127,10 +127,9 @@ struct Mark: Codable, Identifiable {
         let reply = PlaybackCore.call("library.history", ["rows":history.map(\.row), "watching":true])
         watching = (reply["indices"] as? [Int] ?? []).map { history[$0] }
     }
-    private func storage(_ op:String, content:String? = nil) throws -> [String:Any] {
-        var request:[String:Any] = ["name":"library","directory":directory.path]
-        request["content"] = content
-        let result=PlaybackCore.call("storage."+op,request)
+    private func storage(_ op:String, content:Data? = nil) throws -> [String:Any] {
+        let request:[String:Any] = ["name":"library","directory":directory.path]
+        let result=PlaybackCore.call("storage."+op,request,content:content)
         guard result["error"] == nil else {throw CocoaError(.fileReadUnknown)}
         return result
     }
@@ -197,7 +196,7 @@ struct Mark: Codable, Identifiable {
     private func save() {
         guard readable else { return }
         do {
-            let content=String(decoding:try JSONEncoder().encode(store),as:UTF8.self)
+            let content=try JSONEncoder().encode(store)
             guard try storage("save",content:content)["saved"] as? Bool == true else {throw CocoaError(.fileWriteUnknown)}
         } catch { issue = "Не удалось сохранить медиатеку. Проверьте права на папку данных." }
     }

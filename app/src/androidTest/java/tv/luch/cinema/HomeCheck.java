@@ -160,7 +160,7 @@ final class HomeCheck {
         CoverCache cache=new CoverCache(app);
         ByteArrayOutputStream png=new ByteArrayOutputStream();
         Bitmap.createBitmap(160,90,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,png);
-        cache.save(cache.entry(image),png.toByteArray());
+        cache.entry(image).save(png.toByteArray());
         Film old=new Film("{'id':'tt000000000001','name':'Saved title'}");
         Film next=new Film("{'id':'next','name':'B','year':2099}");
         test.runOnMainSync(()->{
@@ -207,7 +207,7 @@ final class HomeCheck {
             }
             if(!ok[0]||!ok[1]||!ok[2])throw new AssertionError("Home pictures "+java.util.Arrays.toString(ok));
             String poster="https://image.tmdb.org/t/p/w342/local-test.jpg";
-            cache.save(cache.entry(poster),png.toByteArray());
+            cache.entry(poster).save(png.toByteArray());
             Film portrait=new Film("{'id':'"+CatalogContract.FEED+"-movie-9','name':'Local poster','year':2026,'poster':'"+poster+"'}");
             test.runOnMainSync(()->{
                 app.pages.put(CinemaWeb.BASE+"/search/Local%20poster",Collections.emptyList());

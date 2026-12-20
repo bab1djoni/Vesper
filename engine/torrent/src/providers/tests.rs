@@ -268,7 +268,7 @@ async fn mobile_refuses_ambiguous_search_and_unlisted_episode() {
 #[tokio::test]
 async fn anime_partial_result_reuses_release_and_rejects_blocked_episodes() {
     let http = Http::mock(|url, _| {
-        assert!(!url.contains("aniliberty.top"));
+        assert!(!url.starts_with(crate::endpoints::LIB));
         Err(Error::Network)
     });
     let film = json!({"id":"anime-42","anime":true,"title":"Тест","season":1,"series":true,

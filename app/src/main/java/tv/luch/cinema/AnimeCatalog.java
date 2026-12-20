@@ -9,7 +9,7 @@ import org.json.*;
 /** One Shikimori entry is one film or season. Video links never enter a Film. */
 final class AnimeCatalog {
     static final String SHIKI="https://shikimori.io";
-    static final String LIB="https://aniliberty.top";
+    static final String LIB="https://api.anilibria.app";
     static final String[] SERIES={"Популярное","Сейчас выходят","Новинки","Новые серии"};
     static final String[] MOVIES={"Популярное","Новинки"};
     private final Luch app;
@@ -18,7 +18,8 @@ final class AnimeCatalog {
     private final CatalogCache<List<Film>> pages=new CatalogCache<>("anime",CatalogPlan.limit("pageLimit"));
     private final CatalogCache<Film> details=new CatalogCache<>("Detail",CatalogPlan.limit("detailsLimit"));
     private final Luch.Requests<Film> looking=new Luch.Requests<>();
-    private long nextRequest,tryPrimaryAfter;
+    private long nextRequest;
+    private volatile long tryPrimaryAfter;
     private final RussianReleases russian=new RussianReleases();
     final AniLiberty online;
     final VideoProviders videos;
@@ -81,40 +82,58 @@ final class AnimeCatalog {
         nextRequest=android.os.SystemClock.elapsedRealtime()+CatalogPlan.limit("spacingMs");
         return new String(Luch.get(url,3*1024*1024),StandardCharsets.UTF_8);
     }
-    private List<Film> load(CatalogPlan plan,Luch.Answer<List<Film>> preview)throws Exception{
-        if(plan.latest)return VideoSearch.latest(read(plan.primary));
-        if(android.os.SystemClock.elapsedRealtime()>=tryPrimaryAfter){
-            List<Film> primary=null;
-            try{primary=parse(read(plan.primary),false,plan.year);}
-            catch(IOException|JSONException e){
-                tryPrimaryAfter=android.os.SystemClock.elapsedRealtime()+CatalogPlan.limit("retryMs");
+    private static final class Page {
+        final String key;
+        final List<Film> rows;
+        Page(String key,List<Film> rows){this.key=key;this.rows=rows;}
+    }
+    private JSONObject route(CatalogPlan plan,boolean failed){
+        return plan.route(android.os.SystemClock.elapsedRealtime(),tryPrimaryAfter,failed);
+    }
+    private Page load(CatalogPlan plan,Luch.Answer<List<Film>> preview)throws Exception{
+        // Another queued page may have failed since the UI checked the cache.
+        JSONObject choice=route(plan,false);
+        String url=choice.getString("url");
+        if("latest".equals(choice.getString("source")))return new Page(url,VideoSearch.latest(read(url)));
+        List<Film> candidates=null;
+        if("primary".equals(choice.getString("source"))){
+            try{candidates=parse(read(url),false,plan.year);}
+            catch(IOException|JSONException failure){
+                choice=route(plan,true);
+                tryPrimaryAfter=choice.getLong("retryAt");
+                url=choice.getString("url");
             }
-            if(primary!=null)return russian.filter(primary,preview);
         }
-        return russian.filter(AnimeBackup.parse(read(plan.backup),plan.exact,plan.type),preview);
+        if(candidates==null)candidates=AnimeBackup.parse(read(url),plan.exact,plan.type);
+        return new Page(url,russian.filter(candidates,preview));
     }
     void list(boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
         CatalogPlan plan=CatalogPlan.anime(tv,mode,index,term,archiveYear);
         if(plan.primary.isEmpty()){app.ui.post(()->done.accept(null));return;}
-        cached(plan.primary,()->load(plan,rows->app.ui.post(()->preview.accept(rows))),done);
+        cached(plan.primary,route(plan,false).optString("url"),
+            ()->load(plan,rows->app.ui.post(()->preview.accept(rows))),done);
     }
     void videoSearch(CatalogCore.Query term,Luch.Answer<List<Film>> done){
-        cached("video:"+term.title+"|"+term.year,()->VideoSearch.search(term),done);
+        String key="video:"+term.title+"|"+term.year;
+        cached(key,key,()->new Page(key,VideoSearch.search(term)),done);
     }
-    private void cached(String url,Callable<List<Film>> load,Luch.Answer<List<Film>> done){
-        List<Film> hit=pages.get(url);
+    private void cached(String request,String key,Callable<Page> load,Luch.Answer<List<Film>> done){
+        List<Film> hit=pages.get(key);
         if(hit!=null){
             app.ui.post(()->done.accept(hit));return;
         }
-        if(!pending.first(url,done))return;
+        if(!pending.first(request,done))return;
         worker.execute(()->{
             try{
-                List<Film> rows=load.call();
+                Page page=load.call();
                 app.ui.post(()->{
-                    pages.put(url,rows);
-                    pending.finish(url,rows);
+                    pages.put(page.key,page.rows);
+                    pending.finish(request,page.rows);
                 });
-            }catch(Exception e){app.ui.post(()->pending.finish(url,pages.offline(url)));}
+            }catch(Exception e){app.ui.post(()->{
+                List<Film> stale=pages.offline(key);
+                pending.finish(request,stale!=null?stale:pages.offline(request));
+            });}
         });
     }
     void detail(Film f,Luch.Answer<Film> done){

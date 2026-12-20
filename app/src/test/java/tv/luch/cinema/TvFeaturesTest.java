@@ -7,6 +7,19 @@ import static org.junit.Assert.*;
 import static tv.luch.cinema.DirectVideo.*;
 
 public class TvFeaturesTest {
+    @Test public void backupDoesNotDelayPrimaryRecoveryOrReplaceLatest()throws Exception{
+        CatalogPlan page=CatalogPlan.anime(true,0,0,null,0,2026);
+        JSONObject failure=page.route(123,0,true);
+        long retry=failure.getLong("retryAt");
+        assertEquals(600123,retry);
+        assertEquals(page.backup,failure.getString("url"));
+        assertEquals(page.backup,page.route(retry-1,retry,false).getString("url"));
+        assertEquals(page.primary,page.route(retry,retry,false).getString("url"));
+        assertNotEquals(page.primary,page.backup);
+        CatalogPlan latest=CatalogPlan.anime(true,3,0,null,0,2026);
+        assertEquals("latest",latest.route(124,retry,false).getString("source"));
+    }
+
     private static StreamTarget target(String title,boolean series,int season,int episode)throws Exception{
         Film film=new Film(new JSONObject().put("id","anime-9").put("name",title).put("year",2026)
             .put("type",series?"series":"movie").put("season",season));
@@ -86,7 +99,7 @@ public class TvFeaturesTest {
         org.json.JSONObject request=new org.json.JSONObject().put("provider","aniliberty").put("id",7).put("body",body);
         JSONArray images=CatalogCore.call("anime.gallery",request).getJSONArray("images");
         assertEquals(1,images.length());
-        assertEquals("https://aniliberty.top"+path,images.getString(0));
+        assertEquals("https://api.anilibria.app"+path,images.getString(0));
         assertEquals(0,CatalogCore.call("anime.gallery",request.put("id",9)).getJSONArray("images").length());
     }
     @Test public void downPreservesColumnOrSelectsLastTile(){

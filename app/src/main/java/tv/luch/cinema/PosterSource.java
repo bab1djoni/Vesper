@@ -25,8 +25,11 @@ final class PosterSource {
     // Work on an existing picture thread. An unreachable CDN shouldn't hold
     // every new row of posters in the connection queue.
     <T> T fetch(String uri,long now,Fetch<T> fetch)throws IOException{
-        String other=backup(uri);
-        if(other.isEmpty())return fetch.get(uri);
+        org.json.JSONObject resolved=PlaybackCore.call("poster.resolve","url",uri);
+        if(resolved.isNull("url"))return null;
+        String target=resolved.optString("url");
+        String other=backup(target);
+        if(other.isEmpty())return fetch.get(target);
         long millis=TimeUnit.NANOSECONDS.toMillis(now);
         if(!PlaybackCore.call("request.get","scope",scope,"key","tmdb","now",millis).has("ticket")){
             try{

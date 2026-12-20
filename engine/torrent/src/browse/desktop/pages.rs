@@ -169,6 +169,14 @@ pub async fn load(
     let year = num(&parsed["year"]);
     let f = &filter;
     let mut jobs: Vec<(&str, LocalBoxFuture<'_, Result<Page, ()>>)> = Vec::new();
+    let deadline = Instant::now()
+        + Duration::from_secs(if matches!(section, "home" | "anime") {
+            18
+        } else {
+            15
+        });
+    // Leave time to return completed cards before the outer job is cancelled.
+    let listing_deadline = deadline - Duration::from_millis(250);
     let first = page == 1;
     let skip = || async { Ok(Page::empty()) }.boxed_local();
     match section {
@@ -176,7 +184,7 @@ pub async fn load(
             let series = section == "series";
             jobs.push((
                 "zona",
-                zona::listing(s, series, page, f, None).boxed_local(),
+                zona::listing(s, series, page, f, None, listing_deadline).boxed_local(),
             ));
             jobs.push((
                 "feed",
@@ -190,11 +198,11 @@ pub async fn load(
         "home" => {
             jobs.push((
                 "movies",
-                zona::listing(s, false, page, f, None).boxed_local(),
+                zona::listing(s, false, page, f, None, listing_deadline).boxed_local(),
             ));
             jobs.push((
                 "series",
-                zona::listing(s, true, page, f, None).boxed_local(),
+                zona::listing(s, true, page, f, None, listing_deadline).boxed_local(),
             ));
             jobs.push(("anime", anime::kind(s, true, page, f).boxed_local()));
             for (name, series) in [("feedMovies", false), ("feedSeries", true)] {
@@ -231,7 +239,15 @@ pub async fn load(
             jobs.push((
                 "zona",
                 if first {
-                    zona::listing(s, false, page, f, Some((title, zona_year))).boxed_local()
+                    zona::listing(
+                        s,
+                        false,
+                        page,
+                        f,
+                        Some((title, zona_year)),
+                        listing_deadline,
+                    )
+                    .boxed_local()
                 } else {
                     skip()
                 },
@@ -260,12 +276,6 @@ pub async fn load(
         }
         _ => return Err(()),
     }
-    let deadline = Instant::now()
-        + Duration::from_secs(if matches!(section, "home" | "anime") {
-            18
-        } else {
-            15
-        });
     let mut pending = stream::iter(jobs.into_iter().enumerate().map(
         |(index, (name, job))| async move {
             (
@@ -312,6 +322,7 @@ pub async fn load(
             .and_then(Result::ok)
             .unwrap_or_default();
             if !backup.items.is_empty() || !backup.ok {
+                s.stale();
                 *p = backup
             }
         }
@@ -330,6 +341,11 @@ pub async fn load(
         "filter":f,"sources":sources,"items":facts(&rows)}),
     )?;
     let items = select(&rows, &plan);
+    if plan["allOk"] != true && items.iter().any(|r| r["mobile"] == true) {
+        if let Some(hit) = s.cached(section, &scope, rules::STALE_PAGE) {
+            return Ok(hit);
+        }
+    }
     let result = json!({"items":items,"hasMore":plan["hasMore"],"allOk":plan["allOk"],"cacheable":s.cacheable()});
     if plan["allOk"] == true {
         s.save(section, &scope, &result)
