@@ -9,7 +9,7 @@ internal sealed class RewindStore : IDisposable
     private FileStream? file;
     private long cursor;
 
-    internal RewindStore(int limit = 256 << 20)
+    internal RewindStore(int limit = int.MaxValue)
     {
         try
         {
@@ -25,6 +25,7 @@ internal sealed class RewindStore : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
     }
 
+    internal int Capacity => capacity;
     internal bool Available => file != null;
 
     internal int ReadSlice(long key, int offset, Span<byte> destination)

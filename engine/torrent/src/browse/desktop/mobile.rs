@@ -165,6 +165,95 @@ pub(super) async fn listing(
     Ok(result)
 }
 
+// Preserve the TV HTML contract on success. Probe a failed web origin again
+// after a short cooldown; never cache the fallback as a healthy web page.
+pub(super) async fn tv_listing(s: &Session, v: &Value) -> Result<Value, ()> {
+    let series = v["series"] == true;
+    let page = num(&v["page"]);
+    let query = text(&v["query"]);
+    let rules = text(&v["rules"]);
+    if !(1..=2000).contains(&page)
+        || query.len() > 1024
+        || rules.len() > 2048
+        || (!rules.is_empty()
+            && (!rules.starts_with("/filter/")
+                || rules.contains(['?', '#', '\\'])
+                || rules.contains("..")))
+    {
+        return Err(());
+    }
+    let url = endpoints::zona(series, query, rules, page);
+    let web = async {
+        let html = s.get(&url, Listing).await?;
+        let rows = dispatch(&json!({"op":"zona.list","profile":"tv","html":&*html,"page":page}))?;
+        if page == 1 && query.is_empty() && rules.is_empty() && array(&rows["cards"]).is_empty() {
+            return Err(());
+        }
+        Ok::<_, ()>(rows)
+    };
+    tokio::pin!(web);
+    let mut pending = false;
+    if v["cooldown"] != true {
+        match timeout(Duration::from_millis(1800), &mut web).await {
+            Ok(Ok(rows)) => return Ok(rows),
+            Err(_) => pending = true,
+            _ => {}
+        }
+    }
+    let backup = async {
+        let mut rows = if !query.is_empty() {
+            if page > 1 {
+                return Ok(
+                    json!({"mobile":true,"retryMs":90000,"cards":[],"genres":{},"countries":{}}),
+                );
+            }
+            let cards = s.json(&mobile_search(query)).await?;
+            cards["data"]
+                .as_array()
+                .filter(|a| a.len() <= 200)
+                .ok_or(())?
+                .iter()
+                .filter_map(film)
+                .collect()
+        } else {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let mut rows = listing(s, series, page, None, deadline).await?;
+            if rows.items.is_empty() {
+                let feed =
+                    zona::feed(s, if series { "tv_id" } else { "movies_id" }, Some(series)).await?;
+                rows.items = feed
+                    .into_iter()
+                    .skip((page as usize - 1) * 12)
+                    .take(12)
+                    .collect();
+                if rows.items.is_empty() && page == 1 {
+                    return Err(());
+                }
+            }
+            std::mem::take(&mut rows.items)
+        };
+        rows.truncate(40);
+        for row in &mut rows {
+            if let Some(t) = row["overview"].as_str() {
+                row["overview"] = json!(t.chars().take(500).collect::<String>());
+            }
+        }
+        Ok::<_, ()>(json!({"mobile":true,"retryMs":90000,"cards":rows,"genres":{},"countries":{}}))
+    };
+    tokio::pin!(backup);
+    if pending {
+        tokio::select! {
+            first=&mut web=>match first{Ok(rows)=>Ok(rows),Err(_)=>backup.await},
+            result=&mut backup=>match result{Ok(rows)=>Ok(rows),Err(_)=>web.await}
+        }
+    } else {
+        match backup.await {
+            Err(()) if v["cooldown"] == true => web.await,
+            result => result,
+        }
+    }
+}
+
 fn episode_numbers(row: &Value, season: i64) -> (BTreeSet<i64>, BTreeSet<i64>) {
     let episodes = &row["episodes"];
     let mut seasons = BTreeSet::new();

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using Resource = Vesper.PlaybackBridge.Resource;
 
 namespace Vesper;
@@ -12,6 +13,43 @@ internal sealed class RewindSession : IAsyncDisposable
     private readonly Uri source;
     private readonly SemaphoreSlim reading = new(1, 1);
     private PlaybackBridge? bridge;
+    private TorrentEngineProcess? engine;
+    private Task<(long At, long End)>? poll;
+    private long nextPoll;
+    private (long At, long End) coverage;
+
+    private static async Task<JsonElement> RequestAsync(TorrentEngineProcess worker, object command,
+        CancellationToken ct)
+    {
+        byte[] frame = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command) + "\n");
+        var line = await worker.SendAndReceiveLineAsync(frame, TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<JsonElement>(line);
+    }
+
+    // Only the UI timer reads this state. Keep at most one exchange in flight.
+    internal long BufferedThrough(long position, long duration)
+    {
+        if (engine is not { } worker || duration <= 0) return position;
+        if (poll is { IsCompletedSuccessfully: true }) coverage = poll.Result;
+        if ((poll == null || poll.IsCompleted) && Environment.TickCount64 >= nextPoll && !ReadFailed)
+        {
+            nextPoll = Environment.TickCount64 + 750;
+            poll = Task.Run(async () =>
+            {
+                try
+                {
+                    var reply = await RequestAsync(worker, new { position, duration }, CancellationToken.None);
+                    if (reply.TryGetProperty("end", out var value) && value.TryGetInt64(out long end))
+                        return (position, end);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException
+                    or OperationCanceledException) { }
+                ReadFailed = true;
+                return (position, position);
+            });
+        }
+        return position >= coverage.At && position <= coverage.End ? Math.Min(duration, coverage.End) : position;
+    }
     private long length;
     private long lastStart = -1;
     private byte[]? lastBlock;
@@ -36,6 +74,19 @@ internal sealed class RewindSession : IAsyncDisposable
         {
             if (session.store.Available)
             {
+                if (handler == null && File.Exists(TorrentEngineProcess.EnginePath))
+                {
+                    session.engine = TorrentEngineProcess.Start();
+                    var reply = await RequestAsync(session.engine,
+                        new { op = "rewind", origin = uri.AbsoluteUri, budget = session.store.Capacity }, ct)
+                        .ConfigureAwait(false);
+                    if (!reply.TryGetProperty("url", out var value) ||
+                        !Uri.TryCreate(value.GetString(), UriKind.Absolute, out var local) ||
+                        local.Scheme != "http" || local.Host != "127.0.0.1" || local.IsDefaultPort)
+                        throw new IOException("Недоступен локальный буфер");
+                    session.Url = local.AbsoluteUri;
+                    return session;
+                }
                 using var start = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 start.CancelAfter(TimeSpan.FromSeconds(5));
                 if (kind == OnlineDownloadKind.Hls)
@@ -51,7 +102,7 @@ internal sealed class RewindSession : IAsyncDisposable
             }
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException
-            or InvalidOperationException or ArgumentException or FormatException) { }
+            or InvalidOperationException or ArgumentException or FormatException or JsonException or System.ComponentModel.Win32Exception) { }
         await session.DisposeAsync().ConfigureAwait(false);
         return null;
     }
@@ -206,6 +257,8 @@ internal sealed class RewindSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        var worker = Interlocked.Exchange(ref engine, null);
+        if (worker != null) await worker.DisposeAsync().ConfigureAwait(false);
         if (bridge != null) await bridge.DisposeAsync().ConfigureAwait(false);
         http.Dispose();
         store.Dispose();

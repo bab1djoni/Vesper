@@ -26,7 +26,7 @@ public sealed record Film(
 /// <summary>Идентифицирует конкретный фильм или эпизод независимо от оформления карточки.</summary>
 internal sealed record VideoRequest(string FilmId, string Title, string Original, int Year, int Season, int Episode)
 {
-    internal const string UserAgent = "Vesper/2.5.1";
+    internal const string UserAgent = "Vesper/2.5.2";
     internal bool Series => Season > 0;
     internal int Minutes { get; init; }
     internal string Poster { get; init; } = "";
