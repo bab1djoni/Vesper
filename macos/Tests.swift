@@ -22,6 +22,10 @@ extension Catalog {
 
 @main struct Checks {
     static func main() async throws {
+        let stream=Stream(provider:"animego",voice:"JAM CLUB",key:"animego",height:1080,
+                          url:URL(string:"https://test.ya-low1.site/ab/Abc12345678/master.m3u8")!)
+        precondition(stream.origin=="Плеер сайта" && stream.studio=="JAM CLUB" && stream.quality=="Авто")
+        precondition(!Playback.browserVideo(stream.url))
         let cache=ReleaseDocument()
         actor Requests {
             var count=0

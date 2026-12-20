@@ -51,7 +51,10 @@ pub fn keys(
 ) -> Vec<String> {
     let mut keys = vec![format!("id:{}", id.trim())];
     let name = normalized(title);
-    if year > 0 && !name.is_empty() && (!anime || liberty > 0 || shiki > 0) {
+    if year > 0
+        && !name.is_empty()
+        && (!anime || liberty > 0 || shiki > 0 || id.starts_with("anime-go-"))
+    {
         keys.push(format!("title:{series}:{year}:{name}"));
     }
     if liberty > 0 {

@@ -24,7 +24,10 @@ public class AnimeRouteTest {
         assertNull(AnimeRoute.of("tsm2"));
     }
     @Test public void routesAreDistinctAndOnlyAnimeVostIsProgressive(){
-        assertEquals(6,AnimeRoute.values().length);
+        assertEquals(7,AnimeRoute.values().length);
+        assertSame(AnimeRoute.ANIMEGO,AnimeRoute.of("animego"));
+        assertEquals("Плеер сайта",AnimeRoute.ANIMEGO.menu);
+        assertFalse(AnimeRoute.ANIMEGO.progressive());
         for(AnimeRoute route:AnimeRoute.values()){
             assertFalse(route.title.isEmpty());assertFalse(route.menu.isEmpty());
             for(AnimeRoute other:AnimeRoute.values())

@@ -47,7 +47,7 @@ struct Overview:View {
     }
     var site:URL? {siteFilm?.player(season:season,episode:episode)}
     var studios:[String] {
-        let ids = film.multiple ? ["aniliberty","animevost","tsm","animedia","sameband","anidub"] : ["aniliberty","animevost","anidub"]
+        let ids = film.multiple ? ["animego","aniliberty","animevost","tsm","animedia","sameband","anidub"] : ["animego","aniliberty","animevost","anidub"]
         return ids.compactMap{Stream.names[$0]}
     }
     var sources:[Stream] {streams.filter{origin.isEmpty || $0.origin==origin}}

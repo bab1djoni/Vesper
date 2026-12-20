@@ -1113,6 +1113,8 @@
                                                 <StackPanel x:Name="ProviderSection" Visibility="Collapsed" Margin="0,0,0,14">
                                                     <TextBlock Text="Источник" Style="{StaticResource LabelStyle}" Margin="0,0,0,8" />
                                                     <WrapPanel x:Name="ProviderPanel">
+                                                        <RadioButton Content="Плеер сайта" Tag="animego" GroupName="Providers"
+                                                                     Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
                                                         <RadioButton x:Name="ProviderAniLiberty" Content="AniLiberty" Tag="aniliberty" GroupName="Providers"
                                                                      Style="{StaticResource ChoiceChipStyle}" Checked="Provider_Checked" />
                                                         <RadioButton x:Name="ProviderAnimeVost" Content="AnimeVost" Tag="animevost" GroupName="Providers"

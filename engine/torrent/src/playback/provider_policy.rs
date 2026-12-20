@@ -11,6 +11,7 @@ pub const DIRECT: &[(&str, u64)] = &[
 ];
 pub const ANIME: &[&str] = &[
     "aniliberty",
+    "animego",
     "animevost",
     "tsm",
     "animedia",
@@ -81,7 +82,7 @@ pub fn supports(name: &str, title: &str, year: i32, series: bool, tv: bool) -> b
 }
 pub fn anime(name: &str, series: bool, season: i32, declared: Option<i32>) -> bool {
     match name {
-        "animevost" => !declared.is_some_and(|s| s > 0 && season > 0 && s != season),
+        "animego" | "animevost" => !declared.is_some_and(|s| s > 0 && season > 0 && s != season),
         "tsm" => {
             series && declared.is_none_or(|s| (0..=99).contains(&s) && (s <= 1 || s == season))
         }

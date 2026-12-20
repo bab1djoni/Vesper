@@ -45,13 +45,13 @@ internal static class AnimeWindowTest
             pending[provider].SetResult([new StreamOption(provider, $"https://example.org/{height}.m3u8", height, provider)]);
         int Height() => window.OnlineOptionsList.Items.OfType<OnlineOptionRow>().SingleOrDefault()?.Option.Height ?? 0;
 
-        bool AllSeriesButtons() => Visible("aniliberty", "animevost", "tsm", "animedia", "sameband", "anidub")
+        bool AllSeriesButtons() => Visible("animego", "aniliberty", "animevost", "tsm", "animedia", "sameband", "anidub")
             && chips.Values.All(c => c.IsEnabled);
 
         Invoke("OpenDetailForFilm", film, null);
         await Until(() => window.ProviderSection.IsVisible);
-        Check(pending.Count == 6 && requests == 6 && AllSeriesButtons(),
-            "all six buttons are visible and usable before any reply");
+        Check(pending.Count == chips.Count && requests == chips.Count && AllSeriesButtons(),
+            "all provider buttons are visible and usable before any reply");
         var watch = (Task)Invoke("EnsureOnlineLoadedAsync")!;
         pending["animevost"].SetResult([]);
         pending["animedia"].SetException(new IOException("unavailable"));
@@ -73,14 +73,14 @@ internal static class AnimeWindowTest
         var chosen = (Task)Invoke("EnsureOnlineLoadedAsync")!;
         Reply("aniliberty", 1080);
         await chosen.WaitAsync(TimeSpan.FromSeconds(4));
-        Check(Height() == 1080 && requests == 6, "switching reuses pending requests");
+        Check(Height() == 1080 && requests == chips.Count, "switching reuses pending requests");
         chips["tsm"].IsChecked = true;
-        Check(Height() == 720 && requests == 6, "switching to a ready provider is immediate");
+        Check(Height() == 720 && requests == chips.Count, "switching to a ready provider is immediate");
 
         var old = pending["anidub"];
         var oldToken = tokens["anidub"];
         Episode(2);
-        Check(oldToken.IsCancellationRequested && requests == 12 && AllSeriesButtons() && Height() == 0,
+        Check(oldToken.IsCancellationRequested && requests == 2 * chips.Count && AllSeriesButtons() && Height() == 0,
             "episode switch cancels older requests and clears the previous options");
         old.SetResult([new StreamOption("late", "https://example.org/stale.m3u8")]);
         Reply("aniliberty", 1080);
@@ -90,7 +90,7 @@ internal static class AnimeWindowTest
             "manual selection survives an episode change even when empty");
         pending.Clear();
         window.OnlineEmptyRetryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Check(pending.Count == 6 && AllSeriesButtons(), "retry does not hide any provider");
+        Check(pending.Count == chips.Count && AllSeriesButtons(), "retry does not hide any provider");
         foreach (var reply in pending.Values) reply.SetException(new IOException("offline"));
         await Until(() => window.OnlineErrorPanel.IsVisible);
         Check(AllSeriesButtons() && !window.OnlineEmptyPanel.IsVisible, "all buttons remain visible after network errors");
@@ -109,8 +109,8 @@ internal static class AnimeWindowTest
         pending.Clear();
         Invoke("OpenDetailForFilm", film with { Id = "movie-qa", Series = false, Episodes = 0 }, null);
         await Until(() => window.ProviderSection.IsVisible);
-        Check(pending.Keys.ToHashSet().SetEquals(["aniliberty", "animevost", "anidub"]) &&
-            Visible("aniliberty", "animevost", "anidub"), "movie providers appear immediately");
+        Check(pending.Keys.ToHashSet().SetEquals(["animego", "aniliberty", "animevost", "anidub"]) &&
+            Visible("animego", "aniliberty", "animevost", "anidub"), "movie providers appear immediately");
         chips["anidub"].IsChecked = true;
         Reply("aniliberty", 720);
         await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
@@ -118,6 +118,6 @@ internal static class AnimeWindowTest
             "a faster response cannot override a pending manual selection");
         Reply("anidub", 480);
         await Until(() => Height() == 480);
-        Check(Visible("aniliberty", "animevost", "anidub"), "other movie providers remain visible");
+        Check(Visible("animego", "aniliberty", "animevost", "anidub"), "other movie providers remain visible");
     }
 }

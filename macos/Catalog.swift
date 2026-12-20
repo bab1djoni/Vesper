@@ -133,7 +133,7 @@ enum Catalog {
                 url.port == nil && url.fragment == nil && url.absoluteString.count <= 400
         }
         let domains = ["zonapic.com","imgzona.video","aniliberty.top","shikimori.io",
-                       "smotret-anime.org","shikimori.one","rutube.ru","rutube.video"]
+                       "img.animego.me","smotret-anime.org","shikimori.one","rutube.ru","rutube.video"]
         return trusted(url.absoluteString, domains) != nil
     }
 

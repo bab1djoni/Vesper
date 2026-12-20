@@ -57,7 +57,7 @@ final class StreamMenu {
                     try{
                         found=route.resolve(a.app.anime,target);
                         List<String> sizes=new ArrayList<>();
-                        if(found!=null)for(Source item:found)sizes.add(item.height+"p");
+                        if(found!=null)for(Source item:found)sizes.add(route==AnimeRoute.ANIMEGO?item.label:item.height+"p");
                         message=sizes.isEmpty()?"Нет этого выпуска":Film.join(sizes,"  ·  ");
                     }catch(Exception e){message="Нет ответа · ОК для повтора";}
                     String detail=message;
@@ -297,9 +297,14 @@ final class StreamMenu {
                     int saved=a.app.prefs.getInt("animeHeight:"+target.key,a.app.prefs.getInt("animeQuality",a.app.quality()));
                     TextView first=null,selected=null;
                     for(Source item:options){
-                        TextView quality=p.item(item.label,item.height==saved?CHECK:PLAY,()->playAnime(target,item.height,route));
+                        boolean chosen=route==AnimeRoute.ANIMEGO
+                            ?item.voice.equals(a.app.prefs.getString("animeVoice:"+target.film.id,"")):item.height==saved;
+                        TextView quality=p.item(item.label,chosen?CHECK:PLAY,()->{
+                            if(route==AnimeRoute.ANIMEGO)a.app.prefs.edit().putString("animeVoice:"+target.film.id,item.voice).apply();
+                            playAnime(target,item.height,route);
+                        });
                         if(first==null)first=quality;
-                        if(item.height==saved)selected=quality;
+                        if(chosen)selected=quality;
                     }
                     a.focus(selected!=null?selected:first);
                 });
