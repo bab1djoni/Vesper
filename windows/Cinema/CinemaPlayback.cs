@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -13,8 +12,8 @@ namespace Vesper;
 
 internal static class CinemaPlayback
 {
-    private const string PlayerOrigin = "https://w1.zona.im";
-    private const int PrepareCacheLimit = 24;
+    internal static readonly string PlayerHost = new Uri(
+        PlaybackCore.Call(new { op = "provider.catalog" }).GetProperty("player").GetString()!).Host;
     private const int MaxPageBytes = 2 * 1024 * 1024;
 
     internal const string LegalUnavailableMessage =
@@ -25,10 +24,6 @@ internal static class CinemaPlayback
 
     internal const string PageTimeoutMessage = "Сервер онлайн-просмотра не ответил вовремя. Повторите попытку позже.";
     internal const string PageConnectionMessage = "Не удалось связаться с сервером онлайн-просмотра. Повторите попытку позже.";
-
-    private static readonly Regex ZonaIdPathRx = new(
-        @"\A/(movies|tvseries)/[a-z0-9][a-z0-9-]{0,110}\z",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex AllowedAddressRx = new(
         @"\A/movies/[a-z0-9][a-z0-9-]{0,110}\z|\A/tvseries/[a-z0-9][a-z0-9-]{0,110}/season-[1-9][0-9]{0,2}/episode-[1-9][0-9]{0,4}\z",
@@ -46,8 +41,7 @@ internal static class CinemaPlayback
         "\"is_trailer\":false",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private static readonly ConcurrentDictionary<string, CinemaPreparation> PrepareCache = new(StringComparer.Ordinal);
-    private static readonly object CacheGate = new();
+    private static readonly SharedRequests<CinemaPreparation> PrepareCache = new("cinema", _ => true);
     private static readonly HttpClient PageClient = CreateClient();
     private static readonly HttpClient MediaClient = CreateClient();
     private static int _prepareCacheHits;
@@ -86,8 +80,7 @@ internal static class CinemaPlayback
         int Episode,
         string KpId,
         long DurationMs,
-        string EpisodeTitle,
-        long ExpiresAt);
+        string EpisodeTitle);
 
     internal static async Task<bool> PrepareAsync(Film film, int season, int episode, CancellationToken ct)
     {
@@ -406,17 +399,18 @@ internal static class CinemaPlayback
             throw new InvalidOperationException("Выберите сезон и серию.");
 
         string key = CacheKey(film, safeSeason, safeEpisode);
-        long now = Environment.TickCount64;
-        if (PrepareCache.TryGetValue(key, out CinemaPreparation? cached))
+        if (PrepareCache.Cached(key) is { } cached)
         {
-            if (cached.ExpiresAt > now)
-            {
-                Interlocked.Increment(ref _prepareCacheHits);
-                return cached;
-            }
-            PrepareCache.TryRemove(key, out _);
+            Interlocked.Increment(ref _prepareCacheHits);
+            return cached;
         }
+        return await PrepareCache.ResolveAsync(key, ct, token =>
+            FetchPreparationAsync(film, key, safeSeason, safeEpisode, retryConnection, token)).ConfigureAwait(false);
+    }
 
+    private static async Task<CinemaPreparation> FetchPreparationAsync(Film film, string key, int safeSeason,
+        int safeEpisode, bool retryConnection, CancellationToken ct)
+    {
         string path = await ResolvePathAsync(film, ct).ConfigureAwait(false);
         if (path.Length == 0)
             throw new InvalidOperationException("Не удалось подтвердить страницу фильма. Повторите попытку позже.");
@@ -434,10 +428,7 @@ internal static class CinemaPlayback
         if (page.Status != 200)
             throw new InvalidOperationException("Не удалось открыть страницу фильма. Возможно, она недоступна.");
 
-        CinemaPreparation preparation = ParsePage(film, key, path, pagePath, address, safeSeason, safeEpisode, page.Body);
-        ct.ThrowIfCancellationRequested();
-        Remember(key, preparation);
-        return preparation;
+        return ParsePage(film, key, path, pagePath, address, safeSeason, safeEpisode, page.Body);
     }
 
     private static CinemaPreparation ParsePage(
@@ -493,37 +484,7 @@ internal static class CinemaPlayback
             episode,
             kp.Groups[1].Value,
             durationMs,
-            episodeTitle,
-            Environment.TickCount64 + (long)TimeSpan.FromMinutes(10).TotalMilliseconds);
-    }
-
-    private static void Remember(string key, CinemaPreparation preparation)
-    {
-        lock (CacheGate)
-        {
-            long now = Environment.TickCount64;
-            foreach (KeyValuePair<string, CinemaPreparation> pair in PrepareCache)
-            {
-                if (pair.Value.ExpiresAt <= now)
-                    PrepareCache.TryRemove(pair.Key, out _);
-            }
-            while (PrepareCache.Count >= PrepareCacheLimit && !PrepareCache.IsEmpty)
-            {
-                string? oldestKey = null;
-                long oldestExpiry = long.MaxValue;
-                foreach (KeyValuePair<string, CinemaPreparation> pair in PrepareCache)
-                {
-                    if (pair.Value.ExpiresAt < oldestExpiry)
-                    {
-                        oldestExpiry = pair.Value.ExpiresAt;
-                        oldestKey = pair.Key;
-                    }
-                }
-                if (oldestKey is null) break;
-                PrepareCache.TryRemove(oldestKey, out _);
-            }
-            PrepareCache[key] = preparation;
-        }
+            episodeTitle);
     }
 
     internal static void ResetPrepareCacheForTests()
@@ -567,11 +528,11 @@ internal static class CinemaPlayback
 
     private static string BuildAddress(string path, bool series, int season, int episode)
     {
-        string address = PlayerOrigin + path;
-        if (series)
-            address += "/season-" + season.ToString(CultureInfo.InvariantCulture) +
-                       "/episode-" + episode.ToString(CultureInfo.InvariantCulture);
-        return address;
+        return PlaybackCore.Call(new
+        {
+            op = "catalog.plan", kind = "player", path,
+            season = series ? season : 0, episode = series ? episode : 0
+        }).GetProperty("url").GetString() ?? string.Empty;
     }
 
     private static async Task<CinemaPageResponse> FetchPageAsync(string address, bool retryConnection, CancellationToken ct)
@@ -783,40 +744,11 @@ internal static class CinemaPlayback
 
     private static async Task<string> ResolvePathAsync(Film film, CancellationToken ct)
     {
-        string id = (film.Id ?? string.Empty).Trim();
-        if (id.StartsWith("zona/", StringComparison.Ordinal))
-        {
-            string path = "/" + id.Substring("zona/".Length);
-            if (!ZonaIdPathRx.IsMatch(path)) return string.Empty;
-            bool isSeries = path.StartsWith("/tvseries/", StringComparison.Ordinal);
-            return isSeries == film.Series ? path : string.Empty;
-        }
-
-        if (film.Year < 1900 || film.Year > 2100 || string.IsNullOrWhiteSpace(film.Title))
-            return string.Empty;
-        string normalized = CatalogText.Normalized(film.Title);
-        if (normalized.Length == 0) return string.Empty;
-
         try
         {
-            (List<ZonaCard> Cards, bool Ok) result = await ZonaCatalog
-                .SearchAsync(film.Title, film.Year, ct)
+            var result = await DesktopEngine.RunAsync(new { op = "path", transport = "client", film, byTitle = true }, ct)
                 .ConfigureAwait(false);
-            if (!result.Ok) return string.Empty;
-
-            string found = string.Empty;
-            foreach (ZonaCard card in result.Cards)
-            {
-                if (card.Series != film.Series || card.Year != film.Year) continue;
-                if (!string.Equals(CatalogText.Normalized(card.Title), normalized, StringComparison.Ordinal)) continue;
-                if (!ZonaIdPathRx.IsMatch(card.Path)) continue;
-                bool isSeries = card.Path.StartsWith("/tvseries/", StringComparison.Ordinal);
-                if (isSeries != film.Series) continue;
-                if (found.Length > 0 && !string.Equals(found, card.Path, StringComparison.Ordinal))
-                    return string.Empty;
-                found = card.Path;
-            }
-            return found;
+            return result.GetProperty("path").GetString() ?? string.Empty;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -832,7 +764,7 @@ internal static class CinemaPlayback
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out Uri? uri)) return false;
         return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-               && string.Equals(uri.Host, "w1.zona.im", StringComparison.OrdinalIgnoreCase)
+               && string.Equals(uri.Host, CinemaPlayback.PlayerHost, StringComparison.OrdinalIgnoreCase)
                && uri.IsDefaultPort
                && string.IsNullOrEmpty(uri.UserInfo)
                && string.IsNullOrEmpty(uri.Query)

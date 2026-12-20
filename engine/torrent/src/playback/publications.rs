@@ -62,7 +62,7 @@ pub(crate) struct Resolved<'a> {
     pub link: usize,
 }
 
-pub(crate) fn order(rows: &[Resolved<'_>], minutes: i32) -> Vec<usize> {
+pub(crate) fn order(rows: &[Resolved<'_>], minutes: i32, tv: bool) -> Vec<usize> {
     let mut order: Vec<_> = (0..rows.len()).collect();
     order.sort_by_key(|&i| {
         (
@@ -81,6 +81,7 @@ pub(crate) fn order(rows: &[Resolved<'_>], minutes: i32) -> Vec<usize> {
         let owner = match row.provider {
             "rutube" | "mosfilm" | "RUTUBE" | "Мосфильм" => "rutube",
             "ok" | "ОК" => "ok",
+            other if tv => other,
             _ => return true,
         };
         publications.insert((owner, row.key, row.height))
@@ -107,7 +108,7 @@ mod tests {
             row("ОК", 6000, 1080, 3),
             row("archive", 6000, 720, 2),
         ];
-        assert_eq!(order(&rows, 100), [1, 3, 2]);
+        assert_eq!(order(&rows, 100, false), [1, 3, 2]);
     }
 
     #[test]

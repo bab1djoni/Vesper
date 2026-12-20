@@ -15,6 +15,34 @@ final class PlaybackLibrary {
 
     PlaybackLibrary(Luch app){this.app=app;}
 
+    void write(String kind,String id,String item,long duration,JSONObject update,
+               String route,String release,String preference,String identity){
+        JSONObject plan=PlaybackCore.call("library.tv","kind",kind,"id",id,"item",item,
+            "stamp",System.currentTimeMillis(),"duration",duration,"update",update,
+            "route",route,"release",release,"preference",preference,"identity",identity);
+        if(!plan.has("local"))return;
+        if(!kind.equals("remote")&&!app.prefs.contains("last:"+id)&&app.byId.containsKey(id))
+            app.persist(app.byId.get(id));
+        apply(app.streamsHistory,plan.optJSONObject("remote"));
+        apply(app.prefs,plan.optJSONObject("local"));
+        app.libraryVersion++;
+    }
+
+    private static void apply(SharedPreferences store,JSONObject changes){
+        SharedPreferences.Editor editor=store.edit();
+        java.util.Iterator<String> keys=changes.keys();
+        while(keys.hasNext()){
+            String key=keys.next();
+            Object value=changes.opt(key);
+            if(changes.isNull(key))editor.remove(key);
+            else if(value instanceof String text)editor.putString(key,text);
+            else if(value instanceof Boolean flag)editor.putBoolean(key,flag);
+            else if(key.startsWith("track:"))editor.putInt(key,changes.optInt(key));
+            else editor.putLong(key,changes.optLong(key));
+        }
+        editor.apply();
+    }
+
     static JSONObject progress(long position,long duration,boolean ended,boolean site){
         return PlaybackCore.call("library.progress","kind",site?"site":"android",
             "position",position,"duration",duration,"ended",ended);

@@ -17,6 +17,8 @@ internal static class AniLibertyTests
         tests.Add(("AniLiberty: sends anime identifiers and maps engine qualities", ContractAsync));
         tests.Add(("AniLiberty: invalid input never starts the engine", GuardsAsync));
         tests.Add(("AniLiberty: caches by request and clears", CacheAsync));
+        tests.Add(("AniLiberty: owner cancellation keeps the waiting caller connected", ContinueAfterCancellationAsync));
+        tests.Add(("AniLiberty: coalesces requests and discards results cleared in flight", ConcurrentAsync));
         tests.Add(("AniLiberty: filters malformed and unsafe replies", InvalidRepliesAsync));
         tests.Add(("AniLiberty: propagates failures and cancellation without caching", FailuresAsync));
         tests.Add(("AniLiberty: allowlist accepts HTTPS HLS with query and rejects unsafe URLs", AllowlistAsync));
@@ -73,6 +75,45 @@ internal static class AniLibertyTests
         Check.Empty(await provider.ResolveAsync(series with { Shiki = 0 }, 1, default));
         Check.Empty(await provider.ResolveAsync(series with { Title = " \n " }, 1, default));
         Check.Empty(await provider.ResolveAsync(series with { Title = new string('a', 181) }, 1, default));
+    }
+
+    private static async Task ContinueAfterCancellationAsync()
+    {
+        int calls = 0;
+        var response = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        AniLibertyProvider provider = new((_, ct) =>
+            ++calls == 1 ? response.Task.WaitAsync(ct) : Task.FromResult(Streams));
+        Film film = Check.AnimeSeries("Магическая битва", "", 2020, shiki: 40748);
+        using var cancel = new CancellationTokenSource();
+        var first = provider.ResolveAsync(film, 1, cancel.Token);
+        var second = provider.ResolveAsync(film, 1, default);
+        Check.Equal(1, calls);
+        cancel.Cancel();
+        await Check.ThrowsAsync<OperationCanceledException>(() => first);
+        response.SetResult(Streams);
+        Check.Count(3, await second.WaitAsync(TimeSpan.FromSeconds(2)));
+        Check.Equal(1, calls);
+    }
+
+    private static async Task ConcurrentAsync()
+    {
+        int calls = 0;
+        var response = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        AniLibertyProvider provider = new((_, _) => ++calls == 1 ? response.Task : Task.FromResult("{\"streams\":[]}"));
+        Film film = Check.AnimeSeries("Магическая битва", "", 2020, shiki: 40748);
+        var first = provider.ResolveAsync(film, 1, default);
+        var second = provider.ResolveAsync(film, 1, default);
+        Check.Equal(1, calls);
+        using var cancel = new CancellationTokenSource();
+        var waiting = provider.ResolveAsync(film, 1, cancel.Token);
+        cancel.Cancel();
+        await Check.ThrowsAsync<OperationCanceledException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(2)));
+        provider.Clear();
+        response.SetResult(Streams);
+        Check.Count(3, await first);
+        Check.Count(3, await second);
+        Check.Count(0, await provider.ResolveAsync(film, 1, default));
+        Check.Equal(2, calls);
     }
 
     private static async Task CacheAsync()

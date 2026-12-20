@@ -6,12 +6,11 @@ import java.util.concurrent.TimeUnit;
 
 /** Only public TMDB poster identifiers may be sent to the image cache. */
 final class PosterSource {
-    private static final long RETRY_NANOS=TimeUnit.MINUTES.toNanos(10);
-    private volatile long failedAt;
+    private final long scope=PlaybackCore.call("request.open").optLong("scope");
     interface Fetch<T> {T get(String url)throws IOException;}
 
     static String backup(String uri){
-        return ReleaseIndex.poster(uri).isEmpty()?"":"https://wsrv.nl/?url="+uri+"&output=jpg";
+        return uri==null?"":PlaybackCore.call("poster.public","url",uri).optString("backup");
     }
 
     static boolean external(InetAddress[] addresses){
@@ -28,13 +27,16 @@ final class PosterSource {
     <T> T fetch(String uri,long now,Fetch<T> fetch)throws IOException{
         String other=backup(uri);
         if(other.isEmpty())return fetch.get(uri);
-        long failed=failedAt;
-        if(failed==0||now-failed>=RETRY_NANOS){
+        long millis=TimeUnit.NANOSECONDS.toMillis(now);
+        if(!PlaybackCore.call("request.get","scope",scope,"key","tmdb","now",millis).has("ticket")){
             try{
                 T result=fetch.get(uri);
-                if(result!=null){failedAt=0;return result;}
+                if(result!=null){
+                    PlaybackCore.call("request.clear","scope",scope);
+                    return result;
+                }
             }catch(UnknownHostException|ConnectException|SocketTimeoutException e){
-                failedAt=now;
+                PlaybackCore.call("request.put","scope",scope,"key","tmdb","kind","poster.cooldown","now",millis);
             }catch(IOException ignored){}
         }
         return fetch.get(other);

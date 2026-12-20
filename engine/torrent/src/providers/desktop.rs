@@ -1,19 +1,57 @@
-//! The macOS helper used to launch a process per provider and per publication.
-//! Use one deadline per provider and keep mobile hints optional.
-use super::{direct, http, ok, planning, Error, Http, Query, Stream};
-use std::{collections::HashMap, time::Duration};
+//! Common publication lookup, deadlines and fallback for desktop clients.
+use super::{direct, http, ok, planning, Error, Http, Query, Source, Stream};
+use std::{
+    collections::HashMap,
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+
+type Publications = HashMap<(Query, String), (Instant, Vec<Source>)>;
+static INDEX: LazyLock<Mutex<Publications>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// Only publication ids and metadata are retained. Always resolve signed links anew.
+pub(super) fn cached(q: &Query, p: &str) -> Option<Vec<Source>> {
+    let index = INDEX.lock().ok()?;
+    let (until, rows) = index.get(&(q.clone(), p.to_owned()))?;
+    (*until > Instant::now()).then(|| rows.clone())
+}
+pub(super) fn remember(q: &Query, p: &str, rows: Vec<Source>) {
+    if rows.is_empty() {
+        return;
+    }
+    let Ok(mut index) = INDEX.lock() else { return };
+    if index.len() >= 128 {
+        if let Some(key) = index
+            .iter()
+            .min_by_key(|(_, entry)| entry.0)
+            .map(|(key, _)| key.clone())
+        {
+            index.remove(&key);
+        }
+    }
+    index.insert(
+        (q.clone(), p.to_owned()),
+        (Instant::now() + Duration::from_secs(600), rows),
+    );
+}
+pub(super) fn forget(q: &Query, p: &str) {
+    if let Ok(mut index) = INDEX.lock() {
+        index.remove(&(q.clone(), p.to_owned()));
+    }
+}
 
 fn allowed(row: &Stream) -> bool {
-    if row.url.len() > 4096 || !http::https(&row.url) || !(1..=4320).contains(&row.height) {
+    if !crate::provider_url::allowed(&row.provider, &row.url, "")
+        || row.url.len() > 4096
+        || !http::https(&row.url)
+        || !(1..=4320).contains(&row.height)
+    {
         return false;
     }
     if row.provider == "ok" {
         return ok::is_file(&row.url);
     }
     let Ok(url) = url::Url::parse(&row.url) else {
-        return false;
-    };
-    let Some(host) = url.domain() else {
         return false;
     };
     let path = percent_encoding::percent_decode_str(url.path())
@@ -39,18 +77,9 @@ fn allowed(row: &Stream) -> bool {
         return false;
     }
     match row.provider.as_str() {
-        "rutube" | "mosfilm" => {
-            url.path().to_ascii_lowercase().ends_with(".m3u8")
-                && ["rutube.ru", "rtbcdn.ru"].iter().any(|base| {
-                    host == *base || host.strip_suffix(base).is_some_and(|s| s.ends_with('.'))
-                })
-        }
-        "archive" => host.ends_with(".archive.org") && path.ends_with(".mp4"),
-        "commons" => {
-            host == "upload.wikimedia.org"
-                && url.path().starts_with("/wikipedia/commons/")
-                && path.ends_with(".webm")
-        }
+        "rutube" | "mosfilm" => url.path().to_ascii_lowercase().ends_with(".m3u8"),
+        "archive" => path.ends_with(".mp4"),
+        "commons" => url.path().starts_with("/wikipedia/commons/") && path.ends_with(".webm"),
         _ => false,
     }
 }
@@ -86,37 +115,79 @@ fn merge(
             }
         })
         .collect();
-    Ok(planning::order(&choices, minutes)
+    Ok(planning::order(&choices, minutes, false)
         .into_iter()
         .map(|i| rows[i].clone())
         .collect())
 }
 
 pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error> {
-    let mut sources = vec![("rutube", 18), ("ok", 10)];
-    if !q.series() && q.year > 0 {
-        if q.year >= 1924 && q.title.chars().any(|c| matches!(c, 'А'..='я' | 'ё' | 'Ё')) {
-            sources.push(("mosfilm", 15));
-        }
-        sources.extend([("archive", 12), ("commons", 10)]);
-    }
-    if q.year > 0 {
-        sources.push(("mobile", 5));
-    }
-    let results =
-        futures_util::future::join_all(sources.into_iter().map(|(name, seconds)| async move {
-            let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
-                .await
-                .unwrap_or(Err(Error::Network));
-            (name, result)
-        }))
-        .await;
+    let sources = crate::provider_policy::DIRECT
+        .iter()
+        .copied()
+        .filter(|(name, _)| {
+            crate::provider_policy::supports(name, &q.title, q.year, q.series(), false)
+        });
+    let results = futures_util::future::join_all(sources.map(|(name, seconds)| async move {
+        let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
+            .await
+            .unwrap_or(Err(Error::Status(408)));
+        (name, result)
+    }))
+    .await;
     merge(results, if q.series() { 0 } else { q.minutes })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn cached_ids_do_not_cross_episodes_and_failed_extracts_try_the_next_key() {
+        let q = Query {
+            title: "serial".into(),
+            season: 1,
+            episode: 2,
+            ..Default::default()
+        };
+        let rows: Vec<_> = ["first", "second"]
+            .into_iter()
+            .map(|key| Source {
+                provider: "ok".into(),
+                key: key.into(),
+                ..Default::default()
+            })
+            .collect();
+        remember(&q, "ok", rows);
+        assert!(cached(&q, "rutube").is_none());
+        assert!(cached(
+            &Query {
+                episode: 3,
+                ..q.clone()
+            },
+            "ok"
+        )
+        .is_none());
+        let rows = cached(&q, "ok").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let result = super::super::resolve_publications(&q, "ok", &rows, |s| {
+            calls.set(calls.get() + 1);
+            std::future::ready(if s.key == "first" {
+                Err(Error::Network)
+            } else {
+                Ok(vec![Stream {
+                    key: s.key.clone(),
+                    ..Default::default()
+                }])
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(result[0].key, "second");
+        assert_eq!(result[0].publication.as_ref().unwrap().key, "second");
+        forget(&q, "ok");
+        assert!(cached(&q, "ok").is_none());
+    }
     #[test]
     fn optional_failures_and_signed_links() {
         let mut row = Stream::new(720, "https://cache.rtbcdn.ru/one.m3u8?t=a", "Дубляж");

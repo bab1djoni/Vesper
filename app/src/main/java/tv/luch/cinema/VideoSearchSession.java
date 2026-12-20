@@ -19,7 +19,7 @@ final class VideoSearchSession {
 
     VideoSearchSession(StreamTarget target){this.target=target;}
     boolean fresh(String key){
-        return !cancelled&&target.key.equals(key)&&System.nanoTime()-created<TimeUnit.MINUTES.toNanos(5);
+        return !cancelled&&target.key.equals(key)&&System.nanoTime()-created<TimeUnit.SECONDS.toNanos(DirectVideo.TTL);
     }
     void start(Luch app){
         saved=app.prefs.getString("directPick:"+target.key,app.prefs.getString("lastDirect",""));
@@ -40,8 +40,7 @@ final class VideoSearchSession {
         if(rows==null)failures++;
         else if(!rows.isEmpty()){
             found.addAll(rows);
-            options=merge(found);
-            Collections.sort(options,(a,b)->Integer.compare(runtimeRank(target,a.seconds),runtimeRank(target,b.seconds)));
+            options=merge(found,target);
         }
         if(changed!=null)changed.run();
     }

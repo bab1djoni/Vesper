@@ -73,7 +73,7 @@ try
     {
         System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(Environment.SystemDirectory, "d3d11.dll"));
         using var native = new LibVLC("--quiet", "--vout=dummy", "--aout=dummy");
-        var cases = new (IVideoProvider Provider, Film Film, OnlineDownloadKind Kind)[]
+        var cases = new (DirectProvider Provider, Film Film, OnlineDownloadKind Kind)[]
         {
             (DirectProvider.Mosfilm, Movie("Иван Васильевич меняет профессию", 1973), OnlineDownloadKind.Hls),
             (DirectProvider.Archive, Movie("Генерал", 1926) with { Original = "The General" }, OnlineDownloadKind.DirectMp4),
@@ -83,8 +83,8 @@ try
         {
             try
             {
-                var streams = new DirectStreams(new VideoSourceCatalog(provider));
-                var rows = await streams.ResolveAsync(VideoRequest.From(movie, 0, 0), CancellationToken.None);
+                var options = await DirectStreams.Default.ResolveAsync(VideoRequest.From(movie, 0, 0), CancellationToken.None);
+                var rows = options.Where(row => row.Source?.Provider == provider.Name).ToList();
                 Console.WriteLine($"{provider.Name} heights={string.Join(",", rows.Select(o => o.Height))}");
                 Check(rows.Count > 0 && rows.All(r => r.Source?.Provider == provider.Name), "correct publication");
                 var selected = rows.MinBy(r => Math.Abs((expectedKind == OnlineDownloadKind.Hls ? 720 : 480) - r.Height))!;
@@ -132,15 +132,6 @@ try
         var groups = options.GroupBy(o => o.Source?.Provider).ToArray();
         foreach (var group in groups) Console.WriteLine($"{target.Title} {group.Key}={string.Join(",", group.Select(o => o.Height))}");
         if (options.Count == 0) { Environment.ExitCode = 1; continue; }
-        if (target == found && !options.Any(o => o.Source?.Provider == "ОК"))
-        {
-            var ok = DirectProvider.Ok;
-            foreach (var candidate in await ok.FindAsync(VideoRequest.From(target, 0, 0), CancellationToken.None))
-            {
-                try { Console.WriteLine($"OK {candidate.Key}: {(await ok.ExtractAsync(candidate, CancellationToken.None)).Count} files"); }
-                catch (Exception ex) { Console.WriteLine($"OK {candidate.Key}: {ex.GetType().Name} {(ex as HttpRequestException)?.StatusCode}"); }
-            }
-        }
         if (target == found || target.Title == "Высокая кухня")
             Check(options.Any(o => DownloadSources.IsOkVideoFile(new Uri(o.Url))), "OK returned direct MP4");
         foreach (var group in groups)

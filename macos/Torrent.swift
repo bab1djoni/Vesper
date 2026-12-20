@@ -91,59 +91,87 @@ final class EngineProcess {
         status = "Открываем файл…"
         do { try session?.send(["fileIndex":index]) } catch { reset(); status = "Выберите раздачу ещё раз" }
     }
-    private static var prepared = [String:(Date,[Release],[String:Any])]()
+    private struct SearchResult: Sendable {
+        let data:Data
+        let matches:[Release]
+        init(_ data:Data) throws {
+            guard let matches=try JSONDecoder().decode(Reply.self,from:data).results else {
+                throw URLError(.badServerResponse)
+            }
+            self.data=data
+            self.matches=matches
+        }
+    }
+
+    private static let searches = RequestPool<SearchResult>()
+    private static func query(_ mark:Mark) -> [String:Any] {
+        let f = mark.film
+        return ["title":f.title,"year":f.year,"season":f.multiple ? mark.season : 0,
+                                  "episode":f.multiple ? mark.episode : 0,"anime":f.anime,"liberty":f.liberty,"shiki":f.info?.shiki ?? 0,"original":f.original]
+    }
+
+    private static func search(_ mark:Mark,refresh:Bool) async throws -> SearchResult {
+        let context=PlaybackCore.call("request.context",["film":mark.film.id,"query":query(mark)])
+        guard let key=context["key"] as? String else {throw URLError(.badURL)}
+        return try await searches.load(key,refresh:refresh,kind:"torrent",
+            decode:{try? SearchResult(Data($0.utf8))},
+            encode:{ $0.matches.isEmpty ? nil : String(decoding:$0.data,as:UTF8.self) }) {
+            try await fetch(mark)
+        }
+    }
+
+    private static func fetch(_ mark:Mark) async throws -> SearchResult {
+        let f=mark.film
+        let document = f.anime && f.liberty>0 ? try? await ReleaseDocument.shared.load(f.liberty) : nil
+        try Task.checkCancellation()
+        let worker=try EngineProcess()
+        defer {worker.stop()}
+        return try await withTaskCancellationHandler {
+            try worker.send(["op":"search","query":query(mark),"stream":true,"allowFileChoice":true],release:document)
+            for try await line in worker.output.fileHandleForReading.bytes.lines {
+                try Task.checkCancellation()
+                return try SearchResult(Data(line.utf8))
+            }
+            throw URLError(.cannotLoadFromNetwork)
+        } onCancel: { Task { @MainActor in worker.stop() } }
+    }
+
     static func prepare(_ mark:Mark) async {
-        if let result=prepared[mark.id],Date().timeIntervalSince(result.0)<120 {return}
-        let request=Torrents()
-        request.run(mark)
-        await withTaskCancellationHandler {
-            await request.task?.value
-        } onCancel: { Task { @MainActor in request.reset() } }
-        guard !Task.isCancelled, !request.list.isEmpty else {return}
-        prepared=prepared.filter { Date().timeIntervalSince($0.value.0)<120 }
-        if prepared.count>=12,let oldest=prepared.min(by:{$0.value.0<$1.value.0})?.key {prepared[oldest]=nil}
-        prepared[mark.id]=(Date(),request.list,request.selections)
+        _ = try? await search(mark,refresh:false)
     }
 
     func run(_ mark:Mark, release:Release? = nil, download:Bool = false, resumeFile:Int? = nil,
              usePrepared:Bool=false, ready:((Playback)->Void)? = nil) {
         let selection = release.flatMap{ selections[$0.id] }
         cancelRequest()
-        if usePrepared,release==nil,let (date,matches,keys)=Self.prepared[mark.id],
-           Date().timeIntervalSince(date)<120 {
-            selections=keys
-            list=matches
-            return
-        }
         openingPlayback = release != nil && !download
         busy = true
         status = release == nil ? "Ищем раздачи…" : "Подключаемся к пирам…"
-        let f = mark.film
-        let query:[String:Any] = ["title":f.title,"year":f.year,"season":f.multiple ? mark.season : 0,
-                                  "episode":f.multiple ? mark.episode : 0,"anime":f.anime,"liberty":f.liberty,"shiki":f.info?.shiki ?? 0,"original":f.original]
-        var command:[String:Any] = ["op":release == nil ? "search" : "play","query":query,"stream":true,"allowFileChoice":true]
+        var command:[String:Any] = ["op":"play","query":Self.query(mark),"stream":true,"allowFileChoice":true]
         if let release,let selection { command["id"] = release.id; command["selection"] = selection }
         task = Task {
             defer { if !Task.isCancelled { busy = false; session = nil; openingPlayback = false } }
             do {
-                let document = release == nil && f.anime && f.liberty>0
-                    ? try? await ReleaseDocument.shared.load(f.liberty) : nil
+                if release == nil {
+                    let result = try await Self.search(mark,refresh:!usePrepared)
+                    try Task.checkCancellation()
+                    let raw = try JSONSerialization.jsonObject(with:result.data) as? [String:Any]
+                    selections = [:]
+                    for item in raw?["results"] as? [[String:Any]] ?? [] {
+                        if let id = item["id"] as? String {selections[id]=item}
+                    }
+                    list = result.matches
+                    status = list.isEmpty ? "Раздач не найдено" : ""
+                    return
+                }
                 try Task.checkCancellation()
                 let p = try EngineProcess()
                 session = p
-                try p.send(command,release:document)
+                try p.send(command)
                 for try await line in p.output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let data = Data(line.utf8)
                     let result = try JSONDecoder().decode(Reply.self,from:data)
-                    if let matches = result.results {
-                        let raw = try JSONSerialization.jsonObject(with:data) as? [String:Any]
-                        let items = raw?["results"] as? [[String:Any]] ?? []
-                        for item in items { if let id = item["id"] as? String { selections[id] = item } }
-                        list = matches
-                        status = matches.isEmpty ? "Раздач не найдено" : ""
-                        return
-                    }
                     if let options = result.files {
                         if !download, selectedIndex == nil, let resumeFile, options.contains(where: { $0.index == resumeFile }) {
                             choose(resumeFile)

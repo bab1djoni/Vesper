@@ -14,18 +14,18 @@ final class RussianReleases {
     private static final class Check {
         final boolean ok;
         final long expires;
-        Check(boolean ok){this.ok=ok;expires=System.nanoTime()+TimeUnit.MINUTES.toNanos(ok?40:8);}
+        Check(boolean ok){this.ok=ok;expires=System.nanoTime()+TimeUnit.SECONDS.toNanos(CatalogPlan.limit(ok?"positiveSeconds":"negativeSeconds"));}
     }
     private final Read read;
     private final ExecutorService pool=Executors.newFixedThreadPool(2);
     private final Map<String,Check> checked=new LinkedHashMap<String,Check>(128,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,Check> e){return size()>512;}
+        protected boolean removeEldestEntry(Map.Entry<String,Check> e){return size()>CatalogPlan.limit("creditsLimit");}
     };
     RussianReleases(){this(RussianReleases::get);}
     RussianReleases(Read read){this.read=read;}
     private static JSONArray get(String path)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(AnimeBackup.SITE+"/api/"+path).openConnection();
-        c.setConnectTimeout(2200);c.setReadTimeout(3000);c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(CatalogPlan.limit("creditConnectMs"));c.setReadTimeout(CatalogPlan.limit("creditReadMs"));c.setInstanceFollowRedirects(false);
         c.setRequestProperty("User-Agent","VesperTV/"+BuildConfig.VERSION_NAME+" Android TV");
         try{
             if(c.getResponseCode()!=200)throw new IOException();
@@ -50,10 +50,10 @@ final class RussianReleases {
         }
         int id=value(f,"anime365");
         if(id<=0){
-            JSONArray matches=read.get("series?myAnimeListId="+value(f,"shiki")+"&isHentai=0&limit=2");
+            JSONArray matches=read.get(CatalogPlan.detail(value(f,"shiki"),"series"));
             id=CatalogCore.call("anime.series",credits(f,matches)).getInt("seriesId");
         }
-        boolean ok=id>0&&confirmed(f,id,read.get("translations?type=voiceRu&seriesId="+id+"&limit="+(f.series?20:5)));
+        boolean ok=id>0&&confirmed(f,id,read.get(CatalogPlan.voices(id,f.series)));
         synchronized(checked){
             checked.put(key,new Check(ok));
         }
@@ -63,18 +63,18 @@ final class RussianReleases {
         List<Film> result=new ArrayList<>();
         int errors=0,shown=0;
         // Submit only two at a time so an unavailable service cannot queue a whole page.
-        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12);
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(CatalogPlan.limit("deadlineSeconds"));
         for(int i=0;i<candidates.size();i+=2){
             Film a=candidates.get(i),b=i+1<candidates.size()?candidates.get(i+1):null;
             Future<Boolean> first=pool.submit(()->verify(a));
             Future<Boolean> second=b==null?null:pool.submit(()->verify(b));
             try{if(first.get())result.add(a);}catch(ExecutionException e){errors++;}
             try{if(second!=null&&second.get())result.add(b);}catch(ExecutionException e){errors++;}
-            if(i+2<candidates.size()&&(shown==0&&!result.isEmpty()||result.size()>=shown+8)){
+            if(i+2<candidates.size()&&(shown==0&&!result.isEmpty()||result.size()>=shown+CatalogPlan.limit("previewRows"))){
                 preview.accept(new ArrayList<>(result));
                 shown=result.size();
             }
-            if(errors>=3||i+2<candidates.size()&&System.nanoTime()>deadline)throw new IOException();
+            if(errors>=CatalogPlan.limit("maxErrors")||i+2<candidates.size()&&System.nanoTime()>deadline)throw new IOException();
         }
         if(result.isEmpty()&&errors>0)throw new IOException();
         return result;

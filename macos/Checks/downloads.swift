@@ -8,6 +8,13 @@ import Foundation
         job.update(2,2)
         precondition(job.state=="Сохранение файла…" && job.bytes==1)
         print("PASS late progress during finalization")
+        precondition(DownloadSpace.allows(free:100,bytes:100))
+        precondition(!DownloadSpace.allows(free:99,bytes:100))
+        precondition(!DownloadSpace.allows(free:104,bytes:100,remux:true))
+        let failed=Job("Test",key:"disk")
+        failed.finish(error:CocoaError(.fileWriteOutOfSpace))
+        precondition(failed.state=="Недостаточно места на диске")
+        print("PASS download and remux disk checks")
         let limit:Int64 = 64 << 30
         let torrent = URL(string:"http://127.0.0.1:12345/video.mkv")!
         let direct = URL(string:"https://example.org/video.mp4")!

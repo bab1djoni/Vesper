@@ -6,32 +6,34 @@ using static Vesper.CatalogText;
 namespace Vesper;
 
 // Provider IDs belong to the engine. Keep the existing desktop names in saved preferences.
-internal sealed class DirectProvider : IVideoProvider
+internal sealed class DirectProvider
 {
-    internal static readonly DirectProvider Rutube = new("rutube", "RUTUBE", 18);
-    internal static readonly DirectProvider Ok = new("ok", "ОК", 10);
-    internal static readonly DirectProvider Mosfilm = new("mosfilm", "Мосфильм", 15);
-    internal static readonly DirectProvider Archive = new("archive", "Internet Archive", 12);
-    internal static readonly DirectProvider Commons = new("commons", "Wikimedia Commons", 10);
+    internal static readonly DirectProvider Rutube = new("rutube", "RUTUBE");
+    internal static readonly DirectProvider Ok = new("ok", "ОК");
+    internal static readonly DirectProvider Mosfilm = new("mosfilm", "Мосфильм");
+    internal static readonly DirectProvider Archive = new("archive", "Internet Archive");
+    internal static readonly DirectProvider Commons = new("commons", "Wikimedia Commons");
 
+    internal static readonly DirectProvider[] All = [Rutube, Ok, Mosfilm, Archive, Commons];
     private readonly string id;
     public string Name { get; }
     public TimeSpan Timeout { get; }
 
-    private DirectProvider(string id, string name, int timeout)
+    private DirectProvider(string id, string name)
     {
         this.id = id;
         Name = name;
-        Timeout = TimeSpan.FromSeconds(timeout);
+        Timeout = PolicyTimeout(id);
     }
 
-    public bool Supports(VideoRequest request) => id switch
-    {
-        "mosfilm" => !request.Series && request.Year >= 1924
-            && request.Title.Any(c => c is >= 'А' and <= 'я' or 'ё' or 'Ё'),
-        "archive" or "commons" => !request.Series && request.Year > 0,
-        _ => true
-    };
+    internal static TimeSpan PolicyTimeout(string provider) => TimeSpan.FromSeconds(
+        PlaybackCore.Call(new { op = "provider.policy", provider }).GetProperty("seconds").GetInt32());
+
+    internal static bool Supports(string provider, VideoRequest request) =>
+        PlaybackCore.Call(new { op = "provider.policy", provider, request.Title, request.Year, request.Series })
+            .GetProperty("allowed").GetBoolean();
+
+    public bool Supports(VideoRequest request) => Supports(id, request);
 
     internal static JsonObject Request(string provider, VideoRequest query, VideoSource? source = null)
     {
@@ -55,79 +57,72 @@ internal sealed class DirectProvider : IVideoProvider
         return request;
     }
 
-    public Task<IReadOnlyList<VideoSource>> FindAsync(VideoRequest request, CancellationToken ct) =>
-        SearchAsync(this, request, ct);
+    internal JsonObject RefreshRequest(VideoSource source) => Request(id, source.Request, source);
 
-    internal static Task<IReadOnlyList<VideoSource>> FindMobileAsync(VideoRequest request, CancellationToken ct) =>
-        SearchAsync(null, request, ct);
-
-    private static async Task<IReadOnlyList<VideoSource>> SearchAsync(DirectProvider? provider, VideoRequest query,
-        CancellationToken ct)
+    internal static JsonObject ResolveRequest(VideoRequest query)
     {
-        ct.ThrowIfCancellationRequested();
-        if (provider == null ? query.Year <= 0 : !provider.Supports(query)) return [];
-        using var reply = await ProviderEngine.CallAsync(Request(provider?.id ?? "mobile", query), ct).ConfigureAwait(false);
-        return ReadSources(provider, query, reply.RootElement);
+        var request = Request("desktop", query);
+        request["mode"] = "resolve";
+        return request;
     }
 
-    internal static VideoSource[] ReadSources(DirectProvider? provider, VideoRequest query, JsonElement reply)
+    internal static IReadOnlyList<StreamOption> ReadResolved(VideoRequest request, JsonElement reply)
     {
-        if (!TryProp(reply, "sources", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
+        if (!TryProp(reply, "streams", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
             throw new InvalidDataException();
-        var result = new List<VideoSource>();
+        var result = new List<StreamOption>();
         foreach (var row in rows.EnumerateArray())
         {
-            string owner = Str(row, "provider"), key = Str(row, "key");
-            // Mobile search only contributes publication IDs for the registered OK and RUTUBE extractors.
-            var target = provider ?? (owner switch { "ok" => Ok, "rutube" => Rutube, _ => null });
-            if (target == null || target.id != owner || key.Length is 0 or > 128 || key.Contains("://")) continue;
-            result.Add(new(query, target.Name, key, Str(row, "voice"), Int(row, "seconds"), Str(row, "channel")));
+            var owner = All.FirstOrDefault(p => p.id == Str(row, "provider"));
+            if (owner == null || !TryProp(row, "publication", out var publication) || Str(publication, "provider") != owner.id)
+                continue;
+            var key = Str(publication, "key");
+            if (key.Length is 0 or > 128 || key.Contains("://")) continue;
+            var source = new VideoSource(request, owner.Name, key, Str(publication, "voice"),
+                Int(publication, "seconds"), Str(publication, "channel"));
+            if (owner.ReadStream(source, row) is { } option) result.Add(option);
         }
-        return result.ToArray();
-    }
-
-    public async Task<IReadOnlyList<StreamOption>> ExtractAsync(VideoSource source, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        if (source.Provider != Name || !Supports(source.Request)) return [];
-        using var reply = await ProviderEngine.CallAsync(Request(id, source.Request, source), ct).ConfigureAwait(false);
-        return ReadStreams(source, reply.RootElement);
+        return result;
     }
 
     internal StreamOption[] ReadStreams(VideoSource source, JsonElement reply)
     {
         if (!TryProp(reply, "streams", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
             throw new InvalidDataException();
+        return rows.EnumerateArray().Select(row => ReadStream(source, row)).OfType<StreamOption>().ToArray();
+    }
+
+    private StreamOption? ReadStream(VideoSource source, JsonElement row)
+    {
+        if (Str(row, "provider") != id || Str(row, "key") != source.Key) return null;
+        string url = Str(row, "url"), voice = Str(row, "voice");
+        if (source.Voice.Length > 0 && !source.Voice.Equals(voice, StringComparison.OrdinalIgnoreCase)) return null;
+        int height = Int(row, "height");
+        if (height is < 1 or > 4320 || !Allowed(url)) return null;
         string label = id switch
         {
             "rutube" or "mosfilm" => source.Channel.Length == 0 ? Rutube.Name : $"{Rutube.Name} · {source.Channel}",
             "commons" => $"{Name} · WebM",
             _ => $"{Name} · MP4"
         };
-        var streams = new List<StreamOption>();
-        foreach (var row in rows.EnumerateArray())
+        return new StreamOption(label, url, height, voice)
         {
-            if (Str(row, "provider") != id || Str(row, "key") != source.Key) continue;
-            string url = Str(row, "url"), voice = Str(row, "voice");
-            if (source.Voice.Length > 0 && !source.Voice.Equals(voice, StringComparison.OrdinalIgnoreCase)) continue;
-            int height = Int(row, "height");
-            if (height is < 1 or > 4320 || !Allowed(url)) continue;
-            streams.Add(new(label, url, height, voice) { StreamSeconds = Int(row, "seconds"), RuntimeRank = Int(row, "rank") });
-        }
-        return streams.ToArray();
+            StreamSeconds = Int(row, "seconds"), RuntimeRank = Int(row, "rank"),
+            Source = source, ResolvedAt = Environment.TickCount64
+        };
     }
 
     private bool Allowed(string url)
     {
         if (!DownloadSources.TryValidateOnlineUrl(url, out var kind, out var uri, out _)) return false;
-        string host = uri.IdnHost;
+        if (!PlaybackCore.Call(new { op = "provider.url", provider = id, url }).GetProperty("allowed").GetBoolean())
+            return false;
         return id switch
         {
             "ok" => DownloadSources.IsOkVideoFile(uri),
-            "archive" => kind == OnlineDownloadKind.DirectMp4 && host.EndsWith(".archive.org", StringComparison.Ordinal),
+            "archive" => kind == OnlineDownloadKind.DirectMp4,
             "commons" => kind == OnlineDownloadKind.DirectWebM,
-            "rutube" or "mosfilm" => kind == OnlineDownloadKind.Hls && (host is "rutube.ru" or "rtbcdn.ru"
-                || host.EndsWith(".rutube.ru", StringComparison.Ordinal) || host.EndsWith(".rtbcdn.ru", StringComparison.Ordinal)),
+            "rutube" or "mosfilm" => kind == OnlineDownloadKind.Hls,
             _ => false
         };
     }

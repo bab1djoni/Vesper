@@ -68,6 +68,7 @@ internal static class Program
     {
         return new List<(string, Func<TestContext, Task>)>
         {
+            ("rejects low free space before the first playlist fetch", TestLowDiskSpace),
             ("fMP4 master picks highest compatible muxed variant, resolves relative URLs, assembles MP4, reports bytes", TestFmp4Master),
             ("master selects exact requested height and rejects unavailable quality", TestMasterQualitySelection),
             ("MPEG-TS playlist remuxes through LibVLC to real MP4 and reports bytes", TestTsRemux),
@@ -92,6 +93,20 @@ internal static class Program
     }
 
     // ---------- 1. fMP4 master ----------
+    private static async Task TestLowDiskSpace(TestContext ctx)
+    {
+        string temp = ctx.NextTempPath();
+        try
+        {
+            DownloadSpace.FreeOverride = _ => 1024;
+            await ExpectIoAsync(() => SegmentedVideo.SaveAsync(new Uri("https://media.example/vod/master.m3u8"),
+                temp, ctx.ProgressReporter, CancellationToken.None), "full disk", "Недостаточно места");
+            Check.True(!ctx.Net.Requests.Any(), "no network on full disk");
+            Check.FileAbsent(temp, "no partial output on full disk");
+        }
+        finally { DownloadSpace.FreeOverride = null; }
+    }
+
     private static async Task TestFmp4Master(TestContext ctx)
     {
         const string masterUrl = "https://media.example/vod/master.m3u8";

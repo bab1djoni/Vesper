@@ -14,7 +14,6 @@ cleanup() {
 trap cleanup EXIT
 bash vlckit.sh
 bash engine.sh
-bash sources.sh
 bash Checks/offline.sh
 bash package.sh -O -whole-module-optimization
 mv -n "$work/Vesper.app" .

@@ -99,7 +99,7 @@ struct Mark: Codable, Identifiable {
         var history = [Mark]()
     }
     private var store = Store()
-    private let file: URL
+    private let directory: URL
     var issue: String?
     private var readable = true
     var theme: String {
@@ -127,18 +127,28 @@ struct Mark: Codable, Identifiable {
         let reply = PlaybackCore.call("library.history", ["rows":history.map(\.row), "watching":true])
         watching = (reply["indices"] as? [Int] ?? []).map { history[$0] }
     }
-    init(file: URL = AppPaths.current.data.appendingPathComponent("library.json")) {
-        self.file = file
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
+    private func storage(_ op:String, content:String? = nil) throws -> [String:Any] {
+        var request:[String:Any] = ["name":"library","directory":directory.path]
+        request["content"] = content
+        let result=PlaybackCore.call("storage."+op,request)
+        guard result["error"] == nil else {throw CocoaError(.fileReadUnknown)}
+        return result
+    }
+    init(directory: URL = AppPaths.current.data) {
+        self.directory = directory
         do {
-            store = try JSONDecoder().decode(Store.self, from: Data(contentsOf: file))
+            let result=try storage("read")
+            if result["missing"] as? Bool == true {return}
+            guard let content=result["content"] as? String else {
+                throw DecodingError.dataCorrupted(.init(codingPath:[],debugDescription:"Invalid encoding"))
+            }
+            store = try JSONDecoder().decode(Store.self, from: Data(content.utf8))
             refreshWatching()
         }
         catch is DecodingError {
-            let backup = file.deletingLastPathComponent().appendingPathComponent("library.corrupt-\(UUID().uuidString).json")
             do {
-                try FileManager.default.copyItem(at:file,to:backup)
-                issue = "Файл медиатеки повреждён. Сохранили копию рядом с ним под именем \(backup.lastPathComponent). Новая медиатека пока пуста."
+                guard let backup=try storage("backup")["backup"] as? String else {throw CocoaError(.fileWriteUnknown)}
+                issue = "Файл медиатеки повреждён. Сохранили копию рядом с ним под именем \(backup). Новая медиатека пока пуста."
             } catch {
                 readable = false
                 issue = "Не удалось создать копию медиатеки. Файл останется без изменений."
@@ -187,8 +197,8 @@ struct Mark: Codable, Identifiable {
     private func save() {
         guard readable else { return }
         do {
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(store).write(to: file, options: .atomic)
+            let content=String(decoding:try JSONEncoder().encode(store),as:UTF8.self)
+            guard try storage("save",content:content)["saved"] as? Bool == true else {throw CocoaError(.fileWriteUnknown)}
         } catch { issue = "Не удалось сохранить медиатеку. Проверьте права на папку данных." }
     }
 }

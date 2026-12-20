@@ -4,34 +4,20 @@ import org.json.*;
 import java.util.*;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.net.URI;
 import static tv.luch.cinema.AnimeCatalog.*;
 
 /** Resolve a public, available AniLiberty episode on demand. No playback URLs on disk. */
 final class AniLiberty {
-    private final EmbeddedStreams.Launcher launcher;
-    private volatile Cached last;
-    AniLiberty(EmbeddedStreams.Launcher launcher){this.launcher=launcher;}
-    private static final class Cached {
-        final String key;
-        final List<Source> options;
-        final long time=System.nanoTime();
-        Cached(String key,List<Source> options){this.key=key;this.options=options;}
-    }
-    void clear(){last=null;}
+    private final ProviderSession session;
+    private final EpisodeCache cache=new EpisodeCache("aniliberty");
+    AniLiberty(ProviderSession session){this.session=session;}
+    void clear(){cache.clear();}
     static Film latest(JSONObject row)throws JSONException{
         List<Film> items=parse(new JSONArray().put(row).toString(),true,0);
         return items.isEmpty()?null:items.get(0);
     }
     static boolean video(String url){
-        if(url.length()>4096)return false;
-        try{
-            URI u=new URI(url);
-            String host=u.getHost();
-            return "https".equals(u.getScheme())&&host!=null&&u.getRawUserInfo()==null&&u.getPort()==-1&&
-                host.matches("(?:[a-zA-Z0-9-]+\\.)*(?:libria\\.fun|aniliberty\\.top|anilibria\\.top)")&&
-                u.getRawFragment()==null&&u.getPath().endsWith(".m3u8")&&!u.getPath().contains("..");
-        }catch(Exception e){return false;}
+        return PlaybackCore.call("provider.url","provider","aniliberty","url",url).optBoolean("allowed");
     }
     private static List<Source> streams(JSONObject reply)throws IOException{
         JSONArray rows=reply.optJSONArray("streams");
@@ -48,7 +34,7 @@ final class AniLiberty {
         }
         return options;
     }
-    synchronized List<Source> resolve(StreamTarget target)throws IOException,JSONException{
+    List<Source> resolve(StreamTarget target)throws IOException,JSONException{
         if(target==null||!owns(target.film))return Collections.emptyList();
         if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
         RemoteStreams.Query q=target.query();
@@ -56,14 +42,10 @@ final class AniLiberty {
             .put("season",q.season).put("episode",q.episode).put("shiki",q.shiki).put("liberty",q.liberty);
         // A catalog refresh can correct the provider ID for the same card.
         String key=query.toString();
-        Cached cache=last;
-        if(cache!=null&&cache.key.equals(key)&&System.nanoTime()-cache.time<120_000_000_000L)return cache.options;
-        JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
-        EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(launcher);
-        try{
-            List<Source> options=streams(channel.start(request,14000));
-            if(!options.isEmpty())last=new Cached(key,options);
-            return options;
-        }finally{channel.stop();}
+        JSONObject policy=PlaybackCore.call("provider.policy","provider","aniliberty");
+        return cache.resolve(key,()->{
+            JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
+            return streams(session.exchange(request,policy.getInt("seconds")*1000));
+        });
     }
 }

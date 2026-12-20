@@ -13,6 +13,10 @@ fn main() -> ExitCode {
             run_engine();
             ExitCode::SUCCESS
         }
+        (Some(command), None, None) if command == "session-v1" => {
+            run_session();
+            ExitCode::SUCCESS
+        }
         (Some(command), None, None) if command == "catalog-v1" => {
             match catalog_session::run(std::io::stdin().lock(), std::io::stdout().lock()) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -42,4 +46,9 @@ fn main() -> ExitCode {
 #[tokio::main(worker_threads = 2)]
 async fn run_engine() {
     vesper_torrent::run().await;
+}
+
+#[tokio::main(worker_threads = 2)]
+async fn run_session() {
+    browse::session().await
 }

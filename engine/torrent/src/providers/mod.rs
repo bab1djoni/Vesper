@@ -19,7 +19,7 @@ use http::Http;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Hash, Eq, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 struct Query {
     title: String,
@@ -52,7 +52,7 @@ impl Query {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 struct Source {
     provider: String,
@@ -82,6 +82,8 @@ struct Stream {
     seconds: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     rank: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publication: Option<Source>,
     provider: String,
     channel: String,
 }
@@ -224,18 +226,48 @@ fn publications(rows: &[Source], mobile: bool, minutes: i32) -> Vec<Vec<usize>> 
 }
 
 async fn direct(http: &Http, q: &Query, p: &str) -> Result<Vec<Stream>, Error> {
-    let sources = find(http, q, p).await?;
+    let cached = desktop::cached(q, p);
+    let sources = match &cached {
+        Some(rows) => rows.clone(),
+        None => find(http, q, p).await?,
+    };
+    let result = resolve_publications(q, p, &sources, |source| extract(http, q, source)).await;
+    if result.as_ref().is_ok_and(|streams| !streams.is_empty()) {
+        if cached.is_none() {
+            desktop::remember(q, p, sources);
+        }
+    } else {
+        desktop::forget(q, p);
+    }
+    result
+}
+
+async fn resolve_publications<'a, F, Fut>(
+    q: &Query,
+    p: &str,
+    sources: &'a [Source],
+    fetch: F,
+) -> Result<Vec<Stream>, Error>
+where
+    F: Fn(&'a Source) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Stream>, Error>>,
+{
     let groups = publications(
         &sources,
         p == "mobile",
         if q.series() { 0 } else { q.minutes },
     );
-    let sources = &sources;
+    let fetch = &fetch;
     let results = futures_util::future::join_all(groups.into_iter().map(|group| async move {
         let mut last = Ok(Vec::new());
         for index in group {
-            match extract(http, q, &sources[index]).await {
-                Ok(rows) if !rows.is_empty() => return Ok(rows),
+            match fetch(&sources[index]).await {
+                Ok(mut rows) if !rows.is_empty() => {
+                    for row in &mut rows {
+                        row.publication = Some(sources[index].clone());
+                    }
+                    return Ok(rows);
+                }
                 Err(Error::Legal | Error::Status(451)) => return Err(Error::Legal),
                 Err(e) => last = Err(e),
                 _ => {}
@@ -285,13 +317,18 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
             ..Reply::default()
         });
     }
+    if r.mode == "resolve"
+        && crate::provider_policy::ANIME.contains(&p)
+        && !crate::provider_policy::anime(p, q.series(), q.season, q.declared_season)
+    {
+        return Ok(Reply::default());
+    }
     let mut streams = match (r.mode.as_str(), p) {
         ("extract", _) if p == r.source.provider => extract(http, q, &r.source).await?,
         ("refresh", "anidub") if (1..=4320).contains(&r.height) => {
             sites::refresh(http, &r.master, r.height).await?
         }
         ("resolve", "animevost") => animevost::resolve(http, q).await?,
-        ("resolve", "tsm" | "animedia" | "sameband") if !q.series() => vec![],
         ("resolve", "tsm") => tsm::resolve(http, q).await?,
         ("resolve", "anidub" | "sameband" | "animedia") => sites::resolve(http, q, p).await?,
         ("resolve", "desktop") => desktop::resolve(http, q).await?,
@@ -312,16 +349,128 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
 }
 
 pub(crate) async fn run(first: &str) -> Result<(), &'static str> {
-    let r: Request = serde_json::from_str(first).map_err(|_| "invalid")?;
+    crate::protocol::send(lookup(first).await?)
+}
+
+async fn lookup(first: &str) -> Result<serde_json::Value, &'static str> {
+    lookup_request(serde_json::from_str(first).map_err(|_| "invalid")?).await
+}
+
+pub async fn lookup_value(value: serde_json::Value) -> Result<serde_json::Value, &'static str> {
+    lookup_request(serde_json::from_value(value).map_err(|_| "invalid")?).await
+}
+
+async fn lookup_request(r: Request) -> Result<serde_json::Value, &'static str> {
     let http = Http::new(&r.user_agent).map_err(|_| "invalid")?;
-    let result = tokio::time::timeout(Duration::from_secs(30), resolve(&http, &r))
-        .await
-        .map_err(|_| "timeout")?;
+    let result = tokio::time::timeout(
+        Duration::from_secs(crate::provider_policy::REQUEST_SECONDS),
+        resolve(&http, &r),
+    )
+    .await
+    .map_err(|_| "timeout")?;
     let reply = result.map_err(|err| match err {
         Error::Legal | Error::Status(451) => "legal",
         Error::Invalid => "invalid",
         Error::Status(403) => "denied",
+        Error::Status(408) => "timeout",
         _ => "network",
     })?;
-    crate::protocol::send(reply)
+    serde_json::to_value(reply).map_err(|_| "invalid")
+}
+
+/// Emit independent replies so a slow studio never holds up a playable release.
+pub async fn anime_sources(
+    film: &serde_json::Value,
+    episode: i32,
+    release: Option<&serde_json::Value>,
+    send: impl FnMut(serde_json::Value) -> Result<(), ()>,
+) -> Result<(), ()> {
+    let http = Http::new("").map_err(|_| ())?;
+    anime_sources_with(&http, film, episode, release, send).await
+}
+
+async fn anime_sources_with(
+    http: &Http,
+    film: &serde_json::Value,
+    episode: i32,
+    release: Option<&serde_json::Value>,
+    mut send: impl FnMut(serde_json::Value) -> Result<(), ()>,
+) -> Result<(), ()> {
+    use crate::provider_policy::{anime, ANIME};
+    use futures_util::{stream::FuturesUnordered, StreamExt};
+    use serde_json::json;
+    let mut q = Query::deserialize(film).map_err(|_| ())?;
+    q.film_id = film["id"].as_str().unwrap_or_default().into();
+    let series = film["series"] == true;
+    q.season = if series { q.season.max(1) } else { 0 };
+    q.episode = if series { episode } else { 0 };
+    if film["anime"] != true || !q.valid() {
+        return Err(());
+    }
+    let q = &q;
+    let mut pending = ANIME
+        .iter()
+        .copied()
+        .filter(|name| anime(name, series, q.season, None))
+        .map(|name| async move {
+            let mut rows = if name == "aniliberty" {
+                let query = crate::catalog::Query {
+                    title: q.title.clone(),
+                    anime: true,
+                    year: q.year,
+                    season: q.season,
+                    episode: q.episode,
+                    shiki: q.shiki,
+                    liberty: q.liberty,
+                    ..Default::default()
+                };
+                let items = crate::aniliberty::streams(&query, release).await?;
+                items
+                    .into_iter()
+                    .map(|s| Stream::new(s.height.into(), s.url, "AniLiberty"))
+                    .collect()
+            } else {
+                let request = Request {
+                    provider: name.into(),
+                    mode: "resolve".into(),
+                    query: q.clone(),
+                    ..Default::default()
+                };
+                tokio::time::timeout(
+                    Duration::from_secs(crate::provider_policy::REQUEST_SECONDS),
+                    resolve(http, &request),
+                )
+                .await
+                .map_err(|_| ())?
+                .map_err(|_| ())?
+                .streams
+            };
+            rows.sort_by_key(|s| std::cmp::Reverse(s.height));
+            let mut seen = std::collections::HashSet::new();
+            rows.retain(|s| {
+                !s.voice.is_empty()
+                    && s.voice.chars().count() <= 100
+                    && (1..=4320).contains(&s.height)
+                    && crate::provider_url::allowed(name, &s.url, &s.master)
+                    && seen.insert(s.url.clone())
+            });
+            for row in &mut rows {
+                row.key = name.into();
+                row.provider = name.into()
+            }
+            Ok::<_, ()>(rows)
+        })
+        .collect::<FuturesUnordered<_>>();
+    let (mut failed, mut found) = (false, false);
+    while let Some(result) = pending.next().await {
+        failed |= result.is_err();
+        let rows = result.unwrap_or_default();
+        found |= !rows.is_empty();
+        send(json!({"sources":rows}))?;
+    }
+    if failed && !found {
+        Err(())
+    } else {
+        Ok(())
+    }
 }
