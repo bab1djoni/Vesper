@@ -117,7 +117,7 @@ try
         new CatalogFilter(), CancellationToken.None);
     var found = page.Items.FirstOrDefault(x => x.Title == "Иван Васильевич меняет профессию" && x.Year == 1973);
     Check(found != null, "film found in actual catalog search");
-    Console.WriteLine($"Mobile catalog ID candidate available={CatalogText.IsZonaPoster(found!.Poster)}");
+    Console.WriteLine($"Catalog artwork available={PlaybackCore.ArtworkUrl(found!.Poster) != null}");
     var displayed = await DirectWindowTest.LoadRowsAsync(found!);
     Check(displayed.Any(o => o.Height == 720) && displayed.Any(o => o.Height == 1080), "real WPF quality button, 720p and 1080p");
     // Unlike the desktop app the headless checks tear down WPF before starting multiple VLC

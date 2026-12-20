@@ -32,11 +32,11 @@ fn unique(dir: &Path, stem: &str, suffix: &str) -> io::Result<(PathBuf, File)> {
     }
 }
 
-fn save(path: &Path, content: &str) -> io::Result<()> {
-    if content.len() as u64 > LIMIT || !serde_json::from_str::<Value>(content)?.is_object() {
+fn save(path: &Path, content: &[u8]) -> io::Result<()> {
+    if content.len() as u64 > LIMIT || !serde_json::from_slice::<Value>(content)?.is_object() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    atomic_write(path, content.as_bytes(), true)
+    atomic_write(path, content, true)
 }
 
 pub(super) fn atomic_write(path: &Path, content: &[u8], durable: bool) -> io::Result<()> {
@@ -110,7 +110,7 @@ fn decode(data: Vec<u8>) -> Option<String> {
     Some(text)
 }
 
-fn run(input: &Value) -> io::Result<Value> {
+fn run(input: &Value, bytes: Option<&[u8]>) -> io::Result<Value> {
     let dir = Path::new(
         input["directory"]
             .as_str()
@@ -147,8 +147,8 @@ fn run(input: &Value) -> io::Result<Value> {
         Some("storage.save") => {
             save(
                 &path,
-                input["content"]
-                    .as_str()
+                bytes
+                    .or_else(|| input["content"].as_str().map(str::as_bytes))
                     .ok_or(io::ErrorKind::InvalidInput)?,
             )?;
             Ok(json!({"saved":true}))
@@ -158,7 +158,37 @@ fn run(input: &Value) -> io::Result<Value> {
 }
 
 pub(super) fn handle(input: &Value) -> Value {
-    run(input).unwrap_or_else(|e| json!({"error":e.to_string()}))
+    run(input, None).unwrap_or_else(|e| json!({"error":e.to_string()}))
+}
+
+/// Save a JSON file without embedding it in a second JSON string.
+///
+/// # Safety
+/// Both pointers must be readable for their respective lengths. Release the
+/// returned JSON reply with vesper_release.
+#[no_mangle]
+pub unsafe extern "C" fn vesper_storage_save(
+    metadata: *const u8,
+    len: usize,
+    data: *const u8,
+    size: usize,
+) -> *mut std::ffi::c_char {
+    if metadata.is_null() || len > 1024 * 1024 || data.is_null() || size as u64 > LIMIT {
+        return std::ptr::null_mut();
+    }
+    let Ok(input) =
+        serde_json::from_slice::<Value>(unsafe { std::slice::from_raw_parts(metadata, len) })
+    else {
+        return std::ptr::null_mut();
+    };
+    if input["op"] != "storage.save" {
+        return std::ptr::null_mut();
+    }
+    let content = unsafe { std::slice::from_raw_parts(data, size) };
+    let reply = run(&input, Some(content)).unwrap_or_else(|e| json!({"error":e.to_string()}));
+    std::ffi::CString::new(reply.to_string())
+        .unwrap()
+        .into_raw()
 }
 
 #[cfg(test)]
@@ -175,6 +205,26 @@ mod tests {
             assert_eq!(decode(data).as_deref(), Some("Ё"));
         }
         assert_eq!(decode(vec![0xff, 0xfe, 0, 0, 0xff]), None);
+    }
+    #[test]
+    fn file_limit_applies_to_bytes_before_json_escaping() {
+        let dir = std::env::temp_dir().join(format!("vesper-limit-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let meta = json!({"op":"storage.save","directory":dir,"name":"state"}).to_string();
+        let mut bytes = br#"{"text":""#.to_vec();
+        bytes.resize(LIMIT as usize - 2, b'a');
+        bytes.extend_from_slice(br#""}"#);
+        let write = |data: &[u8]| unsafe {
+            vesper_storage_save(meta.as_ptr(), meta.len(), data.as_ptr(), data.len())
+        };
+        let reply = write(&bytes);
+        assert!(!reply.is_null());
+        unsafe { super::super::vesper_release(reply) };
+        bytes.push(b' ');
+        assert!(write(&bytes).is_null());
+        bytes.pop();
+        assert_eq!(read(&dir.join("state.json")).unwrap(), bytes);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn restart_backup_and_rejected_writes_preserve_the_original() {

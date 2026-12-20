@@ -38,8 +38,7 @@ internal static class DirectWindowTest
                             done.TrySetResult([]);
                             return;
                         }
-                        var clip = siteOnly ? new[] { "init.mp4", "seg0.m4s", "seg1.m4s" }
-                            .SelectMany(file => File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", file))).ToArray() : null;
+                        var clip = siteOnly ? File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "seek.mp4")) : null;
                         using var first = clip == null ? null : new LoopbackRangeServer(clip, "video/mp4", "first.mp4");
                         using var second = clip == null ? null : new LoopbackRangeServer(clip, "video/mp4", "second.mp4");
                         int discoveries = 0;
@@ -51,7 +50,7 @@ internal static class DirectWindowTest
                                 200, """{"is_trailer":false,"kp_id":111,"slug":"offline"}"""));
                             CinemaPlayback.OptionsDiscoveryOverride = (_, ct) =>
                             {
-                                discoveries++;
+                                Interlocked.Increment(ref discoveries);
                                 return pending.Task.WaitAsync(ct);
                             };
                             CinemaPlayback.MediaProbeOverride = (_, _) => Task.FromResult(CinemaPlayback.CinemaMediaStatus.Ok);
@@ -77,9 +76,10 @@ internal static class DirectWindowTest
                             throw new Exception("Site tab must wait for an explicit click");
                         if (siteOnly)
                         {
+                            for (int i = 0; i < 100 && Volatile.Read(ref discoveries) == 0; i++) await Task.Delay(50);
                             if (button.IsEnabled || discoveries != 1 || CinemaPlayback.PageFetchCount != 1
                                 || CinemaPlayback.PrepareCacheHits == 0)
-                                throw new Exception("Card did not start both provider discovery and site preparation");
+                                throw new Exception($"Card preparation: enabled={button.IsEnabled}, discoveries={discoveries}, fetches={CinemaPlayback.PageFetchCount}, reused={CinemaPlayback.PrepareCacheHits}");
                             pending.SetResult([new StreamOption("HD", "https://cdn.example.org/test.mp4", 720, "Дубляж"),
                                 new StreamOption("SD", "https://cdn.example.org/test2.mp4", 480, "Оригинал")]);
                             var options = (ItemsControl)window.FindName("OnlineOptionsList");
@@ -258,6 +258,8 @@ internal static class DirectWindowTest
         Invoke("OpenDetailForFilm", film with { Id = "zona/tvseries/offline", Series = true }, null);
         Invoke("CancelEpisodePickerLoads");
         site.IsChecked = true;
+        for (int i = 0; i < 100 && !first.CanBeCanceled; i++) await Task.Delay(50);
+        if (!first.CanBeCanceled) throw new Exception("Episode 1 discovery did not start");
         Invoke("EpisodeChip_Checked", new RadioButton { Tag = 2 }, new RoutedEventArgs());
         var list = (ItemsControl)window.FindName("OnlineOptionsList");
         for (int i = 0; i < 100 && list.Items.Count == 0; i++) await Task.Delay(30);
@@ -267,6 +269,8 @@ internal static class DirectWindowTest
             throw new Exception("Series prefetch failed on episode change: " + string.Join(",", started));
         await ScrollTests.DetailAsync(window);
         Invoke("EpisodeChip_Checked", new RadioButton { Tag = 3 }, new RoutedEventArgs());
+        for (int i = 0; i < 100 && !last.CanBeCanceled; i++) await Task.Delay(50);
+        if (!last.CanBeCanceled) throw new Exception("Episode 3 discovery did not start");
         Invoke("CloseDetail");
         if (!last.IsCancellationRequested || CinemaPlayback.ActiveView != null || PlaybackHost.IsActive(window))
             throw new Exception("Closing the detail must cancel provider discovery");
@@ -334,10 +338,11 @@ internal static class DirectWindowTest
         for (int i = 0; i < 400 && output.MediaPlayer is not { Time: > 380, VoutCount: > 0 }; i++) await Task.Delay(50);
         if (output.MediaPlayer is not { Time: > 0, VoutCount: > 0 } mp)
             throw new Exception("No video output from fullscreen fixture");
+        mp.Time = 30000;
+        for (int i = 0; i < 250 && mp.Time < 30000; i++) await Task.Delay(50);
+        if (mp.Time < 30000) throw new Exception($"Seek failed: {mp.Time}");
         if (second == null)
         {
-            mp.Time = 30000;
-            for (int i = 0; i < 250 && mp.Time < 30000; i++) await Task.Delay(50);
             var chrome = (FrameworkElement)view.FindName("ChromeRoot");
             for (int i = 0; i < 160 && chrome.Opacity > 0; i++) await Task.Delay(50);
             if (mp.Time < 30000 || chrome.Opacity > 0) throw new Exception($"Seek or autohide failed {mp.Time} {chrome.Opacity}");

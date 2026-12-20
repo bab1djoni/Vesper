@@ -9,6 +9,7 @@ mod anime;
 mod bridge;
 mod cache;
 pub(super) mod gallery;
+mod mobile;
 mod pages;
 mod zona;
 use cache::Session;
@@ -112,13 +113,19 @@ async fn process(request: Value, bridge: &bridge::Bridge) -> Result<(), ()> {
             if (film["series"] != true && !detail) || film["anime"] == true {
                 return Err(());
             }
-            let path = zona::path(&session, film).await?;
-            if path.is_empty() {
-                return Err(());
-            }
             let (kind, suffix) = match request["season"].as_i64() {
                 Some(n @ 1..=999) => ("zona.episodes", format!("/season-{n}")),
                 None if request["season"].is_null() => ("zona.seasons", String::new()),
+                _ => return Err(()),
+            };
+            let id = text(&film["id"]);
+            let mobile = || mobile::guide(&session, film, request["season"].as_i64());
+            if id.starts_with("mzona-") || (id.starts_with("num-") && film["mobile"] == true) {
+                return send(mobile().await?);
+            }
+            let path = match zona::path(&session, film).await {
+                Ok(path) if !path.is_empty() => path,
+                Err(_) if id.starts_with("num-") => return send(mobile().await?),
                 _ => return Err(()),
             };
             let html = session

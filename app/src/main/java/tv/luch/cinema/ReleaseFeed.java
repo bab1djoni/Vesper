@@ -138,6 +138,7 @@ final class ReleaseFeed {
     void list(boolean series,int year,CatalogCore.Query term,Luch.Answer<List<Film>> done){
         feed(url(series,year),series,term,done);
     }
+    void remember(String address,List<Film> rows){lists.put(address,rows);}
     private void feed(String address,Boolean series,CatalogCore.Query term,Luch.Answer<List<Film>> done){
         Luch.Answer<List<Film>> filter=rows->{
             if(rows==null||term==null){done.accept(rows);return;}
@@ -152,7 +153,7 @@ final class ReleaseFeed {
             try{
                 List<Film> rows=parse(Luch.get(address,LIMIT),raw->CatalogCore.feed(series,raw,LIMIT));
                 app.ui.post(()->{
-                    if(!rows.isEmpty())lists.put(address,rows);
+                    if(!rows.isEmpty())remember(address,rows);
                     requests.finish(address,rows);
                 });
             }catch(Exception e){app.ui.post(()->requests.finish(address,lists.offline(address)));}

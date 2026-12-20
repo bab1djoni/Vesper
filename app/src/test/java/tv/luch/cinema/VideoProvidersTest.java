@@ -202,6 +202,22 @@ public class VideoProvidersTest {
         }finally{for(Process child:children)child.destroy();}
     }
 
+    @Test public void engineResolvesAnimeVostEpisodeWithoutPlayback()throws Exception{
+        String binary=System.getenv("VESPER_TEST_ENGINE");
+        Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE"))&&binary!=null&&!binary.isEmpty());
+        Process child=new ProcessBuilder(binary,"session-v1").start();
+        try{
+            VideoProviders videos=new VideoProviders(new ProviderSession.Pool(()->child));
+            Film film=new Film("{'id':'anime-1535','name':'Тетрадь смерти','original':'Death Note',"+
+                "'year':2006,'type':'series','season':1}");
+            StreamTarget target=StreamTarget.of(film,film.id+":1:2");
+            List<Source> rows=videos.anime(AnimeRoute.ANIMEVOST,target);
+            assertFalse(rows.isEmpty());
+            assertEquals(720,rows.get(0).height);
+            assertTrue(rows.get(0).uri.startsWith("https://video.animetop.info/720/"));
+        }finally{child.destroy();}
+    }
+
     @Test public void engineResolvesTwoSameBandEpisodesWithoutPlayback()throws Exception{
         String binary=System.getenv("VESPER_TEST_ENGINE");
         Assume.assumeTrue("1".equals(System.getenv("VESPER_LIVE"))&&binary!=null&&!binary.isEmpty());

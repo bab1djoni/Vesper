@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use vesper_torrent::endpoints::LIB_IMAGES;
+
 mod liberty;
 mod shiki;
 #[cfg(test)]

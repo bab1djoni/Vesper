@@ -399,13 +399,9 @@ internal static class CinemaPlayback
             throw new InvalidOperationException("Выберите сезон и серию.");
 
         string key = CacheKey(film, safeSeason, safeEpisode);
-        if (PrepareCache.Cached(key) is { } cached)
-        {
-            Interlocked.Increment(ref _prepareCacheHits);
-            return cached;
-        }
         return await PrepareCache.ResolveAsync(key, ct, token =>
-            FetchPreparationAsync(film, key, safeSeason, safeEpisode, retryConnection, token)).ConfigureAwait(false);
+            FetchPreparationAsync(film, key, safeSeason, safeEpisode, retryConnection, token),
+            onReuse: () => Interlocked.Increment(ref _prepareCacheHits)).ConfigureAwait(false);
     }
 
     private static async Task<CinemaPreparation> FetchPreparationAsync(Film film, string key, int safeSeason,

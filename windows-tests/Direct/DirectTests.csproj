@@ -16,7 +16,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Desktop/LoopbackRangeServer.cs" Link="LoopbackRangeServer.cs" />
-    <Content Include="../Segmented/fixtures/fmp4/*" Link="fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Silent, seekable MP4. ffmpeg -f lavfi -i color=c=navy:size=160x90:rate=10 -f lavfi -i anullsrc=r=16000:cl=mono -t 65 -c:a aac -c:v libx264 -g 10 -bf 0 -movflags +faststart seek.mp4 -->
+    <Content Include="seek.mp4" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../windows/Vesper.csproj" />
   </ItemGroup>
   <Import Project="../CatalogEngine.targets" />

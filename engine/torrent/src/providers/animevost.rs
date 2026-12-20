@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::sync::LazyLock;
 use url::form_urlencoded;
 
+mod site;
+
 const SEARCH: &str = "https://api.animevost.org/v1/search";
 const PLAYLIST: &str = "https://api.animevost.org/v1/playlist";
 const MAX_BODY: usize = 512 << 10;
@@ -300,6 +302,18 @@ fn has_episodes(value: Option<&Value>) -> bool {
     }
 }
 
+fn episode_matches(name: &str, episode: i32) -> bool {
+    let name = name.trim().replace('\u{a0}', " ");
+    if episode == 0 {
+        return name.to_lowercase() == "фильм";
+    }
+    name.encode_utf16().count() <= 40
+        && EPISODE
+            .captures(&name)
+            .and_then(|c| c[1].parse::<i32>().ok())
+            == Some(episode)
+}
+
 fn playlist(body: &str, episode: i32) -> Vec<Stream> {
     if body.len() > MAX_BODY {
         return vec![];
@@ -314,15 +328,7 @@ fn playlist(body: &str, episode: i32) -> Vec<Stream> {
         let Some(name) = row["name"].as_str() else {
             return false;
         };
-        let name = name.trim().replace('\u{a0}', " ");
-        if episode == 0 {
-            return name.to_lowercase() == "фильм";
-        }
-        name.encode_utf16().count() <= 40
-            && EPISODE
-                .captures(&name)
-                .and_then(|c| c[1].parse::<i32>().ok())
-                == Some(episode)
+        episode_matches(name, episode)
     });
     let Some(row) = matches.next() else {
         return vec![];
@@ -354,11 +360,17 @@ pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error
         return Ok(vec![]);
     }
     let search = Search::new(q);
-    let Some(id) = search.lookup(http, q).await? else {
-        return Ok(vec![]);
+    let api = async {
+        let Some(id) = search.lookup(http, q).await? else {
+            return Ok(vec![]);
+        };
+        let body = http.post(PLAYLIST, &format!("id={id}"), MAX_BODY).await?;
+        Ok(playlist(&body, q.episode))
     };
-    let body = http.post(PLAYLIST, &format!("id={id}"), MAX_BODY).await?;
-    Ok(playlist(&body, q.episode))
+    match api.await {
+        Err(Error::Network | Error::Status(500..=599)) => site::resolve(http, &search, q).await,
+        result => result,
+    }
 }
 
 #[cfg(test)]

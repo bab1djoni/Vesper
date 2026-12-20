@@ -1,0 +1,203 @@
+// Alternate Zona metadata when the web catalog is unavailable. Keep feed IDs
+// for bookmarks. Mobile IDs are not web slugs or TMDB IDs.
+use super::*;
+use pages::{card, Page};
+use std::collections::BTreeSet;
+use vesper_torrent::{exact_mobile, mobile_search};
+
+fn image(id: i64, kind: &str) -> String {
+    if !(1..=i32::MAX as i64).contains(&id) {
+        return String::new();
+    }
+    format!(
+        "https://img1.zonapic.com/images/{kind}/{}/{id}.jpg",
+        id / 1000
+    )
+}
+
+fn film(row: &Value) -> Option<Value> {
+    let series = match text(&row["_type"]) {
+        "Movie" => false,
+        "Serial" => true,
+        _ => return None,
+    };
+    let id = text(&row["id"]).parse::<i32>().ok()?;
+    let title = text(&row["name"]["ru"]).trim();
+    let year = num(&row["year"]);
+    if id <= 0
+        || id.to_string() != text(&row["id"])
+        || !(1900..=2100).contains(&year)
+        || title.is_empty()
+        || title.encode_utf16().count() > 250
+    {
+        return None;
+    }
+    // Counts in Film are used to synthesize 1...n when no guide is available.
+    // Never use the total across seasons or fill gaps in a series.
+    let episodes = if series {
+        let (seasons, first) = episode_numbers(row, 1);
+        if seasons.is_empty() {
+            return None;
+        }
+        first
+            .iter()
+            .copied()
+            .zip(1..)
+            .take_while(|(a, b)| a == b)
+            .count()
+    } else {
+        0
+    };
+    let original = text(&row["name"]["original"]);
+    let overview = text(&row["description"]["ru"]);
+    let rating = row["ratings"]["zona"]["value"]
+        .as_f64()
+        .filter(|v| (0.0..=10.0).contains(v))
+        .unwrap_or_default();
+    let poster = image(id.into(), "film_240");
+    let backdrop = image(num(&row["backdropId"]), "backdrop_1280");
+    Some(card(json!({
+        "id":format!("mzona-{id}"),"mobile":true,"title":title,"year":year,"series":series,"episodes":episodes,
+        "original":original.chars().take(250).collect::<String>(),
+        "minutes":num(&row["runtime"]).clamp(0,10000),"rating":rating,
+        "overview":overview.chars().take(4096).collect::<String>(),
+        "poster":poster,"backdrop":if backdrop.is_empty(){&poster}else{&backdrop}
+    })))
+}
+
+fn exact<'a>(cards: &'a Value, item: &Value) -> Option<&'a Value> {
+    exact_mobile(
+        cards,
+        text(&item["title"]),
+        text(&item["original"]),
+        num(&item["year"]).try_into().ok()?,
+        item["series"] == true,
+        text(&item["id"]).strip_prefix("mzona-"),
+    )
+}
+
+async fn related(s: &Session, seed: &Value) -> Result<(Option<Value>, Vec<Value>), ()> {
+    // Use the release title as a discovery query. Only an unambiguous exact
+    // match inherits its identity. Other results remain independent cards.
+    let title = text(&seed["title"]);
+    let term = if seed["series"] == true {
+        title
+            .split(|c: char| !c.is_alphanumeric())
+            .find(|word| word.chars().count() >= 5)
+            .unwrap_or(title)
+    } else {
+        title
+    };
+    let cards = s.json(&mobile_search(term)).await?;
+    let rows = cards["data"]
+        .as_array()
+        .filter(|a| a.len() <= 200)
+        .ok_or(())?;
+    let matched = exact(&cards, seed).and_then(film).map(|mut hit| {
+        hit["id"] = seed["id"].clone();
+        if hit["rating"] == 0.0 {
+            hit["rating"] = seed["rating"].clone()
+        }
+        hit["countries"] = seed["countries"].clone();
+        hit
+    });
+    let other = rows
+        .iter()
+        .filter_map(film)
+        .filter(|r| r["series"] == seed["series"])
+        .take(16)
+        .collect();
+    Ok((matched, other))
+}
+
+pub(super) async fn listing(
+    s: &Session,
+    series: bool,
+    page: i64,
+    query: Option<(&str, i64)>,
+    deadline: tokio::time::Instant,
+) -> Result<Page, ()> {
+    let mut result = Page::default();
+    if let Some((title, year)) = query {
+        let cards = s.json(&mobile_search(title)).await?;
+        let rows = cards["data"]
+            .as_array()
+            .filter(|a| a.len() <= 200)
+            .ok_or(())?;
+        result.items = rows
+            .iter()
+            .filter(|r| year == 0 || num(&r["year"]) == year)
+            .filter_map(film)
+            .collect();
+    } else {
+        const SIZE: usize = 12;
+        let feed = zona::feed(s, if series { "tv_id" } else { "movies_id" }, Some(series)).await?;
+        let offset = (page as usize - 1).saturating_mul(SIZE);
+        let rows = feed.get(offset..).unwrap_or_default();
+        result.more = rows.len() > SIZE;
+        let mut extra = Vec::new();
+        let mut seen = BTreeSet::new();
+        for group in rows[..rows.len().min(SIZE)].chunks(6) {
+            let answers = futures_util::future::join_all(group.iter().map(|seed| async move {
+                tokio::time::timeout_at(deadline, related(s, seed))
+                    .await
+                    .unwrap_or(Err(()))
+            }))
+            .await;
+            if answers.iter().all(Result::is_err) {
+                break;
+            }
+            for (hit, others) in answers.into_iter().flatten() {
+                result.items.extend(hit);
+                extra.extend(
+                    others
+                        .into_iter()
+                        .filter(|v| seen.insert(text(&v["id"]).to_owned())),
+                );
+            }
+            if extra.len() >= 20 {
+                break;
+            }
+        }
+        result.items.extend(extra.into_iter().take(20));
+    }
+    // A partial page must never replace a complete cached result.
+    Ok(result)
+}
+
+fn episode_numbers(row: &Value, season: i64) -> (BTreeSet<i64>, BTreeSet<i64>) {
+    let episodes = &row["episodes"];
+    let mut seasons = BTreeSet::new();
+    let mut numbers = BTreeSet::new();
+    for code in array(episodes).iter().take(10000) {
+        let Some((a, b)) = text(code).strip_prefix('S').and_then(|v| v.split_once('E')) else {
+            continue;
+        };
+        let (Ok(sn @ 1..=999), Ok(ep @ 1..=99999)) = (a.parse::<i64>(), b.parse::<i64>()) else {
+            continue;
+        };
+        if format!("S{sn:02}E{ep:02}") != text(code) {
+            continue;
+        }
+        seasons.insert(sn);
+        if sn == season {
+            numbers.insert(ep);
+        }
+    }
+    (seasons, numbers)
+}
+
+pub(super) async fn guide(s: &Session, item: &Value, season: Option<i64>) -> Result<Value, ()> {
+    let title = text(&item["title"]);
+    if title.is_empty() || title.encode_utf16().count() > 250 {
+        return Err(());
+    }
+    let cards = s.json(&mobile_search(title)).await?;
+    let row = exact(&cards, item).ok_or(())?;
+    let film = film(row).ok_or(())?;
+    let (seasons, numbers) = episode_numbers(row, season.unwrap_or(1));
+    let rows: Vec<_> = numbers.iter().map(|n| json!({"number":n})).collect();
+    Ok(
+        json!({"overview":film["overview"],"backdrop":film["backdrop"],"seasons":seasons,"numbers":numbers,"episodes":rows}),
+    )
+}

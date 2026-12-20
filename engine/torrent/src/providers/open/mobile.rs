@@ -15,15 +15,45 @@ static RT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^https://rutube\.ru/(?:video|play/embed)/([0-9a-f]{32})/?$").unwrap()
 });
 
-async fn request(http: &Http, method: &str, params: Value) -> Result<Value, Error> {
-    read(
-        http,
-        &format!(
-            "https://apirn1.mzona.net/{method}?params={}",
-            encode(&params.to_string())
-        ),
+pub fn exact_mobile<'a>(
+    cards: &'a Value,
+    title: &str,
+    original: &str,
+    year: i32,
+    series: bool,
+    candidate: Option<&str>,
+) -> Option<&'a Value> {
+    let items = list(&cards["data"]);
+    if items.len() > 200 {
+        return None;
+    }
+    let names = [normalize(title), normalize(original)];
+    let kind = if series { "Serial" } else { "Movie" };
+    let mut matched = items.iter().filter(|row| {
+        row["_type"] == kind
+            && number(&row["year"]) == year
+            && candidate.is_none_or(|k| k == id(&row["id"]))
+            && ["ru", "en", "original"].iter().any(|k| {
+                let name = normalize(text(&row["name"][*k]));
+                !name.is_empty() && names.contains(&name)
+            })
+    });
+    let card = matched.next()?;
+    matched.next().is_none().then_some(card)
+}
+
+pub fn mobile_search(title: &str) -> String {
+    endpoint("search", json!({"query":title}))
+}
+fn endpoint(method: &str, params: Value) -> String {
+    format!(
+        "https://apirn1.mzona.net/{method}?params={}",
+        encode(&params.to_string())
     )
-    .await
+}
+
+async fn request(http: &Http, method: &str, params: Value) -> Result<Value, Error> {
+    read(http, &endpoint(method, params)).await
 }
 
 pub(super) async fn find(http: &Http, q: &Query) -> Result<Vec<Source>, Error> {
@@ -36,29 +66,18 @@ pub(super) async fn find(http: &Http, q: &Query) -> Result<Vec<Source>, Error> {
         )
         .await?
     } else {
-        request(http, "search", json!({"query":q.title})).await?
+        read(http, &mobile_search(&q.title)).await?
     };
-    let items = list(&cards["data"]);
-    if items.len() > 128 {
-        return Ok(vec![]);
-    }
-    let names = [normalize(&q.title), normalize(&q.original)];
-    let kind = if q.series() { "Serial" } else { "Movie" };
-    let mut matched = items.iter().filter(|row| {
-        row["_type"] == kind
-            && number(&row["year"]) == q.year
-            && candidate.as_ref().is_none_or(|k| *k == id(&row["id"]))
-            && ["ru", "en", "original"].iter().any(|k| {
-                let name = normalize(text(&row["name"][*k]));
-                !name.is_empty() && names.contains(&name)
-            })
-    });
-    let Some(card) = matched.next() else {
+    let Some(card) = exact_mobile(
+        &cards,
+        &q.title,
+        &q.original,
+        q.year,
+        q.series(),
+        candidate.as_deref(),
+    ) else {
         return Ok(vec![]);
     };
-    if matched.next().is_some() {
-        return Ok(vec![]);
-    }
     let key = number(&card["id"]);
     let types = list(&card["movieSourceTypes"]);
     if key <= 0 || key.to_string() != id(&card["id"]) || types.len() > 128 {

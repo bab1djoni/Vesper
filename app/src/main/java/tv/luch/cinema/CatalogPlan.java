@@ -43,6 +43,10 @@ final class CatalogPlan {
     static CatalogPlan anime(boolean tv,int mode,int index,CatalogCore.Query term,int year){
         return anime(tv,mode,index,term,year,Calendar.getInstance().get(Calendar.YEAR));
     }
+    JSONObject route(long now,long retryAt,boolean failed){
+        return PlaybackCore.call("catalog.animeRoute","primary",primary,"backup",backup,
+            "latest",latest,"now",now,"retryAt",retryAt,"failed",failed);
+    }
     static String detail(int id,String field){
         return PlaybackCore.call("catalog.plan","kind","details","id",id).optString(field);
     }

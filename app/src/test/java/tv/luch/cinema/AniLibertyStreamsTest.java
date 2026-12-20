@@ -92,6 +92,50 @@ public class AniLibertyStreamsTest {
         }finally{resume.countDown();worker.shutdownNow();}
     }
 
+    @Test public void cancellingFirstCallerKeepsJoinedLookupAlive()throws Exception{
+        EpisodeCache cache=new EpisodeCache("aniliberty");
+        CountDownLatch started=new CountDownLatch(1),resume=new CountDownLatch(1);
+        FutureTask<List<Source>> first=new FutureTask<>(()->cache.resolve("a",()->{
+            started.countDown();
+            try{if(!resume.await(5,TimeUnit.SECONDS))throw new IOException();}
+            catch(InterruptedException stopped){throw new InterruptedIOException();}
+            return Collections.singletonList(new Source(VIDEO,"1080p",1080,-1));
+        }));
+        EpisodeCache.Loader unexpected=()->{throw new AssertionError("Unexpected second lookup");};
+        FutureTask<List<Source>> second=new FutureTask<>(()->cache.resolve("a",unexpected));
+        Thread owner=new Thread(first),waiter=new Thread(second);
+        try{
+            owner.start();
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            waiter.start();
+            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+            while(waiter.getState()!=Thread.State.WAITING && System.nanoTime()<until)Thread.sleep(1);
+            assertEquals(Thread.State.WAITING,waiter.getState());
+            owner.interrupt();
+            assertTrue(assertThrows(ExecutionException.class,()->first.get(3,TimeUnit.SECONDS))
+                    .getCause() instanceof InterruptedIOException);
+            resume.countDown();
+            assertSame(second.get(3,TimeUnit.SECONDS),cache.resolve("a",unexpected));
+        }finally{resume.countDown();owner.interrupt();waiter.interrupt();}
+    }
+
+    @Test public void cancellingLastCallerInterruptsLoaderAndAllowsRetry()throws Exception{
+        EpisodeCache cache=new EpisodeCache("aniliberty");
+        CountDownLatch started=new CountDownLatch(1),stopped=new CountDownLatch(1);
+        ExecutorService callers=Executors.newSingleThreadExecutor();
+        try{
+            Future<List<Source>> first=callers.submit(()->cache.resolve("a",()->{
+                started.countDown();
+                try{Thread.sleep(5000);throw new AssertionError("Load was not cancelled");}
+                catch(InterruptedException e){stopped.countDown();throw new InterruptedIOException();}
+            }));
+            assertTrue(started.await(3,TimeUnit.SECONDS));
+            first.cancel(true);
+            assertTrue(stopped.await(3,TimeUnit.SECONDS));
+            assertEquals(1,cache.resolve("a",()->Collections.singletonList(new Source(VIDEO,"1080p",1080,-1))).size());
+        }finally{callers.shutdownNow();}
+    }
+
     @Test public void resetDuringLookupDoesNotRestoreTheOldStream()throws Exception{
         Film film=new Film("{'id':'anime-40','name':'Тест','year':2024,'shiki':40,'liberty':73}");
         StreamTarget target=StreamTarget.of(film,film.id);

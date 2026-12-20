@@ -300,7 +300,7 @@ internal static class Program
         {
             await WithIsolatedCache(async () =>
             {
-                const string expectedUrl = "https://aniliberty.top/api/v1/anime/releases/list?ids=9827&include=id,episodes.ordinal,episodes.release_id,episodes.preview";
+                const string expectedUrl = "https://api.anilibria.app/api/v1/anime/releases/list?ids=9827&include=id,episodes.ordinal,episodes.release_id,episodes.preview";
                 const string json = """
                     {"data":[
                       {"id":9999,"episodes":[{"ordinal":1,"release_id":9827,"preview":{"preview":"/storage/releases/episodes/previews/9827/9/wrongrow.jpg"}}]},
@@ -331,8 +331,8 @@ internal static class Program
                 IReadOnlyList<string> urls = await GalleryService.LoadAsync(film, CancellationToken.None);
                 string[] expected =
                 {
-                    "https://aniliberty.top/storage/releases/episodes/previews/9827/1/ep1.jpg",
-                    "https://aniliberty.top/storage/releases/episodes/previews/9827/3/ep3.jpg"
+                    "https://api.anilibria.app/storage/releases/episodes/previews/9827/1/ep1.jpg",
+                    "https://api.anilibria.app/storage/releases/episodes/previews/9827/3/ep3.jpg"
                 };
                 using var document = System.Text.Json.JsonDocument.Parse(json);
                 var shared = System.Text.Encoding.UTF8.GetBytes(document.RootElement.GetProperty("data")[1].GetRawText());
@@ -341,7 +341,7 @@ internal static class Program
                 Assert(reused.SequenceEqual(expected), "shared AniLiberty episode previews");
                 Assert(urls.SequenceEqual(expected), "aniliberty previews: " + string.Join(",", urls));
                 Assert(!urls.Contains(film.Backdrop), "backdrop preview repeated");
-                Assert(urls.All(url => url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal)), "foreign host");
+                Assert(urls.All(url => url.StartsWith("https://api.anilibria.app/", StringComparison.Ordinal)), "foreign host");
                 Assert(calls.Count == 1 && calls[0] == expectedUrl, "requests: " + string.Join(",", calls));
             });
         });
@@ -371,7 +371,7 @@ internal static class Program
                 CatalogHttp.NetworkOverride = (url, _, _) =>
                 {
                     calls.Add(url);
-                    if (url.Contains("aniliberty", StringComparison.OrdinalIgnoreCase))
+                    if (url.StartsWith("https://api.anilibria.app/api/v1/", StringComparison.Ordinal))
                     {
                         anilibertyCalls++;
                         throw new IOException("aniliberty must not be called");
@@ -408,7 +408,7 @@ internal static class Program
                 int anilibertyCalls = 0;
                 CatalogHttp.NetworkOverride = (url, _, _) =>
                 {
-                    if (url.Contains("aniliberty", StringComparison.OrdinalIgnoreCase))
+                    if (url.StartsWith("https://api.anilibria.app/api/v1/", StringComparison.Ordinal))
                     {
                         anilibertyCalls++;
                         throw new IOException("offline simulation");

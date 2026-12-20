@@ -23,12 +23,15 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet build windows/Vesper.csproj -c Release
-      - run: dotnet build windows-tests/Cinema -c Release
+      - run: dotnet run --project windows-tests/Cinema -c Release -- options-offline
+      - run: dotnet run --project windows-tests/Desktop -c Release
+      - run: dotnet run --project windows-tests/DownloadSmoke -c Release
       - run: dotnet run --project windows-tests/Torrents -c Release
       - run: dotnet run --project windows-tests/State -c Release
       - run: dotnet run --project windows-tests/Catalog -c Release
         id: catalog
       - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
+      - run: dotnet run --no-build --project windows-tests/Direct -c Release -- --site-ui
       - run: dotnet run --project windows-tests/Anime -c Release
       - run: dotnet run --project windows-tests/Filters -c Release
       - run: dotnet run --project windows-tests/Gallery -c Release
