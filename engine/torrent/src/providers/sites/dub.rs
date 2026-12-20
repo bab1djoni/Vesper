@@ -1,16 +1,7 @@
-use super::{
-    css, get, text, unique, variants, ElementRef, Error, Html, Http, LazyLock, Regex, Stream,
-    Target, DUB,
-};
+use super::{css, get, text, unique, variants, ElementRef, Error, Html, Http, Stream, Target, DUB};
 
 const PLAYER: &str = "https://player.ladonyvesna2005.info";
-static PATH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A/s[0-9]{1,3}/[a-f0-9]{32}\z").unwrap());
-static VARIANT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-    r"\Ahttps://cdn[0-9]+\.anivids\.link/vod[0-9]+(/s[0-9]{1,3}/[a-f0-9]{32})/[a-z0-9]+\.mp4/chunk\.m3u8(?:\?[^\s#\\]*)?\z"
-).unwrap()
-});
+use crate::provider_url::DUB_PATH as PATH;
 
 pub(super) fn matches_card(link: ElementRef<'_>, target: &Target<'_>) -> bool {
     // The year itself is a link. HTML5 parsers close the outer anchor before it.
@@ -76,7 +67,7 @@ async fn master(http: &Http, path: &str) -> Result<Vec<Stream>, Error> {
     Ok(variants(&playlist)
         .into_iter()
         .filter_map(|(height, url)| {
-            if &VARIANT.captures(url)?[1] != path {
+            if !crate::provider_url::allowed("anidub", url, path) {
                 return None;
             }
             let mut row = Stream::new(height, url, "AniDUB");

@@ -3,7 +3,6 @@ package tv.luch.cinema;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import org.json.*;
 
@@ -16,13 +15,8 @@ final class AnimeCatalog {
     private final Luch app;
     private final Executor worker=Executors.newSingleThreadExecutor();
     private final Luch.Requests<List<Film>> pending=new Luch.Requests<>();
-    private final Map<String,List<Film>> pages=new LinkedHashMap<String,List<Film>>(16,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,List<Film>> e){return size()>12;}
-    };
-    private final Map<String,Long> fetched=new HashMap<>();
-    private final Map<String,Film> details=new LinkedHashMap<String,Film>(24,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,Film> e){return size()>32;}
-    };
+    private final CatalogCache<List<Film>> pages=new CatalogCache<>("anime",CatalogPlan.limit("pageLimit"));
+    private final CatalogCache<Film> details=new CatalogCache<>("Detail",CatalogPlan.limit("detailsLimit"));
     private final Luch.Requests<Film> looking=new Luch.Requests<>();
     private long nextRequest,tryPrimaryAfter;
     private final RussianReleases russian=new RussianReleases();
@@ -31,7 +25,7 @@ final class AnimeCatalog {
     AnimeCatalog(Luch app){
         this.app=app;
         videos=app.videos;
-        online=new AniLiberty(EmbeddedStreams.launcher(app));
+        online=new AniLiberty(app.providers);
     }
     static boolean owns(Film f){return f!=null&&f.id.startsWith("anime-");}
     static String text(JSONObject obj,String field){
@@ -45,21 +39,13 @@ final class AnimeCatalog {
         return CatalogCore.call("anime.season",new JSONObject().put("title",title)).getInt("season");
     }
     static String page(boolean tv,int mode,int index){
-        if(tv&&mode==3)return LIB+"/api/v1/anime/releases/latest?limit=28&page="+(index+1);
-        String query=mode==0?"order=popularity&kind="+(tv?"tv":"movie"):
-            "kind="+(tv?"tv":"movie")+"&status="+(tv&&mode==1?"ongoing&order=popularity":"released&order=aired_on");
-        return SHIKI+"/api/animes?"+query+"&page="+(index+1)+"&limit=28&censored=true";
+        return CatalogPlan.anime(tv,mode,index,null,0).primary;
     }
     static int queryYear(String term){return new CatalogCore.Query(term,true).year;}
-    static String searchUrl(String term)throws IOException{return searchUrl(new CatalogCore.Query(term,true));}
-    private static String searchUrl(CatalogCore.Query term)throws IOException{
-        int year=term.year;
-        String q=term.title;
-        if(year!=0&&q.isEmpty())
-            return SHIKI+"/api/animes?season="+year+"&order=popularity&limit=40&censored=true";
-        if(q.isEmpty()||q.length()>150)throw new IOException();
-        return SHIKI+"/api/animes?search="+URLEncoder.encode(q,"UTF-8").replace("+","%20")+
-            "&limit=40&censored=true"+(year>0?"&season="+year:"");
+    static String searchUrl(String term)throws IOException{
+        CatalogPlan plan=CatalogPlan.anime(false,0,0,new CatalogCore.Query(term,true),0);
+        if(plan.primary.isEmpty())throw new IOException();
+        return plan.primary;
     }
     // Retain the Android history schema. Only catalog fields may reach a saved Film.
     static List<Film> cards(JSONObject result)throws JSONException{
@@ -92,37 +78,32 @@ final class AnimeCatalog {
     private String read(String url)throws Exception{
         long wait=nextRequest-android.os.SystemClock.elapsedRealtime();
         if(wait>0)Thread.sleep(wait);
-        nextRequest=android.os.SystemClock.elapsedRealtime()+700;
+        nextRequest=android.os.SystemClock.elapsedRealtime()+CatalogPlan.limit("spacingMs");
         return new String(Luch.get(url,3*1024*1024),StandardCharsets.UTF_8);
     }
-    private List<Film> load(String url,boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview)throws Exception{
-        if(url.startsWith(LIB+"/"))return VideoSearch.latest(read(url));
-        int year=term==null?archiveYear:term.year;
+    private List<Film> load(CatalogPlan plan,Luch.Answer<List<Film>> preview)throws Exception{
+        if(plan.latest)return VideoSearch.latest(read(plan.primary));
         if(android.os.SystemClock.elapsedRealtime()>=tryPrimaryAfter){
             List<Film> primary=null;
-            try{primary=parse(read(url),false,year);}
+            try{primary=parse(read(plan.primary),false,plan.year);}
             catch(IOException|JSONException e){
-                tryPrimaryAfter=android.os.SystemClock.elapsedRealtime()+TimeUnit.MINUTES.toMillis(10);
+                tryPrimaryAfter=android.os.SystemClock.elapsedRealtime()+CatalogPlan.limit("retryMs");
             }
             if(primary!=null)return russian.filter(primary,preview);
         }
-        int current=Calendar.getInstance().get(Calendar.YEAR);
-        String other=AnimeBackup.url(tv,mode,index,term,archiveYear,current);
-        int exact=term==null&&mode!=0&&!(tv&&mode==1)?current:year;
-        return russian.filter(AnimeBackup.parse(read(other),exact,term==null?(tv?"tv":"movie"):""),preview);
+        return russian.filter(AnimeBackup.parse(read(plan.backup),plan.exact,plan.type),preview);
     }
     void list(boolean tv,int mode,int index,CatalogCore.Query term,int archiveYear,Luch.Answer<List<Film>> preview,Luch.Answer<List<Film>> done){
-        String url;
-        try{url=term==null?page(tv,mode,index)+(archiveYear>0&&mode==0?"&season="+archiveYear:""):searchUrl(term);}
-        catch(IOException e){app.ui.post(()->done.accept(null));return;}
-        cached(url,()->load(url,tv,mode,index,term,archiveYear,rows->app.ui.post(()->preview.accept(rows))),done);
+        CatalogPlan plan=CatalogPlan.anime(tv,mode,index,term,archiveYear);
+        if(plan.primary.isEmpty()){app.ui.post(()->done.accept(null));return;}
+        cached(plan.primary,()->load(plan,rows->app.ui.post(()->preview.accept(rows))),done);
     }
     void videoSearch(CatalogCore.Query term,Luch.Answer<List<Film>> done){
         cached("video:"+term.title+"|"+term.year,()->VideoSearch.search(term),done);
     }
     private void cached(String url,Callable<List<Film>> load,Luch.Answer<List<Film>> done){
         List<Film> hit=pages.get(url);
-        if(hit!=null&&android.os.SystemClock.elapsedRealtime()-fetched.get(url)<TimeUnit.MINUTES.toMillis(8)){
+        if(hit!=null){
             app.ui.post(()->done.accept(hit));return;
         }
         if(!pending.first(url,done))return;
@@ -130,11 +111,10 @@ final class AnimeCatalog {
             try{
                 List<Film> rows=load.call();
                 app.ui.post(()->{
-                    pages.put(url,rows);fetched.keySet().retainAll(pages.keySet());
-                    fetched.put(url,android.os.SystemClock.elapsedRealtime());
+                    pages.put(url,rows);
                     pending.finish(url,rows);
                 });
-            }catch(Exception e){app.ui.post(()->pending.finish(url,hit));}
+            }catch(Exception e){app.ui.post(()->pending.finish(url,pages.offline(url)));}
         });
     }
     void detail(Film f,Luch.Answer<Film> done){
@@ -146,7 +126,7 @@ final class AnimeCatalog {
         worker.execute(()->{
             Film result=null;
             try{
-                Film item=parseTitle(new JSONObject(read(SHIKI+"/api/animes/"+id)));
+                Film item=parseTitle(new JSONObject(read(CatalogPlan.detail(id,"shiki"))));
                 if(item!=null&&item.id.equals(f.id)&&item.series==f.series&&item.year==f.year)result=item;
             }catch(Exception ignored){}
             Film found=result;
@@ -156,5 +136,5 @@ final class AnimeCatalog {
             });
         });
     }
-    void clear(){pages.clear();details.clear();fetched.clear();for(AnimeRoute route:AnimeRoute.values())route.clear(this);}
+    void clear(){pages.clear();details.clear();for(AnimeRoute route:AnimeRoute.values())route.clear(this);}
 }

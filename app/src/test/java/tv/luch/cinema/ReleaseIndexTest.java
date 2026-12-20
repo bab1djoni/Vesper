@@ -7,35 +7,18 @@ import static org.junit.Assert.*;
 import static tv.luch.cinema.ReleaseIndex.*;
 
 public class ReleaseIndexTest {
-    private static Film film(String name,int year,boolean series)throws Exception{
-        return new Film(new JSONObject().put("id","test").put("name",name)
-            .put("year",year).put("type",series?"series":"movie"));
+    @Test public void matchesOriginalWithoutMixingRemakeAndSequel()throws Exception{
+        Film original=toFilm(parse("movie","771","Один дома","1990","7,5 · 1990 · Комедия, Семейный"),"",null);
+        Film remake=toFilm(parse("movie","654974","Один дома","2021",null),"",null);
+        Film sequel=toFilm(parse("movie","772","Один дома 2","1992",null),"",null);
+        assertEquals("Комедия",original.genre());
+        assertEquals(Collections.singletonList(original),ReleaseFeed.matches(Arrays.asList(remake,sequel,original),
+            new CatalogCore.Query("ОДИН ДОМА (1990)",false)));
     }
-
-    @Test public void originalBeforeRemakeAndSequel()throws Exception{
-        Hit remake=parse("movie","654974","Один дома","2021","4,8 · 2021 · Комедия, Семейный");
-        Hit original=parse("movie","771","Один дома","1990","7,5 · 1990 · Комедия, Семейный");
-        Hit sequel=parse("movie","772","Один дома 2","1992",null);
-        List<Hit> results=rank(Arrays.asList(remake,sequel,original),film("ОДИН ДОМА",1990,false));
-        assertEquals(Arrays.asList(original,remake,sequel),results);
-        assertEquals("https://www.themoviedb.org/movie/771",original.url);
-        assertEquals("Один дома\u20031990\u2003Комедия",original.caption());
-    }
-    @Test public void typesDoNotCross()throws Exception{
-        Hit movie=parse("movie","42","Название","2014",null);
-        Hit show=parse("tv","42","Название","2014",null);
-        List<Hit> rows=Arrays.asList(movie,show);
-        assertEquals(Collections.singletonList(movie),rank(rows,film("Название",2014,false)));
-        assertEquals(Collections.singletonList(show),rank(rows,film("Название",2014,true)));
-        assertEquals("https://www.themoviedb.org/tv/42",show.url);
-    }
-    @Test public void missingYearAndDuplicate()throws Exception{
-        Hit partial=parse("movie","12","Елки!",null,null);
-        Hit duplicate=parse("movie","12","Ёлки!","0","7,0 · 2010 · Комедия");
-        Hit old=parse("movie","34","Елки","1999",null);
-        List<Hit> results=rank(Arrays.asList(partial,old,duplicate),film("Елки",2010,false));
-        assertEquals(Arrays.asList(duplicate,old),results);
-        assertEquals(2010,results.get(0).year);
+    @Test public void missingYearUsesSuggestionDetails()throws Exception{
+        Film parsed=toFilm(parse("movie","12","Ёлки!","0","7,0 · 2010 · Комедия"),"",null);
+        assertEquals(2010,parsed.year);
+        assertEquals("Комедия",parsed.genre());
     }
     @Test public void rejectUntrustedLinksAndUnknownTypes(){
         for(String id:Arrays.asList(null,"","0","-4","1/../../2","123?x","123#1","https://example.com/"))

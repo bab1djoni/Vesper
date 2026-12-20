@@ -1,4 +1,25 @@
 import Foundation
+
+extension Catalog {
+    static func parseDetail(_ html: String, film: Film) async throws -> Detail {
+        struct Request:Encodable {let op="zona.detail", profile="swift", html:String, path:String, series:Bool}
+        struct Result:Decodable {let overview:String, backdrop:String, seasons:[Int], numbers:[Int]}
+        let row:Result=try await call(Request(html:html,path:film.id,series:film.serial))
+        return Detail(summary:row.overview,image:trusted(row.backdrop,["imgzona.video","zonapic.com"]),
+                      seasons:row.seasons,episodes:row.numbers)
+    }
+
+    static func cards(_ html: String) async throws -> [Film] {
+        struct Request:Encodable {let op="zona.list", profile="swift", html:String}
+        struct Card:Decodable {let path:String, title:String, year:Int, poster:String, ratingText:String}
+        struct Result:Decodable {let cards:[Card]}
+        let result:Result=try await call(Request(html:html))
+        return result.cards.map { row in
+            Film(id:row.path,title:row.title,year:row.year,poster:trusted(row.poster,["zonapic.com"]),rating:row.ratingText)
+        }.filter(\.valid)
+    }
+}
+
 @main struct Checks {
     static func main() async throws {
         let cache=ReleaseDocument()
@@ -18,6 +39,9 @@ import Foundation
         let docs=try await [detailDoc,playerDoc,torrentDoc]
         let count=await requests.count
         precondition(Set(docs).count==1 && count==1)
+        let cached = try await cache.load(42,fetch:fetch)
+        let warmCount = await requests.count
+        precondition(warmCount==1 && cached==docs[0])
         _=try await cache.load(42,refresh:true,fetch:fetch)
         do {
             _=try await cache.load(43) {_ in docs[0]}
@@ -26,6 +50,31 @@ import Foundation
         _=try await cache.load(43,fetch:fetch)
         let total=await requests.count
         precondition(total==3)
+
+        // Cancellation must reach the native transport and cannot poison a retry.
+        let pool = RequestPool<Int>()
+        let (events, signal) = AsyncStream<String>.makeStream()
+        var iterator = events.makeAsyncIterator()
+        let waiting = Task {
+            try await pool.load("poster") {
+                signal.yield("started")
+                defer { signal.yield("stopped") }
+                try await Task.sleep(for:.seconds(5))
+                return 1
+            }
+        }
+        let started = await iterator.next()
+        precondition(started=="started")
+        waiting.cancel()
+        do {
+            _ = try await waiting.value
+            preconditionFailure("Accepted a cancelled request")
+        } catch is CancellationError {}
+        let stopped = await iterator.next()
+        precondition(stopped=="stopped")
+        let retry = try await pool.load("poster") { 2 }
+        precondition(retry==2)
+        signal.finish()
         precondition(Criteria(start:2010,sort:2,fresh:true).pageRules == Criteria(start:2010))
         let snippet = #"""
         <li class="results-item-wrap"><meta itemprop="image" content="https://img2.zonapic.com/a.jpg">
@@ -79,18 +128,37 @@ import Foundation
         precondition(unseen == [earlier])
         print("Offline checks passed")
         guard CommandLine.arguments.contains("--live") else { return }
-        await withTaskGroup(of: String.self) { group in
-            for shelf in [Shelf.movies, .shows, .anime, .search] {
+        let passed = await withTaskGroup(of: (String,Bool).self) { group in
+            for section in ["movies", "series", "anime", "search"] {
                 group.addTask {
                     do {
-                        let films = try await Catalog.list(shelf, query: shelf == .search ? "Москва" : "")
-                        guard let first = films.first else { return shelf.rawValue + " empty" }
-                        let detail = try await Catalog.detail(first)
-                        return "\(shelf.rawValue) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)"
-                    } catch { return "\(shelf.rawValue) \(error.localizedDescription)" }
+                        let page = try await Lookup(op:"catalog", section:section,
+                            query:section == "search" ? "Москва" : "", refresh:true).run()
+                        let films = (page.items ?? []).map(\.card)
+                        guard !films.isEmpty else { throw URLError(.zeroByteResource) }
+                        guard var card = films.first(where: { $0.valid || $0.anime || $0.id.hasPrefix("num-") }) else {
+                            return ("\(section) \(films.count), no catalog detail", section == "search")
+                        }
+                        if !card.valid, !card.anime {
+                            guard let path = try await Lookup(op:"path",film:card.record).run().path else {
+                                throw URLError(.cannotParseResponse)
+                            }
+                            card = Film(id:path,title:card.title,year:card.year,poster:card.poster)
+                        }
+                        let detail = try await Catalog.detail(card)
+                        return ("\(section) \(films.count), overview \(detail.summary.count), seasons \(detail.seasons.count), episodes \(detail.episodes.count)", true)
+                    } catch {
+                        return ("\(section) failed \(error)", false)
+                    }
                 }
             }
-            for await status in group { print(status) }
+            var ok = true
+            for await (status, success) in group {
+                print(status)
+                ok = ok && success
+            }
+            return ok
         }
+        if !passed { exit(1) }
     }
 }

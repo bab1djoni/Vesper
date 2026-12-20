@@ -40,9 +40,7 @@ public class ReleaseFeedTest {
     @Test public void readsGzipAndRussianYearSearch()throws Exception{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
         try(GZIPOutputStream zip=new GZIPOutputStream(bytes)){zip.write(feed());}
-        Stub child=new Stub(REPLY);
-        List<Film> rows=parse(bytes.toByteArray(),()->child);
-        assertArrayEquals(feed(),child.sent.toByteArray());
+        List<Film> rows=parseWithEngine(bytes.toByteArray(),false);
         assertEquals(1,ReleaseFeed.matches(rows,new CatalogCore.Query("ИнТерстеллар (2014)",false)).size());
         assertTrue(ReleaseFeed.matches(rows,new CatalogCore.Query("Интерстеллар 2015",false)).isEmpty());
         assertEquals(0,new CatalogCore.Query("1917",false).year);
@@ -67,7 +65,7 @@ public class ReleaseFeedTest {
             byte[] chunk=new byte[64*1024];
             for(int i=0;i<65;i++)zip.write(chunk);
         }
-        assertThrows(IOException.class,()->parse(bytes.toByteArray(),()->new Stub("[]")));
+        assertThrows(IOException.class,()->parseWithEngine(bytes.toByteArray(),false));
     }
     private List<Film> parseWithEngine(byte[] raw,Boolean series)throws Exception{
         return ReleaseFeed.parse(raw,data->CatalogCore.feed(series,data,4*1024*1024));

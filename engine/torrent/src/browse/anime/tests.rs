@@ -36,6 +36,12 @@ fn liberty_page_preserves_search_and_paging() {
         "data":[adult, blocked, wrong_poster, candidate, candidate],
         "meta":{"pagination":{"current_page":1,"total_pages":2}}
     }, "query":"Aria еж", "year":2005,"series":true,"limit":1});
+    let groups = handle("anime.batches", &request).unwrap();
+    assert_eq!(groups["hasMore"], true);
+    assert_eq!(
+        groups["batches"],
+        json!([{"indices":[3],"url":liberty::verification_url("77",false)}])
+    );
     let page = handle("anime.liberty", &request).unwrap();
     assert_eq!(page["indices"], json!([3]));
     assert_eq!(page["hasMore"], true);
@@ -227,6 +233,9 @@ fn tv_search_counts_distinct_releases_and_updates_the_first_slot() {
         json!([2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
     );
     assert_eq!(result["items"][0]["title"], "Название 2");
+    let groups = handle("anime.batches", &json!({"body":source,"tv":true})).unwrap();
+    assert_eq!(groups["batches"][0]["indices"], result["indices"]);
+    assert_eq!(rows(&groups["batches"]).len(), 1);
     assert_eq!(result["items"][14]["liberty"], 15);
 }
 
@@ -277,4 +286,24 @@ fn anime365_links_the_original_series_and_distinct_voiced_episodes() {
         req["body"][1]["series"]["myAnimeListId"] = json!(77);
         assert_eq!(handle("anime.voices", &req).unwrap()["confirmed"], false);
     }
+}
+
+#[test]
+fn latest_release_batches_use_original_slots_and_keep_the_last_duplicate() {
+    let mut candidate = liberty_row();
+    candidate["latest_episode"] = episode(2);
+    let mut source = vec![Value::Null; 29];
+    for index in [0, 13, 14, 28] {
+        source[index] = candidate.clone();
+    }
+    let groups = handle(
+        "anime.batches",
+        &json!({"body":source,"tv":true,"latest":true}),
+    )
+    .unwrap();
+    let url = liberty::verification_url("77", true);
+    assert_eq!(
+        groups["batches"],
+        json!([{"url":url,"indices":[13]},{"url":url,"indices":[14]}])
+    );
 }

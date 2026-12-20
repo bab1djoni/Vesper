@@ -16,7 +16,7 @@ internal static class ProviderTests
             {"sources":[{"provider":"ok","key":"123","voice":"Дубляж","seconds":3900},
                         {"provider":"rutube","key":"abc"},{"provider":"ok","key":"https://example.org/a"}]}
             """);
-        var source = DirectProvider.ReadSources(DirectProvider.Ok, film, search.RootElement).Single();
+        var source = MobileSourcesTests.ReadSources(DirectProvider.Ok, film, search.RootElement).Single();
         check(source is { Provider: "ОК", Key: "123", Voice: "Дубляж", DurationSeconds: 3900 } && source.Request == film,
             "keep only publication keys from the requested provider");
         var extract = DirectProvider.Request("ok", film, source);

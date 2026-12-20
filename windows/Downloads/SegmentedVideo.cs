@@ -21,6 +21,7 @@ internal static partial class SegmentedVideo
         if (source == null) throw new ArgumentNullException(nameof(source));
         if (tempPath == null) throw new ArgumentNullException(nameof(tempPath));
         string fullTemp = ValidateDestination(tempPath);
+        DownloadSpace.Require(fullTemp, 0);
         SegmentedUrl.ValidateSyntax(source);
         if (!source.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase))
             throw new IOException("Unsupported source format; expected an HLS playlist");
@@ -94,6 +95,7 @@ internal static partial class SegmentedVideo
                 createdOutput = true;
                 await using (output)
                 {
+                    DownloadSpace.Require(fullTemp, init.Length);
                     await output.WriteAsync(init.AsMemory(), ct).ConfigureAwait(false);
                     for (int i = 0; i < media.Segments.Count; i++)
                     {
@@ -106,6 +108,7 @@ internal static partial class SegmentedVideo
                             .ConfigureAwait(false);
                         if (fragment.Length == 0) throw new IOException("Empty HLS segment");
                         lastSequence = SegmentedMp4Inspector.ValidateFragment(fragment, info, lastSequence);
+                        DownloadSpace.Require(fullTemp, fragment.Length);
                         await output.WriteAsync(fragment.AsMemory(), ct).ConfigureAwait(false);
                     }
                     await output.FlushAsync(ct).ConfigureAwait(false);
@@ -129,10 +132,13 @@ internal static partial class SegmentedVideo
                         long remaining = MaxTotalMediaBytes - downloaded;
                         if (remaining <= 0) throw new IOException("HLS media exceeds size limit");
                         long limit = Math.Min(MaxSegmentBytes, remaining);
+                        DownloadSpace.Require(inputTs, 0);
                         validator.BeginSegment(i);
                         await transport.DownloadAsync(media.Segments[i].Url, limit, MediaTimeoutSeconds, ct,
                             async chunk =>
                             {
+                                if ((ts.Position >> 22) != ((ts.Position + chunk.Length) >> 22))
+                                    DownloadSpace.Require(inputTs, 0);
                                 validator.Feed(chunk.Span);
                                 await ts.WriteAsync(chunk, ct).ConfigureAwait(false);
                             }, OnBytes).ConfigureAwait(false);
@@ -143,8 +149,12 @@ internal static partial class SegmentedVideo
                 validator.EndStream();
                 ct.ThrowIfCancellationRequested();
                 finalizing?.Invoke();
+                DownloadSpace.Require(outputMp4, downloaded, remux: true);
+                DownloadSpace.Require(fullTemp, downloaded, remux: true);
                 await SegmentedRemuxer.RemuxTsToMp4Async(inputTs, outputMp4, ct).ConfigureAwait(false);
                 SegmentedMp4Inspector.ValidateFile(outputMp4, requireFragmented: false);
+                TryDeleteFile(inputTs);
+                DownloadSpace.Require(fullTemp, new FileInfo(outputMp4).Length);
 
                 FileStream output = new(fullTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 64 * 1024,
                     FileOptions.Asynchronous);

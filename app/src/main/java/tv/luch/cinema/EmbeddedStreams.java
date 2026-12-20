@@ -22,7 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** One native process per command. A play command keeps its pipes for random reads until exit. */
+/** A play command keeps its pipes for random reads until exit. */
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 final class EmbeddedStreams {
     private static final String MEDIA_URI="vesper://embedded/video";
@@ -30,37 +30,35 @@ final class EmbeddedStreams {
     private static final int BLOCK=128*1024;
     // The menu and player use different clients. Keep only the last validated local search
     // briefly in RAM so opening a result does not repeat the search or persist tracker details.
-    private static Selection last;
-    private static final class Selection extends TimerTask {
-        final Timer expiry=new Timer("VesperSelection",true);
-        final String origin;
-        final RemoteStreams.Query query;
-        final Map<String,JSONObject> rows;
-        final long created=System.nanoTime();
-        Selection(String origin,RemoteStreams.Query query,Map<String,JSONObject> rows){
-            this.origin=origin;this.query=query;this.rows=rows;
-        }
-        @Override public void run(){
-            synchronized(EmbeddedStreams.class){if(last==this)clearSelection();}
-        }
+    private static final long SELECTIONS=PlaybackCore.call("request.open").optLong("scope");
+    private static Timer expiry;
+
+    private static String context(String origin,RemoteStreams.Query query)throws JSONException{
+        return PlaybackCore.call("request.context","origin",origin,"query",query.localJson()).getString("key");
     }
     static synchronized void clearSelection(){
-        if(last!=null)last.expiry.cancel();
-        last=null;
+        if(expiry!=null)expiry.cancel();
+        expiry=null;
+        PlaybackCore.call("request.clear","scope",SELECTIONS);
     }
-    private static synchronized void remember(String origin,RemoteStreams.Query query,Map<String,JSONObject> rows){
+    private static synchronized void remember(String origin,RemoteStreams.Query query,Map<String,JSONObject> rows)throws IOException{
         clearSelection();
         if(rows.isEmpty())return;
-        last=new Selection(origin,query,rows);
-        last.expiry.schedule(last,TimeUnit.MINUTES.toMillis(2));
+        try{
+            JSONObject stored=PlaybackCore.call("request.put","scope",SELECTIONS,"kind","torrent","platform","tv",
+                    "key",context(origin,query),"payload",new JSONObject(rows));
+            Timer timer=new Timer("VesperSelection",true);
+            expiry=timer;
+            timer.schedule(new TimerTask(){
+                @Override public void run(){
+                    synchronized(EmbeddedStreams.class){if(expiry==timer)clearSelection();}
+                }
+            },stored.getLong("ttl"));
+        }catch(JSONException bad){throw new IOException(INVALID,bad);}
     }
-    private static synchronized JSONObject selection(String origin,RemoteStreams.Query query,String id){
-        if(last==null||!origin.equals(last.origin)||System.nanoTime()-last.created>=TimeUnit.MINUTES.toNanos(2))return null;
-        RemoteStreams.Query q=last.query;
-        if(!q.title.equals(query.title)||!q.original.equals(query.original)||q.year!=query.year||
-                q.season!=query.season||q.episode!=query.episode||q.chiq!=query.chiq||q.anime!=query.anime||
-                q.shiki!=query.shiki||q.liberty!=query.liberty)return null;
-        return last.rows.get(id);
+    private static synchronized JSONObject selection(String origin,RemoteStreams.Query query,String id)throws JSONException{
+        return PlaybackCore.call("request.get","scope",SELECTIONS,"key",context(origin,query),"row",id)
+                .optJSONObject("payload");
     }
     interface Launcher { Process start()throws IOException; }
 
@@ -249,6 +247,28 @@ final class EmbeddedStreams {
                     return reply;
                 },timeoutMs);
             }finally{stop();}
+        }
+        synchronized boolean alive(){
+            if(child==null||stopped)return false;
+            try{child.exitValue();return false;}
+            catch(IllegalThreadStateException running){return true;}
+        }
+        JSONObject command(JSONObject request,int timeoutMs)throws IOException{
+            JSONObject reply=call(()->{
+                if(child==null)connect();
+                byte[] body=request.toString().getBytes(UTF_8);
+                if(body.length>65536)throw new IOException(INVALID);
+                DataOutputStream frame=new DataOutputStream(output);
+                frame.writeInt(0);
+                frame.writeInt(body.length);
+                frame.write(body);
+                frame.flush();
+                JSONObject value=readReply();
+                if(!Boolean.TRUE.equals(readReply().opt("end")))throw new IOException(INVALID);
+                return value;
+            },timeoutMs);
+            if(reply.has("error"))throw error(reply.optString("error"));
+            return reply;
         }
         JSONObject start(JSONObject request,int timeoutMs)throws IOException{
             return start(request,timeoutMs,null);

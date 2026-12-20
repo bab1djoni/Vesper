@@ -9,10 +9,8 @@ cp Info.plist "$app/"
 cp Resources/* "$app/Resources/"
 cp ../windows/Unbounded.ttf "$app/Resources/unbounded.ttf"
 cp ../windows/LICENSE-ENGINE.txt "$app/Resources/engine.txt"
-for bin in vesper-engine vesper-sources; do
- cp "$w/$bin" "$app/MacOS/"
- codesign -fs - "$app/MacOS/$bin"
-done
+cp "$w/vesper-engine" "$app/MacOS/"
+codesign -fs - "$app/MacOS/vesper-engine"
 clang -arch arm64 -mmacosx-version-min=15.0 -I "$w/Kit/VLCKit.framework/Headers" \
     -F "$w/Kit" -framework VLCKit Remux.c -o "$app/MacOS/vesper-remux"
 codesign -fs - "$app/MacOS/vesper-remux"

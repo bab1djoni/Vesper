@@ -4,9 +4,11 @@ namespace Vesper;
 public static class AnimeService
 {
     private static readonly AniLibertyProvider AniLiberty = new();
-    private static readonly RustAnimeProvider Providers = new(ProviderEngine.CallAsync);
+    private static readonly RustAnimeProvider Providers = new((request, ct) =>
+        ProviderEngine.CallAsync(request, ct, PlaybackCore.ProviderExchangeSeconds));
 
-    internal static bool SeriesOnly(string provider) => provider is "tsm" or "sameband" or "animedia";
+    internal static bool SeriesOnly(string provider) => !PlaybackCore.Call(
+        new { op = "provider.policy", provider, series = false }).GetProperty("allowed").GetBoolean();
 
     internal static Task<StreamOption?> PrepareAniDubAsync(StreamOption selected, string userAgent, CancellationToken ct)
         => Providers.PrepareAniDubAsync(selected, userAgent, ct);

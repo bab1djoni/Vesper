@@ -6,18 +6,39 @@ mod bencode;
 mod cache_policy;
 pub mod catalog;
 mod discovery;
+#[path = "playback/endpoints.rs"]
+pub mod endpoints;
 #[path = "playback/manifest.rs"]
 mod manifest;
 mod metadata;
 mod peer;
 mod protocol;
+#[path = "playback/provider_policy.rs"]
+pub mod provider_policy;
+#[path = "playback/provider_url.rs"]
+pub mod provider_url;
 mod providers;
+#[path = "playback/rewind.rs"]
+mod rewind;
+
+pub use providers::{anime_sources, lookup_value};
 mod stream;
 #[path = "playback/transfer.rs"]
 mod transfer;
 mod window;
 
-pub use aniliberty::valid_hls;
+pub use aniliberty::{release_document, valid_hls};
+
+pub async fn liberty_reply(
+    query: &serde_json::Value,
+    release: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, &'static str> {
+    let query: catalog::Query = serde_json::from_value(query.clone()).map_err(|_| "invalid")?;
+    let streams = aniliberty::streams(&query, release)
+        .await
+        .map_err(|_| "network")?;
+    Ok(serde_json::json!({"streams":streams}))
+}
 
 /// Byte range of the season marker and its number. Sites may only strip a trailing marker.
 pub fn anime_season(title: &str) -> Option<(std::ops::Range<usize>, i32)> {

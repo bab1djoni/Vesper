@@ -21,11 +21,10 @@ final class CombinedCatalog {
         cursor=previous.cursor;
     }
 
-    // Bookmarks stay local so keyboard focus never requires a round trip.
+    // JNI keeps focus restoration independent of the catalog worker.
     static String key(Film film){
-        String name=ReleaseFeed.normalized(film.name);
-        if(film.year<=0||name.isEmpty())return "id:"+film.id;
-        return (film.series?"s:":"m:")+film.year+":"+name;
+        return PlaybackCore.call("catalog.bookmark","id",film.id,"title",film.name,
+            "year",film.year,"series",film.series).optString("key");
     }
 
     static int indexByKey(List<Film> items,String key){

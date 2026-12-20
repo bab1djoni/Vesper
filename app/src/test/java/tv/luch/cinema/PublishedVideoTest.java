@@ -18,7 +18,7 @@ public class PublishedVideoTest {
             "https://w1."+CatalogContract.WEB+".im/movies/sample","http://w140."+CatalogContract.WEB+".plus/movies/sample",
             "https://w140."+CatalogContract.WEB+".plus.example.org/movies/sample",CinemaWeb.BASE+"/movies/..%2fother")){
             assertFalse(PublishedVideo.validPage(url));
-            assertTrue(new VideoProviders(()->{throw new AssertionError();}).published(url).isEmpty());
+            assertTrue(ProviderStub.videos(()->{throw new AssertionError();}).published(url).isEmpty());
         }
     }
 
@@ -28,7 +28,7 @@ public class PublishedVideoTest {
 
     @Test public void hlsBeforeMp4()throws Exception{
         VideoProvidersTest.Reply reply=new VideoProvidersTest.Reply("{'streams':["+row("HLS",HLS)+","+row("MP4",MP4)+"]}");
-        List<Source> sources=new VideoProviders(()->reply).published(PAGE);
+        List<Source> sources=ProviderStub.videos(()->reply).published(PAGE);
         assertEquals(2,sources.size());
         assertEquals(HLS,sources.get(0).uri);
         assertEquals("Кино\u2003HLS",sources.get(0).label);
@@ -43,14 +43,14 @@ public class PublishedVideoTest {
             "https://fakevibio.tv/example.mp4","https://vibio.tv.example.org/example.mp4",
             "https://user:pass@cdn.vibio.tv/example.mp4","https://cdn.vibio.tv:8080/a.mp4",
             "https://cdn.vibio.tv/torrent?name=.mp4",MP4+"#preview","http://cdn.vibio.tv/a.mp4",HLS)){
-            VideoProviders video=new VideoProviders(()->new VideoProvidersTest.Reply("{'streams':["+row("MP4",bad)+"]}"));
+            VideoProviders video=ProviderStub.videos(()->new VideoProvidersTest.Reply("{'streams':["+row("MP4",bad)+"]}"));
             IOException error=assertThrows(IOException.class,()->video.published(PAGE));
             assertFalse(error.getMessage().contains(bad));
         }
     }
 
     @Test public void denialIsVisibleWithoutUrls(){
-        VideoProviders video=new VideoProviders(()->new VideoProvidersTest.Reply("{'error':'denied'}"));
+        VideoProviders video=ProviderStub.videos(()->new VideoProvidersTest.Reply("{'error':'denied'}"));
         IOException error=assertThrows(IOException.class,()->video.published(PAGE));
         assertEquals("Сервер ответил HTTP 403",error.getMessage());
     }

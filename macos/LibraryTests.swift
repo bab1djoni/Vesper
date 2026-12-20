@@ -2,25 +2,26 @@ import Foundation
 
 @main struct LibraryChecks {
     @MainActor static func main() throws {
-        let file = URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at:file) }
+        let dir = URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent(UUID().uuidString)
+        let file = dir.appendingPathComponent("library.json")
+        defer { try? FileManager.default.removeItem(at:dir) }
         let installed = AppPaths(bundle:URL(fileURLWithPath:"/Applications/Vesper.app"))
         precondition(installed.data.path == URL.applicationSupportDirectory.appendingPathComponent("Vesper").path)
         precondition(installed.cache.path == URL.cachesDirectory.appendingPathComponent("tv.vesper.desktop").path)
         precondition(installed.allowsDownload(to:installed.defaultFolder))
-        precondition(installed.allowsDownload(to:file.deletingLastPathComponent()))
+        precondition(installed.allowsDownload(to:dir.deletingLastPathComponent()))
         precondition(!installed.allowsDownload(to:URL(fileURLWithPath:"/Applications/Vesper.app/Contents")))
-        let portable = AppPaths(bundle:file.appendingPathComponent("Vesper.app"))
-        precondition(portable.data.path == file.appendingPathComponent(".vesper").path)
+        let portable = AppPaths(bundle:dir.appendingPathComponent("Vesper.app"))
+        precondition(portable.data.path == dir.appendingPathComponent(".vesper").path)
         precondition(portable.allowsDownload(to:portable.defaultFolder))
-        precondition(!portable.allowsDownload(to:file.appendingPathComponent("Vesper.app/Contents")))
-        let library = Library(file:file)
+        precondition(!portable.allowsDownload(to:dir.appendingPathComponent("Vesper.app/Contents")))
+        let library = Library(directory:dir)
         let film = Film(id:"/tvseries/test",title:"Тест",year:2025,poster:nil)
         library.toggle(film)
         var first = Mark(film:film,season:1,episode:1,seconds:10,duration:90)
         library.record(first)
         // Old marks were encoded without a source key.
-        let legacy = Library(file:file)
+        let legacy = Library(directory:dir)
         precondition(legacy.history.first?.seconds == 10 && legacy.history.first?.source == nil)
         let oldProvider = Data(#"{"provider":{"name":"source","voice":"Озвучка","height":720}}"#.utf8)
         let previous = try JSONDecoder().decode(WatchSource.self, from:oldProvider)
@@ -32,7 +33,7 @@ import Foundation
         library.record(first)
         let second = Mark(film:film,season:2,episode:1,seconds:80,duration:200,source:.site(voice:"Студия · 32 HLS",quality:"720p"))
         library.record(second)
-        let reopened = Library(file:file)
+        let reopened = Library(directory:dir)
         precondition(reopened.contains(film) && reopened.history.count == 2)
         let direct = reopened.history[1]
         precondition(direct.providerAudio(for:first.source) == first.providerTrack)
@@ -51,7 +52,7 @@ import Foundation
         let manual = SavedAudio(id:4,label:"Оригинал")
         torrent.source = .torrent(release:"release",file:3,voice:"Русский",track:manual)
         reopened.record(torrent)
-        let again = Library(file:file)
+        let again = Library(directory:dir)
         precondition(again.history.count == 2 && again.watching.first?.continuation == torrent.source)
         let savedSource = again.watching.first?.continuation
         precondition(savedSource?.audio(for:"release",file:3)?.track == manual)
@@ -67,7 +68,7 @@ import Foundation
         finished.seconds = 194
         reopened.record(finished)
         precondition(reopened.watching.isEmpty && reopened.history.first?.continuation == nil)
-        precondition(Library(file:file).watching.isEmpty)
+        precondition(Library(directory:dir).watching.isEmpty)
         reopened.forget(second)
         precondition(reopened.watching.map(\.resume) == [43])
         first.seconds = 89
@@ -84,25 +85,25 @@ import Foundation
         reopened.record(Mark(film:show,season:1,episode:2,seconds:98,duration:100))
         precondition(reopened.completedIDs(in:[show])==[show.id])
         reopened.toggle(film)
-        precondition(Library(file:file).favorites.isEmpty)
+        precondition(Library(directory:dir).favorites.isEmpty)
         reopened.theme = "Индиго"
         precondition(reopened.hideEmpty)
         reopened.hideEmpty = false
-        let preferences = Library(file:file)
+        let preferences = Library(directory:dir)
         precondition(preferences.theme == "Индиго" && !preferences.hideEmpty)
         let oldData = Data(#"{"history":[],"favorites":[]}"#.utf8)
         try oldData.write(to:file)
-        let oldLibrary = Library(file:file)
+        let oldLibrary = Library(directory:dir)
         precondition(oldLibrary.issue == nil && oldLibrary.theme == "Сумерки")
         let invalid = Data("invalid".utf8)
         try invalid.write(to:file)
-        let broken = Library(file:file)
+        let broken = Library(directory:dir)
         broken.toggle(film)
         let backup = try FileManager.default.contentsOfDirectory(at:file.deletingLastPathComponent(),includingPropertiesForKeys:nil)
             .first { broken.issue?.contains($0.lastPathComponent)==true && $0.lastPathComponent.hasPrefix("library.corrupt-") }
         guard let backup else { fatalError("Нет резервной копии") }
         let bytes = try Data(contentsOf:backup)
-        precondition(bytes == invalid && Library(file:file).contains(film))
+        precondition(bytes == invalid && Library(directory:dir).contains(film))
         try FileManager.default.removeItem(at:backup)
         print("Проверки медиатеки прошли")
     }

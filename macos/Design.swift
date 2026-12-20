@@ -44,40 +44,8 @@ struct ActionStyle: ButtonStyle {
     }
 }
 
-private actor ImageRequests {
-    static let shared=ImageRequests()
-    private struct Request {
-        let task:Task<CGImage?,Never>
-        var clients:Set<UUID>
-    }
-    private var running:[String:Request]=[:]
-
-    func image(_ url:URL,limit:Int,key:String) async -> CGImage? {
-        guard !Task.isCancelled else {return nil}
-        if let hit=Pictures.cache.object(forKey:key as NSString) {return hit}
-        let client=UUID()
-        let task:Task<CGImage?,Never>
-        if let pending=running[key] {
-            task=pending.task
-            running[key]?.clients.insert(client)
-        } else {
-            task=Task.detached(priority:Task.currentPriority) {
-                try? await Pictures.decode(url,limit:limit,key:key)
-            }
-            running[key]=Request(task:task,clients:[client])
-        }
-        defer {release(client,key)}
-        return await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {Task {await self.release(client,key)}}
-    }
-    private func release(_ id:UUID,_ key:String) {
-        guard running[key]?.clients.remove(id) != nil else {return}
-        if running[key]?.clients.isEmpty==true {running.removeValue(forKey:key)?.task.cancel()}
-    }
-}
-
 enum Pictures {
+    private static let requests = RequestPool<CGImage?>()
     static let session:URLSession = {
         let path=AppPaths.current.cache.appendingPathComponent("artwork")
         let config=URLSessionConfiguration.ephemeral
@@ -96,7 +64,10 @@ enum Pictures {
     static func fetch(_ url:URL,limit:Int) async -> CGImage? {
         let key="\(limit)|"+url.absoluteString
         if let hit=cache.object(forKey:key as NSString) {return hit}
-        return await ImageRequests.shared.image(url,limit:limit,key:key)
+        return try? await requests.load(key) {
+            if let hit=cache.object(forKey:key as NSString) {return hit}
+            return try await decode(url,limit:limit,key:key)
+        }
     }
     static func prefetch(_ urls:[URL]) async {
         // Skip rows crossed during a fast fling.

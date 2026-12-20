@@ -4,11 +4,12 @@ import java.nio.charset.StandardCharsets;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Stateless Rust decisions. Neither the UI nor the history timer launches a process. */
+/** In-process Rust decisions, request coordination and caching. Neither the UI nor the history timer launches a process. */
 final class PlaybackCore {
     static { System.loadLibrary("vesper_playback"); }
 
     private PlaybackCore() {}
+    static native void storePoster(byte[] metadata,byte[] image);
     private static native byte[] decide(byte[] input);
 
     static JSONObject fields(Object... pairs) {

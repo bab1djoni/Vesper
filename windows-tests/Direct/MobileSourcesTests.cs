@@ -1,9 +1,26 @@
 using System.IO;
 using System.Text.Json;
 using Vesper;
+using static Vesper.CatalogText;
 
 internal static class MobileSourcesTests
 {
+    internal static VideoSource[] ReadSources(DirectProvider? provider, VideoRequest query, JsonElement reply)
+    {
+        if (!TryProp(reply, "sources", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 64)
+            throw new InvalidDataException();
+        var result = new List<VideoSource>();
+        foreach (var row in rows.EnumerateArray())
+        {
+            string owner = Str(row, "provider"), key = Str(row, "key");
+            // Mobile search only contributes publication IDs for the registered OK and RUTUBE extractors.
+            var target = owner switch { "ok" => DirectProvider.Ok, "rutube" => DirectProvider.Rutube, _ => null };
+            if (target == null || (provider != null && target != provider) || key.Length is 0 or > 128 || key.Contains("://")) continue;
+            result.Add(new(query, target.Name, key, Str(row, "voice"), Int(row, "seconds"), Str(row, "channel")));
+        }
+        return result.ToArray();
+    }
+
     private const string Poster = "https://img1.zonapic.com/images/film_240/42/42664.jpg";
 
     internal static async Task RunAsync(Action<bool, string> check)
@@ -15,25 +32,10 @@ internal static class MobileSourcesTests
             {"sources":[{"provider":"ok","key":"42"},{"provider":"rutube","key":"0123456789abcdef0123456789abcdef"},
                         {"provider":"other","key":"47"},{"provider":"ok","key":"https://example.org/file.mp4"}]}
             """);
-        var publications = DirectProvider.ReadSources(null, serial, reply.RootElement);
+        var publications = ReadSources(null, serial, reply.RootElement);
         check(publications is [{ Provider: "ОК", Key: "42" }, { Provider: "RUTUBE" }]
             && publications.All(s => s.Request == serial), "mobile hints retain the episode and external provider");
-        var ok = new SourceTests("ОК") { Search = _ => [] };
-        var local = new SourceTests("Local");
-        var catalog = new VideoSourceCatalog(ok, local);
-        var pipeline = new DirectStreams(catalog, (_, _) =>
-            Task.FromResult<IReadOnlyList<VideoSource>>(publications));
-        var rows = await pipeline.ResolveAsync(serial, default);
-        check(rows.Count == 2 && rows.Any(r => r.Source is { Key: "42", Provider: "ОК" }),
-            "mobile source routed through registered extractor alongside search");
-        var voices = new DirectStreams(catalog, (_, _) =>
-            Task.FromResult<IReadOnlyList<VideoSource>>([publications[0], publications[0] with { Key = "43" }]));
-        check((await voices.ResolveAsync(serial, default)).Count(r => r.Source?.Provider == "ОК") == 2,
-            "keep separate mobile publications whose voice is only known at extraction");
-        var offline = new DirectStreams(catalog, (_, _) => throw new IOException());
-        check((await offline.ResolveAsync(serial, default)).Single().Source?.Provider == "Local",
-            "source API failure preserves independent providers");
-        try { await DirectProvider.FindMobileAsync(serial, new CancellationToken(true)); throw new Exception("Cancellation ignored"); }
+        try { await DirectStreams.Default.ResolveAsync(serial, new CancellationToken(true)); throw new Exception("Cancellation ignored"); }
         catch (OperationCanceledException) { check(true, "mobile request cancellation"); }
     }
 
@@ -48,8 +50,9 @@ internal static class MobileSourcesTests
             var film = new Film("qa", title, "", year, isSeries, false,
                 id == 42664 ? Poster : "", "", "", 0);
             var query = VideoRequest.From(film, 1, 1);
-            var rows = await DirectProvider.FindMobileAsync(query, timeout.Token);
-            Console.WriteLine($"{title} recognized={rows.Count}");
+            using var reply = await ProviderEngine.CallAsync(DirectProvider.Request("mobile", query), timeout.Token, 10);
+            var rows = ReadSources(null, query, reply.RootElement);
+            Console.WriteLine($"{title} recognized={rows.Length}");
             check(rows.All(s => s.Request == query && s.Provider is "ОК" or "RUTUBE"),
                 "mobile reply only contains recognized publication IDs, playback not implied");
         }

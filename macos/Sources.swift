@@ -13,7 +13,9 @@ struct Playback: Identifiable {
         guard url.scheme=="https",let host=url.host else {return false}
         return host=="upload.wikimedia.org" && url.pathExtension.lowercased()=="webm"
     }
-    var web: Bool { engine == nil && url.host == "w1.zona.im" }
+    private static let playerHost = (PlaybackCore.call("provider.catalog")["player"] as? String)
+        .flatMap { URL(string:$0)?.host }
+    var web: Bool { engine == nil && url.host != nil && url.host == Self.playerHost }
 }
 
 struct Stream: Codable, Identifiable, Hashable {
@@ -71,6 +73,7 @@ struct Lookup: Encodable {
     var selected:Stream?
     var download=false
     var release:Data?
+    var latest=Calendar.current.component(.year,from:Date())+2
     struct Result:Decodable {
         var items:[FilmInfo]?
         var hasMore:Bool?
@@ -80,7 +83,6 @@ struct Lookup: Encodable {
         var path:String?
         var error:String?
     }
-    // Keep the engine command independent of the catalog helper's wire format.
     private func providerCommand() throws -> Data? {
         let request:[String:Any]
         if op=="prepare" {
@@ -117,11 +119,11 @@ struct Lookup: Encodable {
             if let selected {
                 guard rows.count==1,row.provider=="anidub",row.master==selected.master,
                       row.voice==selected.voice,row.height==selected.height,let master=row.master,
-                      master.range(of:#"^/s[0-9]{1,3}/[a-f0-9]{32}$"#,options:.regularExpression) != nil,
-                      row.url.range(of:"^https://cdn[0-9]+\\.anivids\\.link/vod[0-9]+\(master)/[a-z0-9]+\\.mp4/chunk\\.m3u8(?:\\?[^\\s#\\\\]*)?$",options:.regularExpression) != nil else {return nil}
+                      PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url,"master":master])["allowed"] as? Bool == true else {return nil}
                 return Stream(provider:row.provider,voice:row.voice,key:selected.key,height:row.height,url:url,master:master)
             }
-            guard let provider=names[row.provider],let key=row.key,!key.isEmpty else {return nil}
+            guard let provider=names[row.provider],let key=row.key,!key.isEmpty,
+                  PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url])["allowed"] as? Bool == true else {return nil}
             var note:String?
             if let film,row.rank==2,let seconds=row.seconds {
                 let minutes=(seconds+30)/60
@@ -133,50 +135,27 @@ struct Lookup: Encodable {
     }
 
     func run(update:(@Sendable (Result) async -> Void)? = nil) async throws -> Result {
-        let p=Process(), input=Pipe(), output=Pipe()
-        let root=AppPaths.current.data
-        let cache=AppPaths.current.cache
-        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
-        try FileManager.default.createDirectory(at:cache,withIntermediateDirectories:true)
         let command=try providerCommand()
-        guard let helper = Bundle.main.url(forAuxiliaryExecutable:command==nil ? "vesper-sources":"vesper-engine") else { throw URLError(.fileDoesNotExist) }
-        p.executableURL = helper
-        p.standardInput=input
-        p.standardOutput=output
-        p.standardError=FileHandle.nullDevice
-        p.currentDirectoryURL=root
-        p.environment=["TMPDIR":root.path,"HOME":root.path,"VESPER_CATALOG_CACHE":cache.path,"LANG":"ru_RU.UTF-8"]
         var request=self
         if (op=="sources" || op=="gallery"),let film,film.anime,film.liberty>0 {
             request.release=try? await ReleaseDocument.shared.load(film.liberty,refresh:refresh)
         }
-        let data=try (command ?? JSONEncoder().encode(request))+Data([10])
-        try Task.checkCancellation()
-        try p.run()
-        return try await withTaskCancellationHandler {
-            defer { if p.isRunning { p.terminate() } }
-            try Task.checkCancellation()
-            try input.fileHandleForWriting.write(contentsOf:data)
-            try input.fileHandleForWriting.close()
-            var last:Result?
-            for try await line in output.fileHandleForReading.bytes.lines {
-                try Task.checkCancellation()
-                let bytes=Data(line.utf8)
-                let result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
-                if result.error != nil {throw URLError(.badServerResponse)}
-                last=result
-                await update?(result)
-            }
-            try Task.checkCancellation()
-            guard let last else {throw URLError(.cannotParseResponse)}
-            return last
-        } onCancel: {if p.isRunning {p.terminate()} }
+        let data=try command ?? JSONEncoder().encode(request)
+        var last:Result?
+        try await EngineSession.request(data) { bytes in
+            let result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
+            if result.error != nil {throw URLError(.badServerResponse)}
+            last=result
+            await update?(result)
+        }
+        guard let last,last.preview != true else {throw URLError(.cannotParseResponse)}
+        return last
     }
 }
 
 // One low-priority worker. Never open a torrent session or start a player here.
 @MainActor enum SourcePreview {
-    private static var anime = [String:(Date,[Stream])]()
+    private static let anime = RequestScope()
     private static var worker:Task<Void,Never>?
 
     static func stop() { worker?.cancel(); worker=nil }
@@ -201,8 +180,11 @@ struct Lookup: Encodable {
                     }
                     guard !Task.isCancelled else {return}
                     if !collector.rows.isEmpty {
-                        if anime.count>=12,let oldest=anime.min(by:{$0.value.0<$1.value.0})?.key {anime[oldest]=nil}
-                        anime[mark.id]=(Date(),collector.rows)
+                        if let bytes = try? JSONEncoder().encode(collector.rows) {
+                            anime.call("put",mark.id,["kind":"preview",
+                                "providers":Array(Set(collector.rows.map(\.provider))),
+                                "payload":String(decoding:bytes,as:UTF8.self)])
+                        }
                     }
                 }
             }
@@ -215,7 +197,7 @@ struct Lookup: Encodable {
     }
 
     static func take(_ mark:Mark)->[Stream]? {
-        guard let (time,rows)=anime[mark.id],Date().timeIntervalSince(time)<120 else {return nil}
-        return rows
+        guard let payload = anime.call("get",mark.id)["payload"] as? String else {return nil}
+        return try? JSONDecoder().decode([Stream].self,from:Data(payload.utf8))
     }
 }

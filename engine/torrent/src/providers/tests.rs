@@ -264,3 +264,45 @@ async fn mobile_refuses_ambiguous_search_and_unlisted_episode() {
         assert!(find(&http, &q, "mobile").await.unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn anime_partial_result_reuses_release_and_rejects_blocked_episodes() {
+    let http = Http::mock(|url, _| {
+        assert!(!url.contains("aniliberty.top"));
+        Err(Error::Network)
+    });
+    let film = json!({"id":"anime-42","anime":true,"title":"Тест","season":1,"series":true,
+        "year":2024,"episodes":2,"shiki":42,"liberty":7});
+    let mut release = json!({"id":7,"year":2024,"type":{"value":"TV"},"shikimori":{"id":42},
+        "is_blocked_by_geo":false,"is_blocked_by_copyrights":false,
+        "episodes":[{"ordinal":1,"release_id":7,"hls_720":"https://cache.libria.fun/1.m3u8"},
+                    {"ordinal":2,"release_id":7,"hls_720":"https://cache.libria.fun/2.m3u8"}]});
+    let mut batches = Vec::new();
+    anime_sources_with(&http, &film, 2, Some(&release), |v| {
+        batches.push(v);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(batches.len(), crate::provider_policy::ANIME.len());
+    let rows: Vec<_> = batches
+        .iter()
+        .flat_map(|b| b["sources"].as_array().unwrap())
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["key"], "aniliberty");
+    assert_eq!(rows[0]["voice"], "AniLiberty");
+    assert_eq!(rows[0]["url"], "https://cache.libria.fun/2.m3u8");
+    release["is_blocked_by_geo"] = json!(true);
+    assert!(anime_sources_with(&http, &film, 2, Some(&release), |v| {
+        assert_eq!(v["sources"], json!([]));
+        Ok(())
+    })
+    .await
+    .is_err());
+    assert!(
+        anime_sources_with(&http, &film, 0, Some(&release), |_| panic!())
+            .await
+            .is_err()
+    );
+}

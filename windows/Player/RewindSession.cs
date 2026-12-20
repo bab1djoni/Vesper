@@ -148,25 +148,18 @@ internal sealed class RewindSession : IAsyncDisposable
         using var response = await FetchAsync(source, null, ct).ConfigureAwait(false);
         var origin = response.RequestMessage?.RequestUri ?? source;
         var text = Encoding.UTF8.GetString(await ReadLimitedAsync(response, 2 << 20, ct).ConfigureAwait(false));
-        var lines = text.TrimStart('\uFEFF').Replace("\r", "").Split('\n');
-        if (lines[0] != "#EXTM3U" || !lines.Contains("#EXT-X-ENDLIST") ||
-            lines.Any(line => line.StartsWith("#EXT-X-KEY") || line.StartsWith("#EXT-X-BYTERANGE")
-                || line.StartsWith("#EXT-X-STREAM-INF") || line.Contains("URI=")))
+        var plan = PlaybackCore.Call(new { op = "downloads.rewind", text });
+        if (!plan.TryGetProperty("segments", out var references))
             throw new IOException("Плейлист требует штатного плеера");
-
         var segments = new Dictionary<string, (int Key, Uri Uri, SemaphoreSlim Gate)>();
-        for (int i = 0; i < lines.Length; i++)
+        foreach (var reference in references.EnumerateArray())
         {
-            string line = lines[i].Trim();
-            if (line.Length == 0 || line.StartsWith('#')) continue;
-            var uri = new Uri(origin, line);
-            if (!Valid(uri) || segments.Count >= 30000) throw new IOException("Неподдерживаемый фрагмент");
-            string name = "/" + i + ".ts";
-            segments.Add(name, (i, uri, new SemaphoreSlim(1, 1)));
-            lines[i] = name[1..];
+            var uri = new Uri(origin, reference.GetString()!);
+            if (!Valid(uri)) throw new IOException("Неподдерживаемый фрагмент");
+            int i = segments.Count;
+            segments.Add("/" + i + ".ts", (i, uri, new SemaphoreSlim(1, 1)));
         }
-        if (segments.Count == 0) throw new IOException("Пустой плейлист");
-        var manifest = InMemory(Encoding.UTF8.GetBytes(string.Join("\n", lines)), "application/vnd.apple.mpegurl");
+        var manifest = InMemory(Encoding.UTF8.GetBytes(plan.GetProperty("manifest").GetString()!), "application/vnd.apple.mpegurl");
         bridge = new PlaybackBridge(async (path, token) =>
         {
             if (path == "/video.m3u8") return manifest;

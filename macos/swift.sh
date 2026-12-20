@@ -7,7 +7,7 @@ mkdir -p "$TMPDIR"
 printf '{"version":0,"roots":[{"type":"file","name":"%s/usr/include/swift/module.modulemap","external-contents":"%s/empty"}]}' "$(xcode-select -p)" "$TMPDIR" > "$TMPDIR/map.json"
 for file in "$@"; do
     if [[ "$file" == Library.swift ]]; then
-        set -- PlaybackCore.swift -import-objc-header ../engine/torrent/src/playback/PlaybackCore.h \
+        set -- EngineSession.swift PlaybackCore.swift -import-objc-header ../engine/torrent/src/playback/PlaybackCore.h \
             "$TMPDIR/target/release/libvesper_playback.a" "$@"
         break
     fi

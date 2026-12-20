@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 
 mod anime;
+mod desktop;
+pub(super) use desktop::run as session;
 mod pages;
 mod tv;
 mod zona;
@@ -40,6 +42,7 @@ fn dispatch(request: &Value) -> Result<Value, ()> {
     match op {
         "version" => Ok(json!({"version":"vesper-browse-v1"})),
         "query" => query(request),
+        "anime.gallery" => desktop::gallery::parse(request),
         "page" => pages::page(request),
         "feed" => pages::feed(request),
         "filter" => {

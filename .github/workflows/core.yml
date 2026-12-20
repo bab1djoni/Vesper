@@ -1,5 +1,12 @@
 name: Core and clients
 on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: Check public providers without starting playback
+        required: false
+        default: false
+        type: boolean
   pull_request:
     paths:
       - 'engine/**'
@@ -34,6 +41,15 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           bash gradlew --no-daemon :app:testDebugUnitTest :app:testReleaseUnitTest
+      - name: Check real provider responses
+        if: inputs.live
+        env:
+          VESPER_LIVE: '1'
+          VESPER_TV_SITES: '1'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export VESPER_TEST_ENGINE="$PWD/app/build/catalog-test-engine/debug/vesper-engine"
+          bash gradlew --no-daemon :app:testDebugUnitTest --tests '*LiveTest' --tests '*VideoProvidersTest' --tests '*AniLibertyStreamsTest' --tests '*VideoSearchTest' --tests '*TvFeaturesTest'
   macos:
     runs-on: macos-15
     timeout-minutes: 40
@@ -48,5 +64,7 @@ jobs:
         run: |
           export VESPER_BUILD="$RUNNER_TEMP/vesper"
           bash engine.sh
-          bash sources.sh
           bash Checks/offline.sh
+      - name: Check public catalog and details
+        if: inputs.live
+        run: '"$RUNNER_TEMP/vesper/catalog-tests" --live'

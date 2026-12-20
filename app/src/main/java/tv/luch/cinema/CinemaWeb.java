@@ -1,7 +1,5 @@
 package tv.luch.cinema;
 
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.*;
 import org.json.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -11,14 +9,12 @@ import java.io.IOException;
 
 /** Reads the HTML listings. There is no dependency on a proprietary app or its credentials. */
 final class CinemaWeb {
-    static final String PLAYER_ORIGIN="https://w1."+CatalogContract.WEB+".im";
-    static final String BASE="https://w140."+CatalogContract.WEB+".plus";
+    static final String PLAYER_ORIGIN=CatalogPlan.origin("player");
+    static final String BASE=CatalogPlan.origin("origin");
     final Map<String,String> countries=new ConcurrentHashMap<>(), genres=new ConcurrentHashMap<>();
     final Luch app;
     private final Luch.Requests<Film> fetching=new Luch.Requests<>();
-    final Map<String,Film> details=new LinkedHashMap<String,Film>(40,.75f,true){
-        protected boolean removeEldestEntry(Map.Entry<String,Film> entry){return size()>40;}
-    };
+    final CatalogCache<Film> details=new CatalogCache<>("Detail",40);
     CinemaWeb(Luch app){this.app=app;}
 
     static boolean allowed(String url) {
@@ -45,12 +41,8 @@ final class CinemaWeb {
         if(!allowed(card)||card.length()>512)return "";
         URI uri=URI.create(card);
         if(uri.getRawQuery()!=null||uri.getRawFragment()!=null)return "";
-        String path=uri.getRawPath();
-        if(season==0&&episode==0)
-            return path.matches("/movies/[a-zA-Z0-9_-]+")?PLAYER_ORIGIN+path:"";
-        if(season<1||season>999||episode<1||episode>99999||
-            !path.matches("/tvseries/[a-zA-Z0-9_-]+(/season-[1-9][0-9]{0,2})?"))return "";
-        return modern(card)+"/season-"+season+"/episode-"+episode;
+        return PlaybackCore.call("catalog.plan","kind","player","path",uri.getRawPath(),
+            "season",season,"episode",episode).optString("url");
     }
     static String original(Film film){
         try{
@@ -109,12 +101,10 @@ final class CinemaWeb {
         }
     }
     static String filters(Film.Filter filter,Map<String,String> genres, Map<String,String> countries){
-        List<String> rules=new ArrayList<>();
-        for(String g:filter.include)if(genres.containsKey(g))rules.add(genres.get(g));
-        if(filter.start>0&&filter.start==filter.end)rules.add("year-"+filter.start);
-        for(String c:filter.yes)if(countries.containsKey(c))rules.add(countries.get(c));
-        if(filter.rating>0)rules.add("rating-"+filter.rating);
-        return rules.isEmpty()?"":"/filter/"+Film.join(rules,"/");
+        JSONArray selected=new JSONArray(),nations=new JSONArray();
+        for(String g:filter.include)if(genres.containsKey(g))selected.put(genres.get(g));
+        for(String c:filter.yes)if(countries.containsKey(c))nations.put(countries.get(c));
+        return CatalogPlan.filters(filter,selected,nations);
     }
     static List<Film> parse(String html,Map<String,String> genres,Map<String,String> countries) throws Exception {
         JSONObject listing;
@@ -137,9 +127,7 @@ final class CinemaWeb {
         return out;
     }
     void list(boolean series,String term,int page,String rules,Luch.Answer<List<Film>> done){
-        String path=series?"/tvseries":"/movies";
-        if(!term.isEmpty())path="/search/"+android.net.Uri.encode(term);
-        String url=BASE+path+rules+(page>0?"?page="+(page+1):"");
+        String url=CatalogPlan.listing(series,term,rules,page);
         List<Film> hit=app.pages.get(url);
         if(hit!=null){app.ui.post(()->done.accept(hit));return;}
         if(!app.listings.first(url,done))return;
@@ -150,16 +138,14 @@ final class CinemaWeb {
                     if(!rows.isEmpty()||!term.isEmpty()||page>0||!rules.isEmpty())app.pages.put(url,rows);
                     app.listings.finish(url,rows);
                 });
-            }catch(Exception e){app.ui.post(()->app.listings.finish(url,null));}
+            }catch(Exception e){app.ui.post(()->app.listings.finish(url,app.pages.offline(url)));}
         });
     }
     static Film parseDetail(Film f,String html)throws Exception{
         JSONObject detail=CatalogCore.call("zona.detail",page(html).put("web",f.web).put("series",f.series));
         JSONObject obj=new JSONObject(f.json);
-        // Keep gallery and playback-specific links in the native client.
-        Document doc=Jsoup.parse(html,f.web);
-        obj.put("stills",StillGallery.cinema(doc));
-        String embed=doc.select("link[itemprop=embedUrl]").attr("abs:href");
+        obj.put("stills",detail.getJSONArray("stills"));
+        String embed=detail.optString("embed");
         if(allowed(embed))obj.put("embed",embed);
         String photo=detail.getString("backdrop");
         if(photo.startsWith("https://"))obj.put("bg",photo);

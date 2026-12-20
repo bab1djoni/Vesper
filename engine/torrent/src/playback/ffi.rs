@@ -1,11 +1,20 @@
-//! Synchronous decisions only. Media bytes, network access, files and native
-//! player handles never cross this interface.
+//! In-process playback decisions and app storage. Never accept operations
+//! from a provider or web view. The host chooses the data directory.
+mod artwork;
 mod catalog;
 mod downloads;
+mod endpoints;
 mod library;
+mod posters;
+mod provider_policy;
+mod provider_url;
 mod publications;
+mod requests;
+mod rewind;
 mod selection;
+mod storage;
 mod transport;
+mod tv_history;
 
 use serde_json::Value;
 use std::ffi::{c_char, CString};
@@ -15,7 +24,24 @@ const MAX_REQUEST: usize = 32 << 20;
 fn decide(bytes: &[u8]) -> Option<CString> {
     let input: Value = serde_json::from_slice(bytes).ok()?;
     let result = match input["op"].as_str()?.split_once('.')?.0 {
+        "poster" => posters::handle(&input),
+        "storage" => Some(storage::handle(&input)),
+        "request" => requests::handle(&input),
         "catalog" => match input["op"].as_str()? {
+            "catalog.plan" => endpoints::plan(input),
+            "catalog.match" => artwork::artwork(&input),
+            "catalog.bookmark" => {
+                let keys = catalog::keys(
+                    input["id"].as_str()?,
+                    input["title"].as_str()?,
+                    input["year"].as_i64()?.try_into().ok()?,
+                    input["series"] == true,
+                    false,
+                    0,
+                    0,
+                );
+                Some(serde_json::json!({"key":keys.last()?}))
+            }
             "catalog.query" => catalog::query(&input).ok(),
             "catalog.order" => {
                 let rows = input["rows"].as_array()?;
@@ -50,11 +76,20 @@ fn decide(bytes: &[u8]) -> Option<CString> {
             }
             _ => None,
         },
+        "provider" if input["op"] == "provider.url" => Some(serde_json::json!({"allowed":
+            provider_url::allowed(input["provider"].as_str()?,input["url"].as_str().unwrap_or_default(),input["master"].as_str().unwrap_or_default())})),
+        "provider" if input["op"] == "provider.catalog" => Some(provider_policy::catalog()),
+        "provider" if input["op"] == "provider.policy" => Some(provider_policy::policy(&input)),
+        "provider" if input["op"] == "provider.rank" => Some(
+            serde_json::json!({"rank":publications::rank(input["minutes"].as_i64()?.try_into().ok()?,input["seconds"].as_i64()?.try_into().ok()?)}),
+        ),
         "provider" if input["op"] == "provider.order" => {
             use serde::Deserialize;
             let rows = Vec::<publications::Resolved>::deserialize(&input["rows"]).ok()?;
             let minutes = input["minutes"].as_i64()?.try_into().ok()?;
-            Some(serde_json::json!({"indices":publications::order(&rows,minutes)}))
+            Some(
+                serde_json::json!({"indices":publications::order(&rows,minutes,input["tv"]==true)}),
+            )
         }
         "provider" if input["op"] == "provider.plan" => {
             use serde::Deserialize;

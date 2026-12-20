@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -97,6 +96,17 @@ internal static class StateStore
 
     private static StoreData _data = new();
     private static bool _loaded;
+    private static bool writable = true;
+
+    private static JsonElement Storage(string op, string? content = null)
+    {
+        var result = PlaybackCore.Call(new
+        {
+            op = "storage." + op, directory = Path.GetFullPath(DataDirectory), name = "state", content
+        });
+        if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
+        return result;
+    }
 
     public static string DataDirectory
     {
@@ -136,34 +146,32 @@ internal static class StateStore
 
         try
         {
-            var path = StateFile;
-            if (!File.Exists(path))
-                return;
-
-            var json = File.ReadAllText(path, Encoding.UTF8);
-            if (string.IsNullOrWhiteSpace(json))
-                return;
-
-            var loaded = JsonSerializer.Deserialize<StoreData>(json, JsonOptions);
-            if (loaded is null)
-                return;
-
+            var result = Storage("read");
+            if (result.TryGetProperty("missing", out _)) return;
+            if (result.TryGetProperty("corrupt", out _)) throw new JsonException();
+            var json = result.GetProperty("content").GetString();
+            if (string.IsNullOrWhiteSpace(json)) throw new JsonException();
+            var loaded = JsonSerializer.Deserialize<StoreData>(json, JsonOptions) ?? throw new JsonException();
             _data = Sanitize(loaded);
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException
-                                       or NotSupportedException or ArgumentException)
+        catch (JsonException ex)
         {
-            TryBackupBrokenState();
-            _data = new StoreData();
-            LoadWarning = "Не удалось прочитать сохранённые данные. Избранное и история начаты заново.";
             LastError = ex.Message;
+            try
+            {
+                var backup = Storage("backup").GetProperty("backup").GetString();
+                LoadWarning = $"Файл медиатеки повреждён. Копия сохранена под именем {backup}.";
+            }
+            catch (Exception backupError) { ProtectOriginal(backupError); }
         }
-        catch (Exception ex)
-        {
-            _data = new StoreData();
-            LoadWarning = "Не удалось загрузить сохранённые данные.";
-            LastError = ex.Message;
-        }
+        catch (Exception ex) { ProtectOriginal(ex); }
+    }
+
+    private static void ProtectOriginal(Exception ex)
+    {
+        writable = false;
+        LoadWarning = "Не удалось прочитать или скопировать медиатеку. Файл останется без изменений.";
+        LastError = ex.Message;
     }
 
     private static StoreData Sanitize(StoreData source)
@@ -318,23 +326,6 @@ internal static class StateStore
             Shiki = Math.Max(0, film.Shiki),
             Liberty = Math.Max(0, film.Liberty),
         };
-    }
-
-    private static void TryBackupBrokenState()
-    {
-        try
-        {
-            var path = StateFile;
-            if (!File.Exists(path))
-                return;
-            Directory.CreateDirectory(DataDirectory);
-            var backup = Path.Combine(DataDirectory, $"state.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}.json");
-            File.Move(path, backup, overwrite: true);
-        }
-        catch
-        {
-            // Резервная копия — необязательный шаг; не мешает запуску приложения.
-        }
     }
 
     public static IReadOnlyList<Film> GetFavorites()
@@ -671,14 +662,14 @@ internal static class StateStore
         lock (Gate)
         {
             error = null;
-            var path = StateFile;
-            var temp = path + ".tmp";
+            if (!writable)
+            {
+                error = LoadWarning;
+                return false;
+            }
             try
             {
-                Directory.CreateDirectory(DataDirectory);
-                var json = JsonSerializer.Serialize(_data, JsonOptions);
-                File.WriteAllText(temp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                File.Move(temp, path, overwrite: true);
+                Storage("save", JsonSerializer.Serialize(_data, JsonOptions));
                 LastError = null;
                 return true;
             }
@@ -686,15 +677,6 @@ internal static class StateStore
             {
                 LastError = ex.Message;
                 error = ex.Message;
-                try
-                {
-                    if (File.Exists(temp))
-                        File.Delete(temp);
-                }
-                catch
-                {
-                    // Игнорируем: главное — сообщить исходную ошибку сохранения.
-                }
                 return false;
             }
         }

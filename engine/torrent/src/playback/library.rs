@@ -13,6 +13,7 @@ pub(super) fn handle(input: &Value) -> Option<Value> {
         "library.limits" => {
             Some(json!({"history": HISTORY_LIMIT, "windowsMinMs": WINDOWS_MIN_MS as u64}))
         }
+        "library.tv" => super::tv_history::change(input),
         "library.progress" => progress(input),
         "library.edit" => edit(input),
         "library.history" => history(input),
