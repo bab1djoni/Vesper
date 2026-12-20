@@ -2,19 +2,16 @@ package tv.luch.cinema;
 
 import android.os.SystemClock;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-/** UI thread owns entries. Reading an offline result never changes its timestamp. */
+/** Rust owns keys, ages, LRU order and negative entries. Keep UI objects by ticket. */
 final class CatalogCache<T> {
     interface Clock {long now();}
-    private static final class Entry<T> {
-        final T value;
-        final long saved;
-        Entry(T value,long saved){this.value=value;this.saved=saved;}
-    }
-
-    private final LinkedHashMap<String,Entry<T>> entries=new LinkedHashMap<>(16,.75f,true);
+    private final long scope=PlaybackCore.call("request.open").optLong("scope");
+    private final HashMap<Long,T> objects=new HashMap<>();
     private final int limit;
     private final long ttl,stale;
     private final Clock clock;
@@ -30,39 +27,37 @@ final class CatalogCache<T> {
         this.clock=clock;
     }
 
+    private void retire(JSONObject result){
+        JSONArray ids=result.optJSONArray("retired");
+        if(ids==null)return;
+        for(int i=0;i<ids.length();i++)objects.remove(ids.optLong(i));
+    }
+
     void put(String key,T value){
-        entries.put(key,new Entry<>(value,clock.now()));
-        if(entries.size()>limit)entries.remove(entries.keySet().iterator().next());
+        JSONObject result=PlaybackCore.call("request.put","scope",scope,"key",key,"kind","catalog",
+            "capacity",limit,"ttl",ttl,"stale",stale,"now",clock.now());
+        retire(result);
+        objects.put(result.optLong("ticket"),value);
     }
 
-    private Entry<T> entry(String key,long maxAge){
-        Entry<T> entry=entries.get(key);
-        if(entry==null)return null;
-        long age=clock.now()-entry.saved;
-        return age>=0&&age<maxAge?entry:null;
+    private long ticket(String key,boolean offline){
+        JSONObject result=PlaybackCore.call("request.get","scope",scope,"key",key,
+            "offline",offline,"now",clock.now());
+        retire(result);
+        return result.optLong("ticket");
     }
 
-    T get(String key){
-        Entry<T> entry=entry(key,ttl);
-        return entry==null?null:entry.value;
-    }
-
-    T offline(String key){
-        Entry<T> entry=entry(key,stale);
-        return entry==null?null:entry.value;
-    }
+    T get(String key){return objects.get(ticket(key,false));}
+    T offline(String key){return objects.get(ticket(key,true));}
 
     List<T> values(){
-        List<T> result=new ArrayList<>(entries.size());
-        long now=clock.now();
-        for(Entry<T> entry:entries.values()){
-            long age=now-entry.saved;
-            if(age>=0&&age<ttl)result.add(entry.value);
-        }
+        JSONArray ids=PlaybackCore.call("request.values","scope",scope,"now",clock.now()).optJSONArray("tickets");
+        List<T> result=new ArrayList<>(ids.length());
+        for(int i=0;i<ids.length();i++)result.add(objects.get(ids.optLong(i)));
         return result;
     }
 
-    boolean containsKey(String key){return entry(key,ttl)!=null;}
-    void remove(String key){entries.remove(key);}
-    void clear(){entries.clear();}
+    boolean containsKey(String key){return ticket(key,false)!=0;}
+    void remove(String key){retire(PlaybackCore.call("request.remove","scope",scope,"key",key));}
+    void clear(){PlaybackCore.call("request.clear","scope",scope);objects.clear();}
 }

@@ -39,6 +39,9 @@ extension Catalog {
         let docs=try await [detailDoc,playerDoc,torrentDoc]
         let count=await requests.count
         precondition(Set(docs).count==1 && count==1)
+        let cached = try await cache.load(42,fetch:fetch)
+        let warmCount = await requests.count
+        precondition(warmCount==1 && cached==docs[0])
         _=try await cache.load(42,refresh:true,fetch:fetch)
         do {
             _=try await cache.load(43) {_ in docs[0]}
@@ -47,6 +50,31 @@ extension Catalog {
         _=try await cache.load(43,fetch:fetch)
         let total=await requests.count
         precondition(total==3)
+
+        // Cancellation must reach the native transport and cannot poison a retry.
+        let pool = RequestPool<Int>()
+        let (events, signal) = AsyncStream<String>.makeStream()
+        var iterator = events.makeAsyncIterator()
+        let waiting = Task {
+            try await pool.load("poster") {
+                signal.yield("started")
+                defer { signal.yield("stopped") }
+                try await Task.sleep(for:.seconds(5))
+                return 1
+            }
+        }
+        let started = await iterator.next()
+        precondition(started=="started")
+        waiting.cancel()
+        do {
+            _ = try await waiting.value
+            preconditionFailure("Accepted a cancelled request")
+        } catch is CancellationError {}
+        let stopped = await iterator.next()
+        precondition(stopped=="stopped")
+        let retry = try await pool.load("poster") { 2 }
+        precondition(retry==2)
+        signal.finish()
         precondition(Criteria(start:2010,sort:2,fresh:true).pageRules == Criteria(start:2010))
         let snippet = #"""
         <li class="results-item-wrap"><meta itemprop="image" content="https://img2.zonapic.com/a.jpg">

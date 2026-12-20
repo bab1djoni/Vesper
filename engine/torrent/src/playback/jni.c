@@ -23,3 +23,18 @@ Java_tv_luch_cinema_PlaybackCore_decide(JNIEnv *env, jclass type, jbyteArray inp
     vesper_release(reply);
     return result;
 }
+
+JNIEXPORT void JNICALL
+Java_tv_luch_cinema_PlaybackCore_storePoster(JNIEnv *env, jclass type, jbyteArray input, jbyteArray bytes) {
+    (void)type;
+    jsize length = (*env)->GetArrayLength(env, input);
+    jsize size = (*env)->GetArrayLength(env, bytes);
+    jbyte *metadata = (*env)->GetByteArrayElements(env, input, NULL);
+    if (!metadata) return;
+    jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
+    if (data) {
+        vesper_store_poster((const uint8_t *)metadata, (size_t)length, (const uint8_t *)data, (size_t)size);
+        (*env)->ReleaseByteArrayElements(env, bytes, data, JNI_ABORT);
+    }
+    (*env)->ReleaseByteArrayElements(env, input, metadata, JNI_ABORT);
+}

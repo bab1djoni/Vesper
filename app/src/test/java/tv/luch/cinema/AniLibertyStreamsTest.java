@@ -71,11 +71,11 @@ public class AniLibertyStreamsTest {
 
     @Test public void cancelledWaiterDoesNotStartOrStopTheSharedLookup()throws Exception{
         CountDownLatch started=new CountDownLatch(1),resume=new CountDownLatch(1);
-        EpisodeCache cache=new EpisodeCache();
+        EpisodeCache cache=new EpisodeCache("aniliberty");
         ExecutorService worker=Executors.newSingleThreadExecutor();
         EpisodeCache.Loader unexpected=()->{throw new AssertionError("Unexpected second lookup");};
         try{
-            Future<List<Source>> first=worker.submit(()->cache.resolve("a",30,()->{
+            Future<List<Source>> first=worker.submit(()->cache.resolve("a",()->{
                 started.countDown();
                 try{if(!resume.await(3,TimeUnit.SECONDS))throw new IOException();}
                 catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
@@ -84,11 +84,11 @@ public class AniLibertyStreamsTest {
             assertTrue(started.await(3,TimeUnit.SECONDS));
             try{
                 Thread.currentThread().interrupt();
-                assertThrows(InterruptedIOException.class,()->cache.resolve("a",30,unexpected));
+                assertThrows(InterruptedIOException.class,()->cache.resolve("a",unexpected));
                 assertTrue(Thread.currentThread().isInterrupted());
             }finally{Thread.interrupted();}
             resume.countDown();
-            assertSame(first.get(3,TimeUnit.SECONDS),cache.resolve("a",30,unexpected));
+            assertSame(first.get(3,TimeUnit.SECONDS),cache.resolve("a",unexpected));
         }finally{resume.countDown();worker.shutdownNow();}
     }
 

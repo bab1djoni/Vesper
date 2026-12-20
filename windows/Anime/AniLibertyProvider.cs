@@ -7,7 +7,7 @@ namespace Vesper;
 internal sealed class AniLibertyProvider
 {
     private readonly Func<string, CancellationToken, Task<string>> exchange;
-    private readonly AnimeCache cache = new();
+    private readonly SharedRequests<IReadOnlyList<StreamOption>> cache = new("anime", rows => rows.Count > 0);
 
     internal AniLibertyProvider() : this((request, ct) => ProviderEngine.ExchangeAsync(request, ct,
         PlaybackCore.Call(new { op = "provider.policy", provider = "aniliberty" }).GetProperty("seconds").GetInt32())) { }
@@ -41,11 +41,11 @@ internal sealed class AniLibertyProvider
                 ["liberty"] = film.Liberty
             }
         }.ToJsonString();
-        return await cache.ResolveAsync(request, ct, async () =>
+        return await cache.ResolveAsync(request, ct, async token =>
         {
-            string reply = await exchange(request, ct).ConfigureAwait(false);
+            string reply = await exchange(request, token).ConfigureAwait(false);
             return ParseStreams(reply);
-        }).ConfigureAwait(false);
+        }, "aniliberty").ConfigureAwait(false);
     }
 
     private static IReadOnlyList<StreamOption> ParseStreams(string reply)

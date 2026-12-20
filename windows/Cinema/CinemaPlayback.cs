@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Compression;
 using System.Net;
@@ -15,7 +14,6 @@ internal static class CinemaPlayback
 {
     internal static readonly string PlayerHost = new Uri(
         PlaybackCore.Call(new { op = "provider.catalog" }).GetProperty("player").GetString()!).Host;
-    private const int PrepareCacheLimit = 24;
     private const int MaxPageBytes = 2 * 1024 * 1024;
 
     internal const string LegalUnavailableMessage =
@@ -43,8 +41,7 @@ internal static class CinemaPlayback
         "\"is_trailer\":false",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private static readonly ConcurrentDictionary<string, CinemaPreparation> PrepareCache = new(StringComparer.Ordinal);
-    private static readonly object CacheGate = new();
+    private static readonly SharedRequests<CinemaPreparation> PrepareCache = new("cinema", _ => true);
     private static readonly HttpClient PageClient = CreateClient();
     private static readonly HttpClient MediaClient = CreateClient();
     private static int _prepareCacheHits;
@@ -83,8 +80,7 @@ internal static class CinemaPlayback
         int Episode,
         string KpId,
         long DurationMs,
-        string EpisodeTitle,
-        long ExpiresAt);
+        string EpisodeTitle);
 
     internal static async Task<bool> PrepareAsync(Film film, int season, int episode, CancellationToken ct)
     {
@@ -403,17 +399,18 @@ internal static class CinemaPlayback
             throw new InvalidOperationException("Выберите сезон и серию.");
 
         string key = CacheKey(film, safeSeason, safeEpisode);
-        long now = Environment.TickCount64;
-        if (PrepareCache.TryGetValue(key, out CinemaPreparation? cached))
+        if (PrepareCache.Cached(key) is { } cached)
         {
-            if (cached.ExpiresAt > now)
-            {
-                Interlocked.Increment(ref _prepareCacheHits);
-                return cached;
-            }
-            PrepareCache.TryRemove(key, out _);
+            Interlocked.Increment(ref _prepareCacheHits);
+            return cached;
         }
+        return await PrepareCache.ResolveAsync(key, ct, token =>
+            FetchPreparationAsync(film, key, safeSeason, safeEpisode, retryConnection, token)).ConfigureAwait(false);
+    }
 
+    private static async Task<CinemaPreparation> FetchPreparationAsync(Film film, string key, int safeSeason,
+        int safeEpisode, bool retryConnection, CancellationToken ct)
+    {
         string path = await ResolvePathAsync(film, ct).ConfigureAwait(false);
         if (path.Length == 0)
             throw new InvalidOperationException("Не удалось подтвердить страницу фильма. Повторите попытку позже.");
@@ -431,10 +428,7 @@ internal static class CinemaPlayback
         if (page.Status != 200)
             throw new InvalidOperationException("Не удалось открыть страницу фильма. Возможно, она недоступна.");
 
-        CinemaPreparation preparation = ParsePage(film, key, path, pagePath, address, safeSeason, safeEpisode, page.Body);
-        ct.ThrowIfCancellationRequested();
-        Remember(key, preparation);
-        return preparation;
+        return ParsePage(film, key, path, pagePath, address, safeSeason, safeEpisode, page.Body);
     }
 
     private static CinemaPreparation ParsePage(
@@ -490,37 +484,7 @@ internal static class CinemaPlayback
             episode,
             kp.Groups[1].Value,
             durationMs,
-            episodeTitle,
-            Environment.TickCount64 + (long)TimeSpan.FromMinutes(10).TotalMilliseconds);
-    }
-
-    private static void Remember(string key, CinemaPreparation preparation)
-    {
-        lock (CacheGate)
-        {
-            long now = Environment.TickCount64;
-            foreach (KeyValuePair<string, CinemaPreparation> pair in PrepareCache)
-            {
-                if (pair.Value.ExpiresAt <= now)
-                    PrepareCache.TryRemove(pair.Key, out _);
-            }
-            while (PrepareCache.Count >= PrepareCacheLimit && !PrepareCache.IsEmpty)
-            {
-                string? oldestKey = null;
-                long oldestExpiry = long.MaxValue;
-                foreach (KeyValuePair<string, CinemaPreparation> pair in PrepareCache)
-                {
-                    if (pair.Value.ExpiresAt < oldestExpiry)
-                    {
-                        oldestExpiry = pair.Value.ExpiresAt;
-                        oldestKey = pair.Key;
-                    }
-                }
-                if (oldestKey is null) break;
-                PrepareCache.TryRemove(oldestKey, out _);
-            }
-            PrepareCache[key] = preparation;
-        }
+            episodeTitle);
     }
 
     internal static void ResetPrepareCacheForTests()

@@ -9,7 +9,7 @@ import static tv.luch.cinema.AnimeCatalog.*;
 /** Resolve a public, available AniLiberty episode on demand. No playback URLs on disk. */
 final class AniLiberty {
     private final ProviderSession session;
-    private final EpisodeCache cache=new EpisodeCache();
+    private final EpisodeCache cache=new EpisodeCache("aniliberty");
     AniLiberty(ProviderSession session){this.session=session;}
     void clear(){cache.clear();}
     static Film latest(JSONObject row)throws JSONException{
@@ -43,7 +43,7 @@ final class AniLiberty {
         // A catalog refresh can correct the provider ID for the same card.
         String key=query.toString();
         JSONObject policy=PlaybackCore.call("provider.policy","provider","aniliberty");
-        return cache.resolve(key,policy.getLong("ttl"),()->{
+        return cache.resolve(key,()->{
             JSONObject request=new JSONObject().put("op","aniliberty").put("query",query);
             return streams(session.exchange(request,policy.getInt("seconds")*1000));
         });

@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../windows/Catalog/SharedRequests.cs" Link="SharedRequests.cs" />
     <Compile Remove="FakeEngine\**" />
     <Compile Include="..\..\windows\Models.cs" Link="Models.cs" />
     <Compile Include="..\..\windows\Player\PlaybackBridge.cs" Link="PlaybackBridge.cs" />

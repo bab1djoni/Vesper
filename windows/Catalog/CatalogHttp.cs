@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -23,11 +22,10 @@ internal static class CatalogHttp
 
     private static readonly HttpClient Client = CreateClient();
     private static readonly SemaphoreSlim ShikiGate = new(1, 1);
-    private static long _lastShikiTicks;
+    private static readonly long ShikiScope = PlaybackCore.Call(new { op = "request.open" }).GetProperty("scope").GetInt64();
     private static readonly SemaphoreSlim Gate = new(GateLimit, GateLimit);
-    private static readonly SharedRequests<byte[]> Pending = new();
-    private static readonly ConcurrentDictionary<string, ImageEntry> Images = new(StringComparer.Ordinal);
-    private sealed record ImageEntry(bool Ok, long Expires);
+    private static readonly SharedRequests<byte[]> Pending = new("http");
+    private static readonly SharedRequests<bool?> Images = new("image", result => result.HasValue);
 
     internal static string CacheRoot
     {
@@ -77,27 +75,28 @@ internal static class CatalogHttp
         ct.ThrowIfCancellationRequested();
         if (!IsHttps(url)) throw new IOException("Некорректный адрес");
         string key = CacheRoot + "|" + kind + "|" + url;
-        return await Pending.ResolveAsync(key, ct, async () =>
+        return await Pending.ResolveAsync(key, ct, async token =>
         {
             bool shiki = url.StartsWith("https://shikimori.io/", StringComparison.Ordinal);
-            if (shiki) await ShikiGate.WaitAsync(ct).ConfigureAwait(false);
+            if (shiki) await ShikiGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 if (shiki)
                 {
-                    long wait = _lastShikiTicks + Rules.GetProperty("shikiDelayMs").GetInt32() - Environment.TickCount64;
-                    if (wait > 0) await Task.Delay((int)wait, ct).ConfigureAwait(false);
+                    var delay = PlaybackCore.Call(new { op = "request.get", scope = ShikiScope, key = "shiki" });
+                    if (delay.TryGetProperty("remaining", out var ms))
+                        await Task.Delay(ms.GetInt32(), token).ConfigureAwait(false);
                 }
                 return NetworkOverride is { } mock
-                    ? Encoding.UTF8.GetBytes(await mock(url, kind, ct).ConfigureAwait(false))
-                    : await FetchNetworkAsync(url, kind, ct).ConfigureAwait(false);
+                    ? Encoding.UTF8.GetBytes(await mock(url, kind, token).ConfigureAwait(false))
+                    : await FetchNetworkAsync(url, kind, token).ConfigureAwait(false);
             }
             finally
             {
                 if (shiki)
                 {
-                    _lastShikiTicks = Environment.TickCount64;
-                    ShikiGate.Release();
+                    try { PlaybackCore.Call(new { op = "request.put", scope = ShikiScope, key = "shiki", kind = "shiki" }); }
+                    finally { ShikiGate.Release(); }
                 }
             }
         }).ConfigureAwait(false);
@@ -111,8 +110,12 @@ internal static class CatalogHttp
     {
         if (string.IsNullOrEmpty(url) || url.Length > 400 || !IsHttps(url)) return false;
         if (ImageCheckOverride != null) return await ImageCheckOverride(url, ct).ConfigureAwait(false);
-        long now = Environment.TickCount64;
-        if (Images.TryGetValue(url, out ImageEntry? hit) && hit.Expires > now) return hit.Ok;
+        return await Images.ResolveAsync(url, ct, token => ProbeAsync(url, token)).ConfigureAwait(false) ?? true;
+    }
+
+    // Unknown transport errors keep the artwork visible without caching a success.
+    private static async Task<bool?> ProbeAsync(string url, CancellationToken ct)
+    {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Duration("image"));
         bool acquired = false;
@@ -131,12 +134,10 @@ internal static class CatalogHttp
                 long? length = response.Content.Headers.ContentLength;
                 bool ok = (media.Length == 0 || media.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) &&
                           (length == null || length > 200);
-                RememberImage(url, ok, ok ? TimeSpan.FromHours(6) : TimeSpan.FromMinutes(30));
                 return ok;
             }
             if (status is 400 or 403 or 404 or 410)
             {
-                RememberImage(url, false, TimeSpan.FromMinutes(30));
                 return false;
             }
             // 405/501 or another status: confirm with a one-byte ranged GET.
@@ -148,7 +149,6 @@ internal static class CatalogHttp
             int rangedStatus = (int)ranged.StatusCode;
             if (rangedStatus is 404 or 410)
             {
-                RememberImage(url, false, TimeSpan.FromMinutes(30));
                 return false;
             }
             if (rangedStatus is 200 or 206)
@@ -157,13 +157,11 @@ internal static class CatalogHttp
                 bool ok = media.Length == 0 || media.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
                 if (!ok)
                 {
-                    RememberImage(url, false, TimeSpan.FromMinutes(30));
                     return false;
                 }
-                RememberImage(url, true, TimeSpan.FromHours(6));
                 return true;
             }
-            return true;
+            return null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -171,24 +169,12 @@ internal static class CatalogHttp
         }
         catch (Exception)
         {
-            return true;
+            return null;
         }
         finally
         {
             if (acquired) Gate.Release();
         }
-    }
-
-    private static void RememberImage(string url, bool ok, TimeSpan ttl)
-    {
-        if (Images.Count > 1500)
-        {
-            long now = Environment.TickCount64;
-            foreach (KeyValuePair<string, ImageEntry> pair in Images)
-                if (pair.Value.Expires <= now) Images.TryRemove(pair.Key, out _);
-            if (Images.Count > 1500) Images.Clear();
-        }
-        Images[url] = new ImageEntry(ok, Environment.TickCount64 + (long)ttl.TotalMilliseconds);
     }
 
     private static async Task<byte[]> FetchNetworkAsync(string url, CatalogFetchKind kind, CancellationToken ct)

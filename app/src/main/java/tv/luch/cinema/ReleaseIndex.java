@@ -31,9 +31,8 @@ final class ReleaseIndex {
         int n=cursor.getColumnIndex(column);
         return n<0||cursor.isNull(n)?"":cursor.getString(n);
     }
-    private static final Pattern POSTER=Pattern.compile("https://image\\.tmdb\\.org/t/p/(?:w92|w154|w185|w342|w500|w780|original)/[A-Za-z0-9_-]{1,90}\\.(?:jpg|png|webp)");
     static String poster(String url){
-        return url!=null&&POSTER.matcher(url).matches()?url:"";
+        return url!=null&&PlaybackCore.call("poster.public","url",url).optBoolean("tmdb")?url:"";
     }
     static Film toFilm(Hit hit,String image,String description)throws JSONException{
         String id=(hit.series?CatalogContract.FEED+"-tv-":CatalogContract.FEED+"-movie-")+hit.id;

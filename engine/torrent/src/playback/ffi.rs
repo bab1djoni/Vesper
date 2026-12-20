@@ -1,16 +1,20 @@
-//! Synchronous decisions only. Media bytes, network access, files and native
-//! player handles never cross this interface.
+//! In-process playback decisions and app storage. Never accept operations
+//! from a provider or web view. The host chooses the data directory.
 mod artwork;
 mod catalog;
 mod downloads;
 mod endpoints;
 mod library;
+mod posters;
 mod provider_policy;
 mod provider_url;
 mod publications;
+mod requests;
 mod rewind;
 mod selection;
+mod storage;
 mod transport;
+mod tv_history;
 
 use serde_json::Value;
 use std::ffi::{c_char, CString};
@@ -20,6 +24,9 @@ const MAX_REQUEST: usize = 32 << 20;
 fn decide(bytes: &[u8]) -> Option<CString> {
     let input: Value = serde_json::from_slice(bytes).ok()?;
     let result = match input["op"].as_str()?.split_once('.')?.0 {
+        "poster" => posters::handle(&input),
+        "storage" => Some(storage::handle(&input)),
+        "request" => requests::handle(&input),
         "catalog" => match input["op"].as_str()? {
             "catalog.plan" => endpoints::plan(input),
             "catalog.match" => artwork::artwork(&input),

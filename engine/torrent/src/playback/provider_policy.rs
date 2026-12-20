@@ -90,6 +90,14 @@ pub fn anime(name: &str, series: bool, season: i32, declared: Option<i32>) -> bo
         _ => false,
     }
 }
+pub fn stream_ttl(name: &str) -> u64 {
+    match name {
+        "animedia" | "anidub" => 45,
+        _ if ANIME.contains(&name) => 120,
+        _ => 300,
+    }
+}
+
 pub fn policy(v: &Value) -> Value {
     let name = v["provider"].as_str().unwrap_or("");
     let series = v["series"] == true;
@@ -104,11 +112,7 @@ pub fn policy(v: &Value) -> Value {
             } else {
                 REQUEST_SECONDS
             });
-    let ttl = match name {
-        "animedia" | "anidub" => 45,
-        _ if ANIME.contains(&name) => 120,
-        _ => 300,
-    };
+    let ttl = stream_ttl(name);
     let allowed = if ANIME.contains(&name) {
         anime(
             name,

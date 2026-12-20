@@ -17,6 +17,16 @@ internal static class PlaybackCore
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
     private static extern void vesper_release(IntPtr reply);
 
+    [DllImport("vesper_playback", CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories)]
+    private static extern byte vesper_store_poster(byte[] input, nuint length, byte[] data, nuint size);
+
+    internal static bool StorePoster(object request, byte[] bytes)
+    {
+        var input = JsonSerializer.SerializeToUtf8Bytes(request, Options);
+        return vesper_store_poster(input, (nuint)input.Length, bytes, (nuint)bytes.Length) != 0;
+    }
+
     internal static JsonElement Call(object request)
     {
         var input = JsonSerializer.SerializeToUtf8Bytes(request, Options);

@@ -1,64 +1,124 @@
+using System.Text.Json;
+
 namespace Vesper;
 
-// One transport request per key. A waiting caller can cancel independently.
-// Cache hooks run under the same lock as registration and invalidation.
-internal class SharedRequests<T> where T : class
+// Rust owns request keys, generations, waiters and eviction. Only the OS
+// cancellation source and typed task are retained by ticket.
+internal sealed class SharedRequests<T>(string kind, Func<T, bool>? cacheable = null)
 {
-    private sealed record Request(CancellationToken Owner, Lazy<Task<T>> Work);
-    private readonly Dictionary<string, Request> pending = new(StringComparer.Ordinal);
+    private sealed class Request
+    {
+        internal readonly CancellationTokenSource Stop = new();
+        internal readonly TaskCompletionSource<T> Reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
-    protected virtual T? Find(string key) => null;
-    protected virtual void Store(string key, T value) { }
-    protected virtual void Reset() { }
+    private readonly Dictionary<long, Request> tasks = [];
+    private readonly long scope = PlaybackCore.Call(new { op = "request.open" }).GetProperty("scope").GetInt64();
 
     internal void Clear()
     {
-        lock (pending)
+        lock (tasks)
         {
-            pending.Clear();
-            Reset();
+            PlaybackCore.Call(new { op = "request.clear", scope });
+            tasks.Clear();
         }
     }
 
-    internal async Task<T> ResolveAsync(string key, CancellationToken ct, Func<Task<T>> load)
+    internal T? Cached(string key)
     {
-        while (true)
+        lock (tasks)
         {
+            var result = PlaybackCore.Call(new { op = "request.get", scope, key });
+            Retire(result);
+            return result.TryGetProperty("ticket", out var id) ? tasks[id.GetInt64()].Reply.Task.Result : default;
+        }
+    }
+
+    private void Retire(JsonElement reply)
+    {
+        if (reply.TryGetProperty("retired", out var ids))
+            foreach (var id in ids.EnumerateArray()) tasks.Remove(id.GetInt64());
+    }
+
+    internal async Task<T> ResolveAsync(string key, CancellationToken ct, Func<CancellationToken, Task<T>> load,
+        string? provider = null, long? ttl = null, int? capacity = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        long ticket;
+        Request request;
+        bool start;
+        lock (tasks)
+        {
+            var decision = PlaybackCore.Call(new { op = "request.begin", scope, key });
+            ticket = decision.GetProperty("ticket").GetInt64();
+            Retire(decision);
+            start = decision.GetProperty("status").ValueEquals("start");
+            if (start) tasks[ticket] = new Request();
+            request = tasks[ticket];
+        }
+
+        // WaitAsync(ct) can run before the leave callback and unregister it.
+        // Signal a detached waiter only after Rust has counted its departure.
+        using var detached = new CancellationTokenSource();
+        using var registration = ct.Register(() =>
+        {
+            bool last;
+            lock (tasks)
+            {
+                var reply = PlaybackCore.Call(new { op = "request.leave", scope, key, ticket });
+                last = reply.GetProperty("cancel").GetBoolean();
+                if (last) tasks.Remove(ticket);
+            }
+            if (last)
+            {
+                // Wait for the process to exit before releasing the last caller.
+                try { request.Stop.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            else detached.Cancel();
+        });
+        if (start) _ = RunAsync();
+        try
+        {
+            var result = await request.Reply.Task.WaitAsync(detached.Token).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            Request? request = null;
-            lock (pending)
-            {
-                if (Find(key) is { } hit) return hit;
-                if (!pending.TryGetValue(key, out request))
-                    pending[key] = request = new Request(ct, new Lazy<Task<T>>(RunAsync));
-            }
+            return result;
+        }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
 
-            try { return await request.Work.Value.WaitAsync(ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested && request.Owner.IsCancellationRequested)
+        async Task RunAsync()
+        {
+            try
             {
-                // The original caller left. Retry with this caller's token.
-            }
-
-            async Task<T> RunAsync()
-            {
-                try
+                request.Stop.Token.ThrowIfCancellationRequested();
+                T result = await load(request.Stop.Token).ConfigureAwait(false);
+                request.Stop.Token.ThrowIfCancellationRequested();
+                lock (tasks)
                 {
-                    T result = await load().ConfigureAwait(false);
-                    ct.ThrowIfCancellationRequested();
-                    lock (pending)
+                    bool keep = cacheable?.Invoke(result) == true;
+                    bool? payload = result is bool ok ? ok : null;
+                    var reply = PlaybackCore.Call(new
                     {
-                        if (pending.GetValueOrDefault(key) == request) Store(key, result);
-                    }
-                    return result;
-                }
-                finally
-                {
-                    lock (pending)
-                    {
-                        if (pending.GetValueOrDefault(key) == request) pending.Remove(key);
-                    }
+                        op = "request.finish", scope, key, ticket, keep, kind, provider, payload, ttl, capacity
+                    });
+                    Retire(reply);
+                    if (!reply.GetProperty("stored").GetBoolean()) tasks.Remove(ticket);
+                    request.Reply.TrySetResult(result);
                 }
             }
+            catch (Exception error)
+            {
+                lock (tasks)
+                {
+                    PlaybackCore.Call(new { op = "request.finish", scope, key, ticket, keep = false });
+                    tasks.Remove(ticket);
+                }
+                if (error is OperationCanceledException) request.Reply.TrySetCanceled();
+                else request.Reply.TrySetException(error);
+            }
+            finally { request.Stop.Dispose(); }
         }
     }
 }
