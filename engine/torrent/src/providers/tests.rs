@@ -83,6 +83,9 @@ async fn archive_requires_matching_metadata_before_range_probe() {
         if url == "https://archive.org/metadata/test_film" {
             return Ok(good.to_string());
         }
+        if !url.starts_with("https://dn800307.us.archive.org/") {
+            return Err(Error::Network);
+        }
         assert_eq!(
             url,
             "https://dn800307.us.archive.org/0/items/test_film/test%20film.mp4"
@@ -93,6 +96,21 @@ async fn archive_requires_matching_metadata_before_range_probe() {
     let source = find(&http, &film(), "archive").await.unwrap().remove(0);
     let streams = extract(&http, &film(), &source).await.unwrap();
     assert_eq!(streams[0].height, 720);
+    // The macOS request must still return the valid publication when all
+    // other providers fail, with enough metadata to preserve the selection.
+    let desktop: Request = serde_json::from_value(json!({
+        "mode": "resolve", "provider": "desktop",
+        "query": {"title": "Кино", "original": "Test Film", "year": 2021, "minutes": 150}
+    }))
+    .unwrap();
+    let result = resolve(&http, &desktop).await.unwrap();
+    assert_eq!(result.streams.len(), 1);
+    let row = &result.streams[0];
+    assert_eq!((&row.key, &row.url), (&source.key, &streams[0].url));
+    assert_eq!(row.provider, "archive");
+    assert_eq!(row.seconds, 5500);
+    assert_eq!(row.rank, Some(2));
+
     let mut variants = doc.clone();
     for fallback in [false, true] {
         if fallback {
@@ -226,7 +244,7 @@ async fn mobile_confirms_card_episode_and_publication() {
         rows.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
         ["42", "43", "0123456789abcdef0123456789abcdef"]
     );
-    assert_eq!(publications(rows, true).len(), 3);
+    assert_eq!(publications(&rows, true, 0).len(), 3);
 }
 
 #[tokio::test]

@@ -1,8 +1,10 @@
 //! Stateless decisions. Callers hold the queue or file lock across plan + commit.
-//! No URLs, filenames, or platform handles need to cross the playback ABI.
+//! Playlist references are ephemeral. File paths and platform handles stay native.
 use serde_json::{json, Value};
 #[path = "cache_policy.rs"]
 mod cache_policy;
+#[path = "manifest.rs"]
+mod manifest;
 use cache_policy::{block, slot, variant_order, Variant, MAX_CACHE, MIB};
 
 fn cache(input: &Value) -> Option<Value> {
@@ -68,6 +70,27 @@ pub(super) fn handle(input: &Value) -> Option<Value> {
         }
         "downloads.transition" => transition(input),
         "downloads.cache" => cache(input),
+        "downloads.manifest" => {
+            let text = input["text"].as_str()?;
+            let height = input["height"].as_i64()?.max(0).try_into().ok()?;
+            Some(match manifest::parse(text, height) {
+                Ok(value) => serde_json::to_value(value).ok()?,
+                Err(error) => json!({"error":error,"unsupported":manifest::unsupported(error)}),
+            })
+        }
+        "downloads.limits" => Some(json!({"direct":64_u64 << 30,"hls":cache_policy::HLS_LIMIT})),
+        "downloads.range" => {
+            let start = input["start"].as_u64()?;
+            let end = input["end"].as_u64()?;
+            let length = input["length"].as_u64()?;
+            let range = input["range"].as_str().unwrap_or_default();
+            let total = cache_policy::check_range(range, start, end, length)
+                .ok()
+                .filter(|_| {
+                    cache_policy::same_entity(input["expected"].as_str(), input["etag"].as_str())
+                });
+            Some(json!({"total":total}))
+        }
         "downloads.block" => {
             let (start, end) = block(input["offset"].as_u64()?, input["length"].as_u64()?);
             Some(json!({"start":start,"end":end}))
@@ -139,6 +162,20 @@ mod tests {
             assert_eq!(policy["capacity"], 192 * MIB);
             assert_eq!(policy["backMs"], back);
         }
+    }
+
+    #[test]
+    fn response_matches_requested_file_and_block() {
+        let mut r = json!({"op":"downloads.range","range":"bytes 20-29/30","start":20,
+            "end":40,"length":30,"expected":"\"a\"","etag":"\"a\""});
+        assert_eq!(handle(&r).unwrap()["total"], 30);
+        for bad in ["\"b\"", "W/\"a\""] {
+            r["etag"] = json!(bad);
+            assert!(handle(&r).unwrap()["total"].is_null());
+        }
+        r["etag"] = Value::Null;
+        r["range"] = json!("bytes 20-29/31");
+        assert!(handle(&r).unwrap()["total"].is_null());
     }
 
     #[test]

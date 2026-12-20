@@ -93,14 +93,20 @@ internal sealed class RewindSession : IAsyncDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(25));
             using var response = await FetchAsync(source, new RangeHeaderValue(start, end), timeout.Token).ConfigureAwait(false);
-            var range = response.Content.Headers.ContentRange;
-            if (response.StatusCode != HttpStatusCode.PartialContent || range?.From != start
-                || range.Length is not long total || total <= start || length != 0 && total != length
-                || range.To != Math.Min(end, total - 1) || response.Content.Headers.ContentEncoding.Count > 0)
+            if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentEncoding.Count > 0)
                 throw new IOException("Неверный диапазон видео");
-            if (length == 0 && response.Headers.ETag is { IsWeak: false } tag) etag = tag.Tag;
+            var tag = response.Headers.ETag;
+            var reply = PlaybackCore.Call(new
+            {
+                op = "downloads.range", start, end, length, expected = etag, etag = tag?.ToString(),
+                range = response.Content.Headers.ContentRange?.ToString()
+            });
+            var value = reply.GetProperty("total");
+            if (value.ValueKind != System.Text.Json.JsonValueKind.Number || !value.TryGetInt64(out long total))
+                throw new IOException("Изменился файл или диапазон видео");
+            if (length == 0 && tag is { IsWeak: false }) etag = tag.Tag;
             length = total;
-            bytes = new byte[checked((int)(range.To.Value - start + 1))];
+            bytes = new byte[checked((int)(Math.Min(end, total - 1) - start + 1))];
             using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
             await stream.ReadExactlyAsync(bytes, timeout.Token).ConfigureAwait(false);
             store.Write(start, bytes);
@@ -148,7 +154,7 @@ internal sealed class RewindSession : IAsyncDisposable
                 || line.StartsWith("#EXT-X-STREAM-INF") || line.Contains("URI=")))
             throw new IOException("Плейлист требует штатного плеера");
 
-        var segments = new Dictionary<string, (int Key, Uri Uri)>();
+        var segments = new Dictionary<string, (int Key, Uri Uri, SemaphoreSlim Gate)>();
         for (int i = 0; i < lines.Length; i++)
         {
             string line = lines[i].Trim();
@@ -156,7 +162,7 @@ internal sealed class RewindSession : IAsyncDisposable
             var uri = new Uri(origin, line);
             if (!Valid(uri) || segments.Count >= 30000) throw new IOException("Неподдерживаемый фрагмент");
             string name = "/" + i + ".ts";
-            segments.Add(name, (i, uri));
+            segments.Add(name, (i, uri, new SemaphoreSlim(1, 1)));
             lines[i] = name[1..];
         }
         if (segments.Count == 0) throw new IOException("Пустой плейлист");
@@ -165,6 +171,7 @@ internal sealed class RewindSession : IAsyncDisposable
         {
             if (path == "/video.m3u8") return manifest;
             if (!segments.TryGetValue(path, out var part)) return null;
+            await part.Gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 var bytes = store.Read(part.Key);
@@ -183,6 +190,7 @@ internal sealed class RewindSession : IAsyncDisposable
                 ReadFailed = true;
                 throw;
             }
+            finally { part.Gate.Release(); }
         });
         Url = bridge.Url + "/video.m3u8";
     }

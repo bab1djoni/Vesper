@@ -18,13 +18,23 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
         if (mobile != null) jobs.Add(ResolveMobileAsync());
         var results = await Task.WhenAll(jobs).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        var rows = results.SelectMany(r => r.Rows).OrderBy(o => o.RuntimeRank).ThenByDescending(o => o.Height)
-            .DistinctBy(o => o.Url, StringComparer.Ordinal)
-            // The studio and the general RUTUBE index can return the same publication with different signed URLs.
-            .DistinctBy(o => o.Source is { Provider: "Мосфильм" or "RUTUBE" } s ? ("RUTUBE", s.Key, o.Height)
-                : o.Source is { Provider: "ОК" } ok ? ("ОК", ok.Key, o.Height) : ("", o.Url, o.Height))
-            .ToArray();
-        if (rows.Length > 0) return rows;
+        var rows = results.SelectMany(r => r.Rows).ToArray();
+        if (rows.Length > 0)
+        {
+            // Keep signed URLs out of the decision ABI.
+            var links = new Dictionary<string, int>(StringComparer.Ordinal);
+            var order = PlaybackCore.Call(new
+            {
+                op = "provider.order", minutes = request.Series ? 0 : request.Minutes,
+                rows = rows.Select(o =>
+                {
+                    if (!links.TryGetValue(o.Url, out int link)) links[o.Url] = link = links.Count;
+                    return new { o.Source!.Provider, o.Source.Key, o.Height, link,
+                        seconds = o.StreamSeconds > 0 ? o.StreamSeconds : o.Source.DurationSeconds };
+                })
+            });
+            return CatalogCore.Select(order, rows);
+        }
         if (results.Select(r => r.Error).OfType<Exception>().Any(IsLegal))
             throw new InvalidOperationException(CinemaPlayback.LegalUnavailableMessage);
         var errors = results.Take(providerCount).Select(r => r.Error).OfType<Exception>().ToArray();
@@ -40,10 +50,8 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
             try
             {
                 var result = await mobile!(request, timeout.Token).ConfigureAwait(false);
-                // A mobile hint has no voice until the publication is opened.
-                var hints = result.Where(s => catalog.Providers.Any(p => p.Name == s.Provider))
-                    .DistinctBy(s => (s.Provider, s.Key)).Take(6);
-                var batches = await Task.WhenAll(hints.Select(s => ResolveVoiceAsync([s], timeout.Token)))
+                var hints = result.Where(s => catalog.Providers.Any(p => p.Name == s.Provider)).ToArray();
+                var batches = await Task.WhenAll(Plan(hints, true).Select(g => ResolveVoiceAsync(g, timeout.Token)))
                     .ConfigureAwait(false);
                 return (batches.SelectMany(b => b.Rows).ToArray(),
                     batches.Select(b => b.Error).OfType<Exception>().FirstOrDefault(IsLegal));
@@ -61,18 +69,31 @@ internal sealed class DirectStreams(VideoSourceCatalog catalog,
             try
             {
                 var sources = await catalog.GetVideoSourcesAsync(request, provider, timeout.Token).ConfigureAwait(false);
-                var voices = sources.OrderBy(s => s.RuntimeRank).GroupBy(s => CatalogText.Normalized(s.Voice)).Take(4);
-                var batches = await Task.WhenAll(voices.Select(g => ResolveVoiceAsync(g.OrderBy(s => s.RuntimeRank).Take(3), timeout.Token)))
+                var batches = await Task.WhenAll(Plan(sources, false).Select(g => ResolveVoiceAsync(g, timeout.Token)))
                     .ConfigureAwait(false);
                 var options = batches.SelectMany(b => b.Rows).ToArray();
                 if (options.Length == 0) catalog.Forget(request, provider, sources);
-                return (options, batches.Select(b => b.Error).FirstOrDefault(e => e != null));
+                var errors = batches.Select(b => b.Error).OfType<Exception>().ToArray();
+                return (options, errors.FirstOrDefault(IsLegal) ?? errors.FirstOrDefault());
             }
             catch (Exception ex) when (IsProviderFailure(ex) && !ct.IsCancellationRequested)
             {
                 return ([], ex);
             }
         }
+    }
+
+    private static IEnumerable<IEnumerable<VideoSource>> Plan(VideoSource[] sources, bool mobile)
+    {
+        if (sources.Length == 0) yield break;
+        var request = sources[0].Request;
+        var result = PlaybackCore.Call(new
+        {
+            op = "provider.plan", mobile, minutes = request.Series ? 0 : request.Minutes,
+            rows = sources.Select(s => new { s.Provider, s.Key, s.Voice, seconds = s.DurationSeconds })
+        });
+        foreach (var group in result.GetProperty("groups").EnumerateArray())
+            yield return group.EnumerateArray().Select(i => sources[i.GetInt32()]);
     }
 
     private async Task<(StreamOption[] Rows, Exception? Error)> ResolveVoiceAsync(

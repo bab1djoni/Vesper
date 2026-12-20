@@ -117,9 +117,7 @@ internal sealed class LiveDownloadBackend : DownloadBackend
         }
     }
 
-    internal override Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes, CancellationToken ct)
-        => SaveSegmentedAsync(source, tempPath, bytes, ct, 0);
-
     internal override Task SaveSegmentedAsync(Uri source, string tempPath, IProgress<long> bytes, CancellationToken ct,
-        int preferredHeight) => SegmentedVideo.SaveAsync(source, tempPath, bytes, ct, preferredHeight);
+        int preferredHeight, Action? finalizing)
+        => SegmentedVideo.SaveAsync(source, tempPath, bytes, ct, preferredHeight, finalizing);
 }

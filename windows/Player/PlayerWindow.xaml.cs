@@ -27,9 +27,10 @@ namespace Vesper;
 public partial class PlayerWindow : UserControl
 {
     private const long SeekStepMs = 10_000;
-    private const long SeekAccumulationWindowMs = 1_200;
+    private static readonly System.Text.Json.JsonElement SeekTiming = PlaybackCore.Call(new { op = "transport.timing" });
+    private static readonly long SeekAccumulationWindowMs = SeekTiming.GetProperty("accumulation").GetInt64();
     private const int SeekApplyDelayMs = 160;
-    private const long SeekUiHoldMs = 700;
+    private static readonly long SeekUiHoldMs = SeekTiming.GetProperty("hold").GetInt64();
     private const long ProgressIntervalMs = 5_000;
     private const double TimelineThumbWidth = 14.0;
     private const double ResizeEdge = 7.0;
@@ -1582,9 +1583,12 @@ public partial class PlayerWindow : UserControl
         if (_closing || _hasError || _hasEnded)
             return;
 
-        targetMs = PlaybackCore.Call(new { op = "transport.seek", position = targetMs, duration = _durationMs })
-            .GetProperty("target").GetInt64();
+        var plan = PlaybackCore.Call(new { op = "transport.seek", position = targetMs, duration = _durationMs });
+        ApplySeekTarget(plan.GetProperty("target").GetInt64(), defer);
+    }
 
+    private void ApplySeekTarget(long targetMs, bool defer)
+    {
         _pendingResumeMs = 0;
         _positionMs = targetMs;
         _seekUiHoldUntil = Environment.TickCount64 + SeekUiHoldMs + (defer ? SeekApplyDelayMs : 0);
@@ -1695,7 +1699,7 @@ public partial class PlayerWindow : UserControl
         _seekIndicatorTimer.Stop();
         _seekIndicatorTimer.Start();
 
-        ApplySeek(target, defer: true);
+        ApplySeekTarget(target, defer: true);
     }
 
     private void ResetSeekAccumulation()

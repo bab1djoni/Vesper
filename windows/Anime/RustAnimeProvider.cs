@@ -28,7 +28,7 @@ internal sealed class RustAnimeProvider(Func<JsonObject, CancellationToken, Task
             ["op"] = "provider",
             ["mode"] = "resolve",
             ["provider"] = provider,
-            ["userAgent"] = DownloadHttp.UserAgent,
+            ["userAgent"] = VideoRequest.UserAgent,
             ["query"] = new JsonObject
             {
                 ["filmId"] = film.Id,

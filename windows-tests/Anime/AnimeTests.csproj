@@ -20,4 +20,5 @@
     <Compile Include="..\..\windows\Anime\*.cs" LinkBase="Anime" />
   </ItemGroup>
 
+  <Import Project="../CatalogEngine.targets" />
 </Project>

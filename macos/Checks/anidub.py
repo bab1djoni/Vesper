@@ -1,4 +1,4 @@
-"""Run with python3 Checks/anidub.py /path/to/vesper-sources."""
+"""Run with python3 Checks/anidub.py /path/to/vesper-sources /path/to/source-checks."""
 import base64
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ import tempfile
 
 
 def engine():
+    folder = Path(__file__).resolve().parent
     line = sys.stdin.buffer.readline()
     request = json.loads(line)
     if request["op"] == "aniliberty":
@@ -18,13 +19,18 @@ def engine():
         return
     master = "/s11/" + "a" * 32
     rows = []
+    if request["provider"] == "desktop":
+        assert request["mode"] == "resolve" and request["query"]["season"] == 0
+        assert request["query"]["minutes"] == 150
+        rows.append(dict(provider="rutube", voice="voice", key="42", height=720, seconds=5500, rank=2,
+                         url="https://cache.rtbcdn.ru/test.m3u8"))
     if request["provider"] == "anidub":
         if request["mode"] == "refresh":
-            with Path("calls").open("a") as log:
+            with (folder / "calls").open("a") as log:
                 print(request["height"], request["userAgent"], file=log)
         for height, name in [(1080, "fhd"), (720, "hd")]:
             if request["mode"] == "refresh" and (
-                request["height"] != height or Path(str(height)).exists()
+                request["height"] != height or (folder / str(height)).exists()
             ):
                 continue
             rows.append(dict(provider="anidub", voice="AniDUB", master=master, height=height,
@@ -32,17 +38,28 @@ def engine():
     print(json.dumps(dict(streams=rows)))
 
 
-def check(helper):
+def check(helper, driver):
     film = dict(id="film", title="Test", original="", year=2021, series=False, anime=True,
                 poster="", backdrop="", overview="", rating=1)
     with tempfile.TemporaryDirectory() as td:
-        folder = Path(td)
+        folder = Path(td) / "bin"
+        folder.mkdir()
+        swift = folder / "source-checks"
+        shutil.copy2(driver, swift)
         process = folder / "vesper-sources"
         shutil.copy2(helper, process)
         child = folder / "vesper-engine"
         child.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
         child.chmod(0o755)
         (folder / "real-engine").symlink_to(Path(helper).resolve().with_name("vesper-engine"))
+        # No catalog helper is available while resolving a direct film.
+        process.rename(folder / "disabled")
+        direct = json.loads(subprocess.check_output([swift], input=b"{}", cwd=td, timeout=10,
+                                                    env=dict(HOME=td, TMPDIR=td, VESPER_CATALOG_CACHE=td)))
+        assert direct["sources"][0]["provider"] == "RUTUBE" and direct["sources"][0]["key"] == "42"
+        assert direct["sources"][0]["note"] == "92 мин вместо 150 мин"
+        (folder / "disabled").rename(process)
+        print("PASS direct provider without vesper-sources")
         for failed in [(), (1080,), (720,), (720, 1080)]:
             for height in (720, 1080):
                 marker = folder / str(height)
@@ -52,7 +69,7 @@ def check(helper):
                     marker.unlink(missing_ok=True)
             def run(**request):
                 output = subprocess.check_output(
-                    [process], cwd=td, input=json.dumps(request) + "\n",
+                    [swift if request["op"] == "prepare" else process], cwd=folder, input=json.dumps(request) + "\n",
                     env=dict(HOME=td, TMPDIR=td, VESPER_CATALOG_CACHE=td), text=True, timeout=20)
                 return [json.loads(line) for line in output.splitlines()]
 
@@ -92,4 +109,4 @@ def check(helper):
 if Path(__file__).name == "vesper-engine":
     engine()
 else:
-    check(sys.argv[1])
+    check(sys.argv[1], sys.argv[2])

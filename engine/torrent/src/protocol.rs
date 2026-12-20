@@ -25,6 +25,7 @@ struct Command {
     op: String,
     origin: String,
     budget: u64,
+    height: u32,
     query: Query,
     id: String,
     selection: Option<Release>,
@@ -120,7 +121,7 @@ async fn dispatch() -> Reply {
     tokio::select! {
         result=async {
             if matches!(cmd.op.as_str(), "rewind" | "save") {
-                return crate::transfer::run(&cmd.op, &cmd.origin, cmd.budget).await;
+                return crate::transfer::run(&cmd.op, &cmd.origin, cmd.budget, cmd.height).await;
             }
             if cmd.op=="movie" {
                 return stream::serve(stream::Source::movie(&cmd.origin)?).await;

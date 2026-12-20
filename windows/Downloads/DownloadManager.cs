@@ -412,7 +412,7 @@ internal sealed class DownloadManager
             if (kind == OnlineDownloadKind.Hls)
             {
                 string hlsPath = await DownloadTransfer.SegmentedAsync(uri, job.Directory, baseName, backend,
-                    CreateProgress(job), ct, option.Height).ConfigureAwait(false);
+                    CreateProgress(job), ct, option.Height, () => job.Item.SetFinalizing(true)).ConfigureAwait(false);
                 job.Item.SetCompleted(hlsPath, SafeFileSize(hlsPath));
                 return;
             }
