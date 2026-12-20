@@ -412,7 +412,7 @@
                                 <TextBlock x:Name="NavSettingsText" Text="Настройки" Style="{StaticResource NavTextStyle}" />
                             </StackPanel>
                         </RadioButton>
-                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.0" Style="{StaticResource CaptionStyle}"
+                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.1" Style="{StaticResource CaptionStyle}"
                                    FontSize="11.5" Margin="3,0,0,0" />
                     </StackPanel>
                 </DockPanel>
@@ -626,8 +626,13 @@
                                 </Grid>
 
                                 <StackPanel x:Name="HeroDots" HorizontalAlignment="Center" Orientation="Horizontal" Margin="0,0,0,14" />
-                                <TextBlock x:Name="HomeCatalogTitle" Text="В каталоге"
-                                           Margin="2,0,0,16" Style="{StaticResource ShelfTitleStyle}" />
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="HomeCatalogTitle" Text="В каталоге"
+                                               Margin="2,0,0,16" Style="{StaticResource ShelfTitleStyle}" />
+                                    <local:VesperSpinner x:Name="HomeCatalogSpinner" Width="18" Height="18"
+                                                         Margin="12,0,0,12" Visibility="Collapsed"
+                                                         AutomationProperties.Name="Загружаем каталог" />
+                                </StackPanel>
                                 <Grid x:Name="HomeToolbarHost" />
                                 <ItemsControl x:Name="HomeGrid" ItemContainerStyle="{StaticResource PosterItemContainerStyle}"
                                               ItemTemplate="{StaticResource PosterCardTemplate}">
@@ -792,7 +797,7 @@
                                         BorderThickness="1" CornerRadius="12" Padding="20,18">
                                     <StackPanel>
                                         <TextBlock Text="О ПРОГРАММЕ" Style="{StaticResource EyebrowStyle}" />
-                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.0"
+                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.1"
                                                    Foreground="{DynamicResource PaperBrush}" FontSize="16" FontWeight="SemiBold"
                                                    Margin="0,8,0,6" />
                                         <TextBlock Text="Фильмы, сериалы и аниме в одном окне. История просмотра не уходит с этого компьютера."

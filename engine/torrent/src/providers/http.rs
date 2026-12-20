@@ -36,7 +36,7 @@ impl Http {
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(11))
             .user_agent(if agent.is_empty() {
-                "Vesper/2.5.0"
+                "Vesper/2.5.1"
             } else {
                 agent
             })

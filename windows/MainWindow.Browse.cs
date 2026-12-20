@@ -8,8 +8,6 @@ namespace Vesper;
 
 public partial class MainWindow
 {
-    private const double BrowseAheadScreens = 3;
-
     private enum BrowseEmptyAction { Retry, ClearSearch, ResetFilters }
 
     private sealed class BrowseState
@@ -535,10 +533,13 @@ public partial class MainWindow
                         {
                             if (_isClosing || state.CompletedFirstLoad || state.LoadGeneration != generation
                                 || !pager.IsLoading || cts.IsCancellationRequested || !IsCurrentBrowse(state)) return;
-                            _homeItems.Clear();
-                            foreach (var film in first) _homeItems.Add(new FilmCardVm(film));
+                            if (_homeItems.Count > 0 && first.Count <= _homeItems.Count) return;
+                            if (!_homeItems.Select(item => item.Film.Id).SequenceEqual(first.Take(_homeItems.Count).Select(f => f.Id)))
+                                _homeItems.Clear();
+                            foreach (var film in first.Skip(_homeItems.Count)) _homeItems.Add(new FilmCardVm(film));
                             _homeFilms = first.ToList();
                             ShowHomeContent(state, first);
+                            UpdateBrowseFooter(state);
                         });
                     page = await CatalogService.LoadPageAsync(state.Section, state.Query, pageNumber, state.Filter, cts.Token, preview);
                 }
@@ -591,7 +592,8 @@ public partial class MainWindow
                 if (pager.Finished || pager.HasError)
                     return;
                 MainScroll.UpdateLayout();
-                if (!IsNearBrowseBottom())
+                bool primeNext = pager.PagesLoaded == 1 && state.Section != "search";
+                if (!primeNext && !IsNearBrowseBottom())
                     return;
             }
         }
@@ -746,13 +748,15 @@ public partial class MainWindow
         var pager = state.Pager;
         var hasItems = (state.Section == "home" ? _homeItems.Count : _catalogItems.Count) > 0;
 
+        HomeCatalogSpinner.Visibility = state.Section == "home" && pager.IsLoading && hasItems && pager.PagesLoaded == 0
+            ? Visibility.Visible : Visibility.Collapsed;
         if (pager.IsLoading)
         {
             BrowseEmptyPanel.Visibility = Visibility.Collapsed;
             BrowseFooter.Visibility = Visibility.Visible;
             BrowseSpinner.Visibility = Visibility.Visible;
             BrowseRetryButton.Visibility = Visibility.Collapsed;
-            BrowseFooterText.Text = hasItems ? "Загружаем ещё…" : "Загружаем каталог…";
+            BrowseFooterText.Text = pager.PagesLoaded > 0 ? "Загружаем ещё…" : "Загружаем каталог…";
             return;
         }
 
@@ -913,7 +917,8 @@ public partial class MainWindow
             return true;
         if (extent <= viewport)
             return true;
-        return MainScroll.VerticalOffset + viewport >= extent - viewport * BrowseAheadScreens;
+        return MainScroll.VerticalOffset > 0 &&
+            MainScroll.VerticalOffset + viewport >= extent - viewport * CatalogHttp.AheadScreens;
     }
 
     private async Task RestoreBrowsePositionAsync(BrowseState state, double offset, bool restoreFocus)

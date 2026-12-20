@@ -147,11 +147,12 @@ fn prune(dir: &Path, max: usize, keep: usize) {
 impl Drop for Session {
     fn drop(&mut self) {
         if let Some(root) = &self.root {
+            // A single home page can contain more than a hundred detail documents.
+            prune(&root.join("raw"), 320, 256);
+            prune(&root.join("artwork-checks"), 512, 384);
             if self.bridge.is_some() {
-                prune(&root.join("raw"), 320, 256);
                 prune(&root.join("results"), 160, 110)
             } else {
-                prune(&root.join("raw"), 64, 44);
                 prune(&root.join("results"), 40, 25)
             }
         }
@@ -162,7 +163,7 @@ impl Session {
         let client = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent("Vesper/2.5.0 Windows")
+            .user_agent("Vesper/2.5.1 Windows")
             .connect_timeout(Duration::from_secs(rules::CONNECT_SECONDS))
             .build()
             .map_err(|_| ())?;
@@ -333,6 +334,30 @@ impl Session {
         if !vesper_torrent::image_url::gallery(url) {
             return false;
         }
+        let file = self
+            .root
+            .as_ref()
+            .map(|root| path(root, "artwork-checks", url));
+        if let Some(file) = &file {
+            if !self.refresh
+                && read(file, 64)
+                    .and_then(|stamp| now().checked_sub(stamp.as_u64()?))
+                    .is_some_and(|age| age < rules::PAGE_TTL * 1000)
+            {
+                return true;
+            }
+        }
+        let valid = self.probe_image(url).await;
+        if let Some(file) = file {
+            if valid {
+                let _ = write(&file, &json!(now()));
+            } else if self.refresh {
+                let _ = fs::remove_file(file);
+            }
+        }
+        valid
+    }
+    async fn probe_image(&self, url: &str) -> bool {
         if let Some(bridge) = &self.bridge {
             return bridge.fetch(url, "Image").await.is_ok_and(|s| s == b"1");
         }
@@ -522,6 +547,68 @@ mod tests {
         seed(root, &url, &json!({"data":[entry,entry]}).to_string(), 0);
         assert!(mobile::guide(&offline(root), item, None).await.is_err());
     }
+    #[tokio::test]
+    async fn artwork_hit_does_not_renew_and_refresh_rechecks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let url = "https://img-vibio.imgzona.video/1/1234/frame00005.jpg";
+        let file = path(root, "artwork-checks", url);
+        let stamp = json!(now() - 1000);
+        write(&file, &stamp).unwrap();
+        let mut s = offline(root);
+        assert!(s.image(url).await);
+        assert_eq!(read(&file, 64), Some(stamp.clone()));
+        s.refresh = true;
+        assert!(s.image(url).await);
+        assert_ne!(read(&file, 64), Some(stamp));
+        s.refresh = false;
+        write(&file, &json!(now() - rules::PAGE_TTL * 1000 - 1)).unwrap();
+        assert!(s.image(url).await);
+        assert!(now() - read(&file, 64).unwrap().as_u64().unwrap() < 5000);
+    }
+
+    #[tokio::test]
+    async fn home_streams_filtered_prefixes_before_the_full_listing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut html = String::new();
+        for n in 0..28 {
+            let year = if n == 0 { 1999 } else { 2024 };
+            html.push_str(&format!(r#"<li class="results-item-wrap">
+                <meta itemprop="image" content="https://img2.zonapic.com/images/film_240/1/1234.jpg">
+                <a class="results-item" href="/movies/test-{n}"><div class="results-item-title">Movie {n}</div>
+                <span class="results-item-year">{year}</span></a></li>"#));
+            seed(
+                root,
+                &format!("{ZONA}/movies/test-{n}"),
+                r#"<video poster="https://img-vibio.imgzona.video/1/1234/frame00005.jpg"></video>"#,
+                0,
+            );
+        }
+        seed(root, &format!("{ZONA}/movies"), &html, 0);
+        let frames = std::cell::RefCell::new(Vec::new());
+        let reply = pages::load(
+            &offline(root),
+            &json!({"section":"home","filter":{"start":2020}}),
+            |v| {
+                assert_eq!(v["preview"], true);
+                let cards = array(&v["items"]);
+                assert!(cards
+                    .iter()
+                    .all(|row| row["year"] == 2024 && row["anime"] == false));
+                frames.borrow_mut().push(cards.to_vec());
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        let frames = frames.into_inner();
+        assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [6, 24]);
+        assert!(frames[1].starts_with(&frames[0]));
+        assert_eq!(array(&reply["items"]).len(), 27);
+        assert!(!root.join("results").exists());
+    }
+
     #[tokio::test]
     async fn partial_home_emits_preview_but_does_not_cache_it() {
         let dir = tempfile::tempdir().unwrap();
