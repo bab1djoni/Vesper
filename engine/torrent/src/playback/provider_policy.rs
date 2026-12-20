@@ -56,7 +56,7 @@ pub fn catalog() -> Value {
     };
     json!({
         "origin":crate::endpoints::ZONA,"player":crate::endpoints::PLAYER,
-        "tv":{"pageMs":480000,"retryMs":600000,"spacingMs":700,
+        "tv":{"pageMs":480000,"spacingMs":700,
               "creditConnectMs":2200,"creditReadMs":3000,"positiveSeconds":2400,
               "negativeSeconds":480,"deadlineSeconds":12,"maxErrors":3,"previewRows":8,
               "pageLimit":12,"detailsLimit":32,"creditsLimit":512},

@@ -29,4 +29,5 @@
     <Content Include="..\Segmented\fixtures\**\*" Link="fixtures\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Import Project="../CatalogEngine.targets" />
 </Project>

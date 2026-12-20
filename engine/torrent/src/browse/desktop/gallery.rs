@@ -1,18 +1,10 @@
 use super::*;
-use regex::Regex;
 use scraper::Html;
-use std::sync::LazyLock;
+use vesper_torrent::{
+    endpoints::LIB_IMAGES,
+    image_url::{gallery as allowed, resolve},
+};
 
-pub(super) fn allowed(url: &str) -> bool {
-    static IMAGE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(r"^https://(?:",
-        r"shikimori\.io/system/screenshots/original/[a-fA-F0-9]{40}\.(?:jpg|jpeg|png)(?:\?[0-9]{1,12})?|",
-        r"aniliberty\.top/storage/releases/episodes/previews/[0-9]{1,9}/[0-9]{1,4}/[0-9a-zA-Z_-]{1,95}\.(?:jpg|jpeg|png)|",
-        r"img[0-9]{1,3}\.zonapic\.com/images/backdrop_(?:640|1280)/[0-9]{1,8}/[0-9]{1,10}\.jpg|",
-        r"(?:[a-z0-9-]{1,40}\.imgzona\.video|img[1-4]\.zonapic\.com)/[0-9]{1,8}/[0-9]{1,10}/(?:frame[0-9]{1,6}|bigthumb0)\.jpg)$")).unwrap()
-    });
-    url.len() <= 400 && IMAGE.is_match(url)
-}
 fn previews(doc: &Value, id: i64) -> Vec<String> {
     if num(&doc["id"]) != id {
         return vec![];
@@ -29,7 +21,7 @@ fn previews(doc: &Value, id: i64) -> Vec<String> {
         } else {
             text(&image["preview"])
         };
-        let url = format!("https://aniliberty.top{path}");
+        let url = format!("{LIB_IMAGES}{path}");
         if path.starts_with(&format!("/storage/releases/episodes/previews/{id}/{n}/"))
             && allowed(&url)
         {
@@ -103,10 +95,11 @@ pub(super) async fn images(s: &Session, film: &Value, release: Option<&Value>) -
             }
         }
     }
-    let mut seen = std::collections::HashSet::from([
-        text(&film["poster"]).to_owned(),
-        text(&film["backdrop"]).to_owned(),
-    ]);
+    // Saved cards can reference the same preview on the old website.
+    let mut seen = ["poster", "backdrop"]
+        .into_iter()
+        .filter_map(|field| resolve(text(&film[field])))
+        .collect::<std::collections::HashSet<_>>();
     items.retain(|url| allowed(url) && seen.insert(url.clone()));
     let mut checks = stream::iter(
         items

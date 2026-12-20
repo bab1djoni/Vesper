@@ -188,7 +188,10 @@ internal static class CatalogHttp
             acquired = true;
             using HttpRequestMessage request = new(HttpMethod.Get, url);
             request.Headers.TryAddWithoutValidation("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8");
-            request.Headers.TryAddWithoutValidation("Accept-Encoding", "identity");
+            // The Rust document decoder enforces the size limit again after decompression.
+            // Keep feeds and API payloads on their original encoding contract.
+            request.Headers.TryAddWithoutValidation("Accept-Encoding",
+                kind is CatalogFetchKind.Listing or CatalogFetchKind.Detail ? "gzip" : "identity");
             using HttpResponseMessage response = await Client
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             if ((int)response.StatusCode != 200) throw new IOException("HTTP " + (int)response.StatusCode);

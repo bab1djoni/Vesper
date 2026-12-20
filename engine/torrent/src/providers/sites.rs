@@ -185,7 +185,11 @@ pub(super) async fn resolve(http: &Http, q: &Query, provider: &str) -> Result<Ve
     let Some(frame) = target.frame(&get(http, &page).await?) else {
         return Ok(vec![]);
     };
-    let body = get(http, &frame).await?;
+    let body = if target.site == DUB {
+        dub::player(http, &frame).await?
+    } else {
+        get(http, &frame).await?
+    };
     let mut rows = match target.site {
         BAND => band::options(http, &body, q.episode).await?,
         MEDIA => media::options(http, &body, &frame, q.episode).await?,

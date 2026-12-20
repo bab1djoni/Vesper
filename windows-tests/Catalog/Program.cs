@@ -296,37 +296,48 @@ await Check("Shikimori cached searches do not wait for a pending network request
     }
 });
 
-await Check("query parser and text helpers", () =>
+static bool AllowedArtwork(string? url) => PlaybackCore.ArtworkUrl(url) != null;
+
+await Check("shared query and artwork rules", () =>
 {
-    Assert(CatalogText.TryParseQuery("Интерстеллар 2014", out string text, out int year) && text == "Интерстеллар" && year == 2014, "space year");
-    Assert(CatalogText.TryParseQuery("Тайный дневник Верити (2026)", out text, out year) && text == "Тайный дневник Верити" && year == 2026, "paren year");
-    Assert(CatalogText.TryParseQuery("1917 2019", out text, out year) && text == "1917" && year == 2019, "numeric title with year");
-    Assert(CatalogText.TryParseQuery("1917", out text, out year) && text == "1917" && year == 0, "1917 stays a title");
-    Assert(CatalogText.TryParseQuery("Бегущий по лезвию 2049", out text, out year) && text == "Бегущий по лезвию 2049" && year == 0, "2049 stays a title");
-    Assert(CatalogText.TryParseQuery("   ", out _, out _) == false, "empty query");
-    Assert(CatalogText.SeasonOf("Аниме 2 сезон") == 2, "season ru");
-    Assert(CatalogText.SeasonOf("Example 3rd Season") == 3, "season en");
-    Assert(CatalogText.SeasonOf("Обычный сериал") == 1, "season default");
-    Assert(CatalogText.IsZonaPoster("https://img4.zonapic.com/images/film_240/5927/5927239.jpg"), "zona poster");
-    Assert(!CatalogText.IsZonaPoster("https://evil.test/x.jpg"), "poster host");
-    Assert(CatalogText.IsZonaBackdrop("https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg"), "zona frame");
-    Assert(!CatalogText.IsZonaBackdrop("https://img-vibio.imgzona.video/3112/3112358/frame00005.png"), "zona frame ext");
-    Assert(CatalogText.UpgradeZonaBackdrop("https://img2.zonapic.com/images/backdrop_640/29/29603.jpg") ==
-           "https://img2.zonapic.com/images/backdrop_1280/29/29603.jpg", "backdrop upgrade");
-    Assert(CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/posters/10359/08mQev33s4SX705mMea1CXuyoY89rR8K.jpg"), "liberty poster");
-    Assert(CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/episodes/previews/10359/5/n5FD4m1y3rMX4pCI.jpg"), "liberty preview");
-    Assert(!CatalogText.IsAllowedImageUrl("https://aniliberty.top/storage/releases/posters/10359/../../evil.jpg"), "liberty traversal");
-    Assert(CatalogText.IsAllowedImageUrl("https://shikimori.io/system/animes/original/1535.jpg"), "shiki poster");
-    Assert(CatalogText.IsAllowedImageUrl("https://pic.rtbcdn.ru/pic.jpg")
-        && !CatalogText.IsAllowedImageUrl("https://pic.rtbcdn.ru.example.org/pic.jpg")
-        && !CatalogText.IsAllowedImageUrl("https://pic.rtbcdn.ru:1234/pic.jpg")
-        && !CatalogText.IsAllowedImageUrl("https://someone@pic.rtbcdn.ru/pic.jpg")
-        && !CatalogText.IsAllowedImageUrl("https://pic.rtbcdn.ru/pic.jpg#fragment"), "RUTUBE poster host");
-    const string modern = "/uploads/poster/animes/64459/main_alt-5e0687e9cc73c52696a235efdb7cb75e.jpeg";
-    Assert(CatalogText.IsAllowedImageUrl(CatalogText.ShikiPosterUrl(64459, modern)) &&
-        CatalogText.ShikiPosterUrl(64458, modern) == "", "new poster URL is tied to title");
-    Assert(!CatalogText.IsAllowedImageUrl("http://img1.zonapic.com/images/film_240/1/1.jpg"), "http image");
-    Assert(CatalogText.Overview("Текст https://spam.example/x дальше") == "Текст дальше", "overview strips links");
+    static bool Query(string query, out string text, out int year)
+    {
+        var result = PlaybackCore.Call(new { op = "catalog.query", query, latest = 2028 });
+        text = result.GetProperty("title").GetString()!;
+        year = result.GetProperty("year").GetInt32();
+        return text.Length > 0;
+    }
+    static int Season(string title) => CatalogCore.Call("anime.season", w => w.WriteString("title", title)).GetProperty("season").GetInt32();
+    Assert(Query("Интерстеллар 2014", out string text, out int year) && text == "Интерстеллар" && year == 2014, "space year");
+    Assert(Query("Тайный дневник Верити (2026)", out text, out year) && text == "Тайный дневник Верити" && year == 2026, "paren year");
+    Assert(Query("1917 2019", out text, out year) && text == "1917" && year == 2019, "numeric title with year");
+    Assert(Query("1917", out text, out year) && text == "1917" && year == 0, "1917 stays a title");
+    Assert(Query("Бегущий по лезвию 2049", out text, out year) && text == "Бегущий по лезвию 2049" && year == 0, "2049 stays a title");
+    Assert(Query("   ", out _, out _) == false, "empty query");
+    Assert(Season("Аниме 2 сезон") == 2, "season ru");
+    Assert(Season("Example 3rd Season") == 3, "season en");
+    Assert(Season("Обычный сериал") == 1, "season default");
+    Assert(AllowedArtwork("https://img4.zonapic.com/images/film_240/5927/5927239.jpg"), "zona poster");
+    Assert(!AllowedArtwork("https://evil.test/x.jpg"), "poster host");
+    Assert(AllowedArtwork("https://img-vibio.imgzona.video/3112/3112358/frame00005.jpg"), "zona frame");
+    Assert(!AllowedArtwork("https://img-vibio.imgzona.video/3112/3112358/frame00005.png"), "zona frame ext");
+    Assert(PlaybackCore.ArtworkUrl("https://aniliberty.top/storage/releases/posters/7/a.jpg") ==
+           "https://api.anilibria.app/storage/releases/posters/7/a.jpg", "saved poster rebase");
+    Assert(AllowedArtwork("https://aniliberty.top/storage/releases/posters/10359/08mQev33s4SX705mMea1CXuyoY89rR8K.jpg"), "liberty poster");
+    Assert(AllowedArtwork("https://aniliberty.top/storage/releases/episodes/previews/10359/5/n5FD4m1y3rMX4pCI.jpg"), "liberty preview");
+    Assert(!AllowedArtwork("https://aniliberty.top/storage/releases/posters/10359/../../evil.jpg"), "liberty traversal");
+    Assert(AllowedArtwork("https://api.anilibria.app/storage/releases/posters/7/poster.jpg")
+        && AllowedArtwork("https://api.anilibria.app/storage/releases/episodes/previews/7/1/frame.jpg")
+        && !AllowedArtwork("https://api.anilibria.app.example.org/storage/releases/posters/7/poster.jpg")
+        && !AllowedArtwork("https://api.anilibria.app/api/v1/anime/releases/7"), "AniLiberty app images");
+    Assert(AllowedArtwork("https://shikimori.io/system/animes/original/1535.jpg"), "shiki poster");
+    Assert(AllowedArtwork("https://pic.rtbcdn.ru/pic.jpg")
+        && !AllowedArtwork("https://pic.rtbcdn.ru.example.org/pic.jpg")
+        && !AllowedArtwork("https://pic.rtbcdn.ru:1234/pic.jpg")
+        && !AllowedArtwork("https://someone@pic.rtbcdn.ru/pic.jpg")
+        && !AllowedArtwork("https://pic.rtbcdn.ru/pic.jpg#fragment"), "RUTUBE poster host");
+    Assert(AllowedArtwork("https://shikimori.io/uploads/poster/animes/64459/main_alt-5e0687e9cc73c52696a235efdb7cb75e.jpeg"), "modern shiki poster");
+    Assert(!AllowedArtwork("http://img1.zonapic.com/images/film_240/1/1.jpg"), "http image");
     Assert(CatalogText.Normalized("Тетрадь смерти!") == "тетрадь смерти", "normalized");
     return Task.CompletedTask;
 });
@@ -920,9 +931,9 @@ await Check("aniliberty anime leaves unknown country empty and keeps ordinary ou
     CatalogHttp.NetworkOverride = (url, _, _) =>
     {
         calls.Add(url);
-        if (url.StartsWith("https://aniliberty.top/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
+        if (url.StartsWith("https://api.anilibria.app/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
             return Task.FromResult(catalogFixture);
-        if (url.StartsWith("https://aniliberty.top/api/v1/anime/releases/list?ids=90001", StringComparison.Ordinal))
+        if (url.StartsWith("https://api.anilibria.app/api/v1/anime/releases/list?ids=90001", StringComparison.Ordinal))
             return Task.FromResult(releaseFixture);
         throw new IOException("unexpected URL " + url);
     };
@@ -1082,7 +1093,7 @@ await Check("search combines providers, removes duplicates and honors the query 
     CatalogHttp.NetworkOverride = (url, _, _) =>
     {
         Interlocked.Increment(ref totalCalls);
-        if (url == ZonaCatalog.SearchUrl("Ёж") || url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal))
+        if (url == ZonaCatalog.SearchUrl("Ёж") || url.StartsWith("https://api.anilibria.app/", StringComparison.Ordinal))
             Interlocked.Increment(ref firstPageRequests);
         if (url == ZonaCatalog.SearchUrl("Ёж"))
             return Task.FromResult(Card("woods", "Лесной ёж") + Card("other", "Лиса") + Card("old", "Ёж", 2021));
@@ -1105,7 +1116,7 @@ await Check("search combines providers, removes duplicates and honors the query 
         }
         if (url.StartsWith("https://releases.yourok.ru/", StringComparison.Ordinal))
             return Task.FromResult("""{"items":[]}""");
-        if (url.StartsWith("https://aniliberty.top/", StringComparison.Ordinal) ||
+        if (url.StartsWith("https://api.anilibria.app/", StringComparison.Ordinal) ||
             url.StartsWith("https://shikimori.io/", StringComparison.Ordinal)) return Task.FromResult("[]");
         throw new IOException("unexpected catalog URL " + url);
     };
@@ -1674,9 +1685,9 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
         }
         if (url == "https://releases.yourok.ru/releases/movies_id.json") return FeedFixture("movie", 0, 24);
         if (url == "https://releases.yourok.ru/releases/tv_id.json") return FeedFixture("tv", 10000, 24);
-        if (url.StartsWith("https://aniliberty.top/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
+        if (url.StartsWith("https://api.anilibria.app/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
             return libertyCatalog;
-        if (url.StartsWith("https://aniliberty.top/api/v1/anime/releases/list?ids=", StringComparison.Ordinal))
+        if (url.StartsWith("https://api.anilibria.app/api/v1/anime/releases/list?ids=", StringComparison.Ordinal))
         {
             Interlocked.Increment(ref libertyVerifyCalls);
             throw new IOException("liberty verification response missing");
@@ -1709,7 +1720,7 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
         Assert(film.Id == "anime-9101" && film.Anime && film.Liberty == 0 && film.Shiki == 9101,
             "home fallback binding: " + film.Id);
         Assert(film.Title == "Проверенный резерв" &&
-               film.Poster == "https://shikimori.io/system/animes/original/9101.jpg",
+               film.Poster == "https://shikimori.io/system/animes/original/9101.jpg" && film.Backdrop == film.Poster,
             "home fallback metadata: " + film.Title + " / " + film.Poster);
         Assert(film.Genres.Contains("Драма") && (film.Countries?.Length ?? 0) == 0,
             "home fallback metadata or unknown country leaked");
@@ -1719,6 +1730,7 @@ await Check("cold home keeps verified Shikimori fallback when AniLiberty verify 
         Assert(zonaSearchCalls <= 12, "feed retried dead Zona host: " + zonaSearchCalls);
         Assert(sw.ElapsedMilliseconds < 1500, "cold home fallback took too long: " + sw.ElapsedMilliseconds + "ms");
         Assert(home.HasMore, "partial home page must stay retryable");
+        Assert(!home.AllOk || !home.Cacheable, "fallback must not be treated as a fresh, complete page");
 
         sw.Restart();
         CatalogPage page2 = await CatalogService.LoadPageAsync("home", "", 2, new CatalogFilter(), CancellationToken.None);
@@ -1792,9 +1804,9 @@ await Check("home uses AniLiberty without fallback and keeps empty filter empty"
         if (url == "https://releases.yourok.ru/releases/movies_id.json" ||
             url == "https://releases.yourok.ru/releases/tv_id.json")
             return Task.FromResult("""{"items":[]}""");
-        if (url.StartsWith("https://aniliberty.top/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
+        if (url.StartsWith("https://api.anilibria.app/api/v1/anime/catalog/releases?", StringComparison.Ordinal))
             return Task.FromResult(libertyCatalog);
-        if (url.StartsWith("https://aniliberty.top/api/v1/anime/releases/list?ids=", StringComparison.Ordinal))
+        if (url.StartsWith("https://api.anilibria.app/api/v1/anime/releases/list?ids=", StringComparison.Ordinal))
             return Task.FromResult(libertyRelease);
         throw new IOException("unexpected URL " + url);
     };
@@ -1872,20 +1884,25 @@ if (live)
     foreach (string section in new[] { "home", "movies", "series", "anime" })
     {
         Stopwatch sw = Stopwatch.StartNew();
-        IReadOnlyList<Film> rows = await CatalogService.LoadAsync(section, "", CancellationToken.None);
+        var page = await CatalogService.LoadPageAsync(section, "", 1, new CatalogFilter(), CancellationToken.None);
+        IReadOnlyList<Film> rows = page.Items;
         sw.Stop();
-        Console.WriteLine($"LIVE {section}: {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
+        Console.WriteLine($"LIVE {section}: {rows.Count} rows in {sw.ElapsedMilliseconds} ms, allOk={page.AllOk}, cacheable={page.Cacheable}");
+        bool VerifiedBackup(Film f) => !page.Cacheable && f.Anime && f.Liberty == 0 && f.Shiki > 0 &&
+            f.Id == "anime-" + f.Shiki && f.Poster.StartsWith("https://shikimori.io/", StringComparison.Ordinal) &&
+            f.Backdrop == f.Poster && f.Genres.Length > 0 &&
+            (f.Series ? f.Season >= 1 && f.Episodes >= 2 : f.Season == 0 && f.Episodes == 1);
         Assert(rows.Count >= 12, "too few rows in " + section);
-        Assert(rows.All(f => !string.IsNullOrEmpty(f.Poster) && CatalogText.IsAllowedImageUrl(f.Poster)), "bad poster in " + section);
-        Assert(rows.All(f => !string.IsNullOrEmpty(f.Backdrop) && CatalogText.IsAllowedImageUrl(f.Backdrop)), "bad backdrop in " + section);
+        Assert(rows.All(f => !string.IsNullOrEmpty(f.Poster) && AllowedArtwork(f.Poster)), "bad poster in " + section);
+        Assert(rows.All(f => !string.IsNullOrEmpty(f.Backdrop) && AllowedArtwork(f.Backdrop)), "bad backdrop in " + section);
         Assert(rows.Select(f => f.Id).Distinct().Count() == rows.Count, "duplicate ids in " + section);
         Assert(rows.Select(f => (f.Series ? "s:" : "m:") + f.Year + ":" + CatalogText.Normalized(f.Title)).Distinct().Count() == rows.Count, "duplicate title keys in " + section);
         Assert(rows.All(f => f.Year is >= 1900 and <= 2100 && f.Title.Length > 0 && f.Rating is >= 0 and <= 10), "bad fields in " + section);
         Assert(rows.All(f => !(f.Id + f.Title + f.Original + f.Overview + f.Poster + f.Backdrop).Contains("m3u8", StringComparison.OrdinalIgnoreCase)), "playback url leaked in " + section);
         if (section == "anime")
         {
-            Assert(rows.All(f => f.Anime && f.Liberty > 0 && f.Episodes > 0 && f.Shiki >= 0), "anime bindings incomplete");
-            Assert(rows.All(f => f.Series
+            Assert(rows.All(f => VerifiedBackup(f) || (f.Anime && f.Liberty > 0 && f.Episodes > 0 && f.Shiki >= 0)), "anime bindings incomplete");
+            Assert(rows.Where(f => !VerifiedBackup(f)).All(f => f.Series
                 ? f.Season >= 1 && f.Episodes >= 2 && (f.Shiki > 0 ? f.Id == "anime-" + f.Shiki : f.Id == "anime-lib-" + f.Liberty)
                 : f.Season == 0 && f.Episodes == 1 && f.Id == "anime-lib-" + f.Liberty), "anime type/season/episodes/id shape");
             Assert(rows.All(f => (f.Countries?.Length ?? 0) == 0), "anime live rows invented a country");
@@ -1896,7 +1913,7 @@ if (live)
         }
         else
         {
-            Assert(rows.All(f => f.Anime ? f.Liberty > 0 && f.Poster.Length > 0 : !f.Anime && f.Liberty == 0 && f.Shiki == 0), "mixed home bindings");
+            Assert(rows.All(f => f.Anime ? VerifiedBackup(f) || (f.Liberty > 0 && f.Poster.Length > 0) : !f.Anime && f.Liberty == 0 && f.Shiki == 0), "mixed home bindings");
         }
         if (section == "anime")
         {
@@ -1913,6 +1930,11 @@ if (live)
         foreach (Film f in rows) { imageUrls.Add(f.Poster); imageUrls.Add(f.Backdrop); }
         foreach (Film f in rows.Take(5))
             Console.WriteLine($"  {f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} r={f.Rating:F1}");
+        if (!page.AllOk || !page.Cacheable)
+        {
+            Console.WriteLine($"  partial or stale {section} page, no cache hit expected");
+            continue;
+        }
         Stopwatch sw2 = Stopwatch.StartNew();
         IReadOnlyList<Film> again = await CatalogService.LoadAsync(section, "", CancellationToken.None);
         sw2.Stop();
@@ -1927,8 +1949,8 @@ if (live)
         Console.WriteLine($"LIVE search '{query}': {rows.Count} rows in {sw.ElapsedMilliseconds} ms");
         Assert(rows.Count > 0, "search returned nothing for " + query);
         Assert(rows.Select(f => f.Id).Distinct().Count() == rows.Count, "duplicate ids in search " + query);
-        Assert(rows.All(f => CatalogText.IsAllowedImageUrl(f.Poster) || f.Poster.Length == 0), "bad poster in search " + query);
-        Assert(rows.All(f => CatalogText.IsAllowedImageUrl(f.Backdrop) || f.Backdrop.Length == 0), "bad backdrop in search " + query);
+        Assert(rows.All(f => AllowedArtwork(f.Poster) || f.Poster.Length == 0), "bad poster in search " + query);
+        Assert(rows.All(f => AllowedArtwork(f.Backdrop) || f.Backdrop.Length == 0), "bad backdrop in search " + query);
         Assert(rows.Where(f => f.Anime).All(f => (f.Countries?.Length ?? 0) == 0), "anime search invented a country for " + query);
         foreach (Film f in rows.Take(5))
             Console.WriteLine($"  {f.Id} | {f.Title} | {f.Original} | {f.Year} | S={f.Series} A={f.Anime} ep={f.Episodes} s={f.Season} sh={f.Shiki} lib={f.Liberty} | P={(f.Poster.Length > 0)} B={(f.Backdrop.Length > 0)}");

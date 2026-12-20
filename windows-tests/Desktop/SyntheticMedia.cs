@@ -7,7 +7,7 @@ namespace Vesper.DesktopSmoke;
 /// <summary>Creates a deterministic local media fixture without ffmpeg or any network access.</summary>
 internal static class SyntheticMedia
 {
-    public static void WriteToneWav(string path, double seconds, double frequencyHz, int sampleRate = 44100, short channels = 1)
+    public static void WriteSilentWav(string path, double seconds, int sampleRate = 44100, short channels = 1)
     {
         if (seconds <= 0) throw new ArgumentOutOfRangeException(nameof(seconds));
         if (sampleRate <= 0) throw new ArgumentOutOfRangeException(nameof(sampleRate));
@@ -40,14 +40,6 @@ internal static class SyntheticMedia
         writer.Write(Encoding.ASCII.GetBytes("data"));
         writer.Write(dataSize);
 
-        for (int i = 0; i < sampleCount; i++)
-        {
-            double t = i / (double)sampleRate;
-            double fade = Math.Min(1.0, Math.Min(t / 0.02, (seconds - t) / 0.02));
-            if (fade < 0) fade = 0;
-            short sample = (short)Math.Round(Math.Sin(2 * Math.PI * frequencyHz * t) * 0.25 * fade * short.MaxValue);
-            for (int c = 0; c < channels; c++)
-                writer.Write(sample);
-        }
+        writer.Write(new byte[dataSize]);
     }
 }

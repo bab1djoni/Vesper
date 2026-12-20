@@ -4,7 +4,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub const SHIKI: &str = "https://shikimori.io";
-pub const LIB: &str = "https://aniliberty.top/api/v1";
+// The public site can serve an HTML 403 even for anonymous v1 requests.
+// Use the official application endpoint for every client.
+pub const LIB_IMAGES: &str = "https://api.anilibria.app";
+pub const LIB: &str = "https://api.anilibria.app/api/v1";
 pub const BACKUP: &str = "https://smotret-anime.org/api";
 pub const PLAYER: &str = "https://w1.zona.im";
 pub const ZONA: &str = "https://w140.zona.plus";
@@ -299,4 +302,44 @@ fn player_page_uses_only_the_requested_episode() {
     }
     assert!(player("/tvseries/a", 1000, 1).is_empty());
     assert!(player("/tvseries/a", 1, 0).is_empty());
+}
+
+// Page requests share one Shikimori cooldown. Latest episodes always come from
+// AniLiberty. A backup page must never hide a recovered primary in the cache.
+pub fn anime_route(input: &Value) -> Option<Value> {
+    let now = input["now"].as_u64()?;
+    let mut retry = input["retryAt"].as_u64()?;
+    let latest = input["latest"] == true;
+    if input["failed"] == true && !latest {
+        retry = now.saturating_add(600_000);
+    }
+    let (source, url) = if latest {
+        ("latest", &input["primary"])
+    } else if now < retry {
+        ("backup", &input["backup"])
+    } else {
+        ("primary", &input["primary"])
+    };
+    Some(json!({"source":source,"url":url.as_str()?,"retryAt":retry}))
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    #[test]
+    fn backup_isolated_until_primary_retry_and_latest_unaffected() {
+        let route = |now: u64, retry: u64, failed: bool, latest: bool| {
+            anime_route(&json!({
+            "primary":"main","backup":"alternate","now":now,"retryAt":retry,"failed":failed,"latest":latest
+        })).unwrap()
+        };
+        assert_eq!(route(5, 0, false, false)["source"], "primary");
+        assert_eq!(
+            route(5, 0, true, false),
+            json!({"source":"backup","url":"alternate","retryAt":600005})
+        );
+        assert_eq!(route(600004, 600005, false, false)["url"], "alternate");
+        assert_eq!(route(600005, 600005, false, false)["url"], "main");
+        assert_eq!(route(6, 600005, false, true)["source"], "latest");
+    }
 }

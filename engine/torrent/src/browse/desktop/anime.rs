@@ -124,6 +124,10 @@ async fn verify(s: &Session, row: &Value) -> Result<Option<Value>, ()> {
     let mut film = card(row.clone());
     film["id"] = json!(format!("anime-{id}"));
     film["anime"] = json!(true);
+    // Verified Shikimori rows do not include an episode preview.
+    if text(&film["backdrop"]).is_empty() {
+        film["backdrop"] = film["poster"].clone();
+    }
     film["genres"] = json!(labels);
     Ok(Some(film))
 }
@@ -191,6 +195,8 @@ pub async fn kind(s: &Session, series: bool, page: i64, f: &Value) -> Result<Pag
     let mut backup = shiki(s, Some(series), page, f, None).await?;
     if backup.items.is_empty() {
         backup.more |= main?.more
+    } else {
+        s.stale();
     }
     Ok(backup)
 }

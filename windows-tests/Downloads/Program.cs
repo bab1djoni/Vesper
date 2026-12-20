@@ -231,10 +231,13 @@ internal static class Program
             Check.Equal(good, manager.DownloadDirectory, "предыдущий путь сохранён");
         }
         Check.Equal("keep", File.ReadAllText(bad), "файл на месте");
-        // Deny replacement of the state file regardless of the temporary file name.
-        using var held = File.Open(StateStore.StateFile, FileMode.Open, FileAccess.Read, FileShare.Read);
-        try { await manager.ChangeDownloadDirectoryAsync(null); throw new Exception("Не обнаружен сбой записи"); }
-        catch (DownloadException) { }
+        byte[] before = File.ReadAllBytes(StateStore.StateFile);
+        using (File.Open(StateStore.StateFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { await manager.ChangeDownloadDirectoryAsync(null); throw new Exception("Не обнаружен сбой записи"); }
+            catch (DownloadException) { }
+        }
+        Check.BytesEqual(before, File.ReadAllBytes(StateStore.StateFile), "файл не изменился");
         Check.Equal(good, StateStore.DownloadDirectory, "откат при ошибке сохранения");
         Check.Equal(good, manager.DownloadDirectory, "сбой записи не меняет путь");
         await manager.StopAsync();

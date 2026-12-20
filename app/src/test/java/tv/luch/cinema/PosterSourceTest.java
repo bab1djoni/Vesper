@@ -37,10 +37,22 @@ public class PosterSourceTest {
         };
         assertEquals(CACHE,source.fetch(TMDB,1,fetch));
         assertEquals(CACHE,source.fetch(TMDB,2,fetch));
-        String other="https://example.org/other.jpg";
+        String other="https://shikimori.io/system/animes/original/1535.jpg";
         assertEquals(other,source.fetch(other,3,fetch));
         assertEquals(Arrays.asList(TMDB,CACHE,CACHE,other),calls);
         assertEquals(TMDB,source.fetch(TMDB,TimeUnit.MINUTES.toNanos(11),url->url));
+    }
+
+    @Test public void savedLibertyPosterUsesCurrentHostOnCacheMiss()throws Exception{
+        PosterSource source=new PosterSource();
+        List<String> calls=new ArrayList<>();
+        String old="https://aniliberty.top/storage/releases/posters/7/a.jpg";
+        String current="https://api.anilibria.app/storage/releases/posters/7/a.jpg";
+        PosterSource.Fetch<String> fetch=url->{calls.add(url);return url;};
+        assertEquals(current,source.fetch(old,1,fetch));
+        assertNull(source.fetch(old+"?secret=no",2,fetch));
+        assertNull(source.fetch(old.replace(".top/",".top.example/"),3,fetch));
+        assertEquals(Collections.singletonList(current),calls);
     }
 
     @Test public void noRepeatOrThirdPartyRequestAfterSuccess()throws Exception{

@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
-fn query() -> Query {
+pub(super) fn query() -> Query {
     Query {
         title: "Тетрадь смерти".into(),
         original: "Death Note".into(),
@@ -182,4 +182,40 @@ fn duplicate_episode_or_invalid_cdn_returns_no_streams() {
     assert_eq!(playlist(&json!(rows).to_string(), 2500).len(), 1);
     rows.push(Value::Null);
     assert!(playlist(&json!(rows).to_string(), 2500).is_empty());
+}
+
+pub(super) const SITE_CARD: &str = r#"<div class="shortstory"><div class="shortstoryHead">
+<a href="/tip/tv/154-death-note1.html">Тетрадь Смерти / Death Note [1-37 из 37]</a>
+<h1>Тетрадь Смерти / Death Note [1-37 из 37]</h1></div>
+<p><strong>Год выхода: </strong>2006</p><p>Тип: ТВ</p></div>"#;
+
+#[tokio::test]
+async fn site_only_after_outage_checks_real_episode_and_media() {
+    for playlist_failure in [false, true] {
+        let http = Http::mock(move |url, form| match url {
+            SEARCH if playlist_failure => Ok(json!({"data":[release(154)]}).to_string()),
+            SEARCH => Err(Error::Network),
+            PLAYLIST => Err(Error::Status(503)),
+            u if u.starts_with("https://animevost.org/index.php?do=search&") => {
+                Ok(SITE_CARD.into())
+            }
+            "https://animevost.org/tip/tv/154-death-note1.html" => Ok(format!(
+                r#"{SITE_CARD}<script>var data = {{"1 серия":"101","2 серия":"102",}};</script>"#
+            )),
+            "https://video.animetop.info/720/102.mp4" => {
+                assert_eq!(form, Some("bytes=0-15"));
+                Ok("mp4".into())
+            }
+            "https://video.animetop.info/102.mp4" => Ok("html".into()),
+            _ => panic!("unexpected request"),
+        });
+        let rows = resolve(&http, &query()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].height, 720);
+    }
+    let http = Http::mock(|url, _| {
+        assert_eq!(url, SEARCH);
+        Err(Error::Legal)
+    });
+    assert!(matches!(resolve(&http, &query()).await, Err(Error::Legal)));
 }

@@ -4,6 +4,7 @@ mod artwork;
 mod catalog;
 mod downloads;
 mod endpoints;
+mod image_url;
 mod library;
 mod posters;
 mod provider_policy;
@@ -29,6 +30,7 @@ fn decide(bytes: &[u8]) -> Option<CString> {
         "request" => requests::handle(&input),
         "catalog" => match input["op"].as_str()? {
             "catalog.plan" => endpoints::plan(input),
+            "catalog.animeRoute" => endpoints::anime_route(&input),
             "catalog.match" => artwork::artwork(&input),
             "catalog.bookmark" => {
                 let keys = catalog::keys(
@@ -43,6 +45,9 @@ fn decide(bytes: &[u8]) -> Option<CString> {
                 Some(serde_json::json!({"key":keys.last()?}))
             }
             "catalog.query" => catalog::query(&input).ok(),
+            "catalog.normalize" => Some(serde_json::json!({
+                "title": catalog::normalized(input["title"].as_str()?)
+            })),
             "catalog.order" => {
                 let rows = input["rows"].as_array()?;
                 let mut indices: Vec<_> = (0..rows.len())

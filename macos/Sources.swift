@@ -25,8 +25,33 @@ struct Stream: Codable, Identifiable, Hashable {
     var note:String?
     var master:String?
 
-    func prepared(download:Bool=false) async throws -> Stream {
-        guard provider=="anidub",let master else {return self}
+    // Keep the original deadline when a preview is decoded or another batch arrives.
+    var expiresAt:Date?
+    static let directNames = ["ok":"ОК","rutube":"RUTUBE","mosfilm":"Мосфильм","archive":"Internet Archive","commons":"Wikimedia Commons"]
+
+    func dated(at now:Date) -> Stream {
+        guard expiresAt == nil else {return self}
+        let name=Self.directNames.first(where:{$0.value==provider})?.key ?? provider
+        let ttl=PlaybackCore.call("provider.policy",["provider":name])["ttl"] as! Int
+        var row=self
+        row.expiresAt=now.addingTimeInterval(Double(ttl))
+        return row
+    }
+
+    func needsPreparation(at now:Date = Date()) -> Bool {
+        master != nil || (expiresAt ?? .distantPast) <= now
+    }
+
+    func prepared(for mark:Mark? = nil, download:Bool=false) async throws -> Stream {
+        guard provider=="anidub",let master else {
+            guard needsPreparation() else {return self}
+            guard let mark else {throw URLError(.badURL)}
+            let rows=try await SourcePreview.collect(mark,refresh:true)
+            guard let row=rows.last(where:{$0.id==id && !$0.needsPreparation()}) else {
+                throw URLError(.resourceUnavailable)
+            }
+            return row
+        }
         let result=try await Lookup(op:"prepare",selected:self,download:download).run()
         guard let row=result.sources?.first,row.id==id,row.master==master,row.url.scheme=="https" else {
             throw URLError(.badServerResponse)
@@ -112,7 +137,6 @@ struct Lookup: Encodable {
             let streams:[Row]
         }
         let rows=try JSONDecoder().decode(Reply.self,from:data).streams
-        let names=["ok":"ОК","rutube":"RUTUBE","mosfilm":"Мосфильм","archive":"Internet Archive","commons":"Wikimedia Commons"]
         guard rows.count<=64 else {throw URLError(.badServerResponse)}
         let items=rows.compactMap { row -> Stream? in
             guard let url=URL(string:row.url),url.scheme=="https",url.user==nil,url.password==nil,
@@ -123,7 +147,7 @@ struct Lookup: Encodable {
                       PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url,"master":master])["allowed"] as? Bool == true else {return nil}
                 return Stream(provider:row.provider,voice:row.voice,key:selected.key,height:row.height,url:url,master:master)
             }
-            guard let provider=names[row.provider],let key=row.key,!key.isEmpty,
+            guard let provider=Stream.directNames[row.provider],let key=row.key,!key.isEmpty,
                   PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url])["allowed"] as? Bool == true else {return nil}
             var note:String?
             if let film,row.rank==2,let seconds=row.seconds {
@@ -144,8 +168,12 @@ struct Lookup: Encodable {
         let data=try command ?? JSONEncoder().encode(request)
         var last:Result?
         try await EngineSession.request(data) { bytes in
-            let result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
+            var result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
             if result.error != nil {throw URLError(.badServerResponse)}
+            if op=="sources",let rows=result.sources {
+                let now=Date()
+                result.sources=rows.map{$0.dated(at:now)}
+            }
             last=result
             await update?(result)
         }
@@ -174,22 +202,24 @@ struct Lookup: Encodable {
                 await Torrents.prepare(mark)
                 guard !Task.isCancelled else {return}
                 if mark.film.anime && take(mark)==nil {
-                    let collector=Collector()
-                    let request=Lookup(op:"sources",film:mark.film.record,season:mark.season,episode:mark.episode)
-                    _=try? await request.run { response in
-                        if let batch=response.sources {await collector.add(batch)}
-                    }
-                    guard !Task.isCancelled else {return}
-                    if !collector.rows.isEmpty {
-                        if let bytes = try? JSONEncoder().encode(collector.rows) {
-                            anime.call("put",mark.id,["kind":"preview",
-                                "providers":Array(Set(collector.rows.map(\.provider))),
-                                "payload":String(decoding:bytes,as:UTF8.self)])
-                        }
-                    }
+                    guard let rows=try? await collect(mark,refresh:false),!rows.isEmpty,
+                          !Task.isCancelled,let bytes=try? JSONEncoder().encode(rows) else {continue}
+                    anime.call("put",mark.id,["kind":"preview",
+                        "providers":Array(Set(rows.map(\.provider))),
+                        "payload":String(decoding:bytes,as:UTF8.self)])
                 }
             }
         }
+    }
+
+    static func collect(_ mark:Mark,refresh:Bool) async throws -> [Stream] {
+        let collector=Collector()
+        let request=Lookup(op:"sources",film:mark.film.record,season:mark.season,episode:mark.episode,refresh:refresh)
+        _=try await request.run { response in
+            if let batch=response.sources {await collector.add(batch)}
+        }
+        try Task.checkCancellation()
+        return collector.rows
     }
 
     @MainActor private final class Collector {

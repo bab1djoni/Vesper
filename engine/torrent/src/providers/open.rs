@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use url::Url;
 
 mod mobile;
+pub use mobile::{exact_mobile, mobile_search};
 
 const LIMIT: usize = 3 << 20;
 const COMMONS: &str =
