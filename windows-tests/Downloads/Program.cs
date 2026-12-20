@@ -231,7 +231,8 @@ internal static class Program
             Check.Equal(good, manager.DownloadDirectory, "предыдущий путь сохранён");
         }
         Check.Equal("keep", File.ReadAllText(bad), "файл на месте");
-        Directory.CreateDirectory(StateStore.StateFile + ".tmp");
+        // Deny replacement of the state file regardless of the temporary file name.
+        using var held = File.Open(StateStore.StateFile, FileMode.Open, FileAccess.Read, FileShare.Read);
         try { await manager.ChangeDownloadDirectoryAsync(null); throw new Exception("Не обнаружен сбой записи"); }
         catch (DownloadException) { }
         Check.Equal(good, StateStore.DownloadDirectory, "откат при ошибке сохранения");
