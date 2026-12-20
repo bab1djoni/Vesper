@@ -376,6 +376,13 @@ mod tests {
     }
 
     #[test]
+    fn exact_studio_beats_a_longer_name_with_the_same_prefix() {
+        let input = json!({"studio":"SENU",
+            "rows":[{"label":"SENU 2","language":"ru"},{"label":"SENU","language":"ru"}]});
+        assert_eq!(audio(&input), Some(1));
+    }
+
+    #[test]
     fn desktop_prefers_studio_and_requires_russian_for_captions() {
         let mut input = json!({"studio":"Студия МИР",
             "rows":[{"label":"Дорожка 1 [Русский]"},{"label":"Track 2 - TSM"}]});

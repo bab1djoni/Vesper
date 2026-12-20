@@ -220,6 +220,19 @@ mod tests {
     }
 
     #[test]
+    fn tv_keeps_the_publication_when_its_saved_height_disappears() {
+        let mut request = json!({"op":"selection.resume","saved":"OK|720|Дубляж",
+            "identity":"OK:part:one:720","complete":false,
+            "rows":[{"provider":"OK","voice":"Дубляж","height":720,"identity":"OK:part:two:720"},
+                    {"provider":"OK","voice":"Дубляж","height":480,"identity":"OK:part:one:480"}]});
+        assert_eq!(handle(&request), Some(index(None)));
+        request["complete"] = json!(true);
+        assert_eq!(handle(&request), Some(index(Some(1))));
+        request["rows"][1]["rank"] = json!(2);
+        assert_eq!(handle(&request), Some(index(Some(0))));
+    }
+
+    #[test]
     fn runtime_then_limit_then_last_choice_and_quality() {
         let request = json!({"op":"selection.order","limit":1080,"saved":"x",
             "rows":[{"height":720,"preference":"x"},{"height":1080},
