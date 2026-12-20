@@ -823,7 +823,8 @@ public final class Main extends Stage {
                     if(!current())return;
                     if(result==null){fail();return;}
                     busy[dest]=false;
-                    failed[dest]=webFailed||feedFailed&&catalog.items().isEmpty();
+                    failed[dest]=webFailed&&(index>0||catalog.items().isEmpty())||feedFailed&&catalog.items().isEmpty();
+                    if(webFailed&&!failed[dest])last=true;
                     end[dest]=last&&!failed[dest];
                     combined[dest]=catalog;
                     if(!failed[dest])offset[dest]=index+1;

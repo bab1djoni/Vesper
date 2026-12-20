@@ -18,6 +18,7 @@ struct Track: Decodable, Identifiable, Equatable {
     var seconds = 0.0
     var duration = 0.0
     var buffered = 0.0
+    @ObservationIgnored var diskRange: ClosedRange<Double>?
     var volume = 1.0
     var muted = false
     var paused = true
@@ -366,7 +367,11 @@ struct NativeMovie: NSViewRepresentable {
                 guard c.started else { continue }
                 let time = player.currentTime()
                 let buffered = item.loadedTimeRanges.map{ $0.timeRangeValue }.first{ $0.containsTime(time) }?.end.seconds ?? 0
-                control.tick(time.seconds,item.duration.seconds,buffered,player.timeControlStatus == .paused,player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
+                var end = buffered
+                if onError != nil, let disk = control.diskRange, disk.contains(time.seconds) {
+                    end = max(disk.upperBound, buffered)
+                }
+                control.tick(time.seconds,item.duration.seconds,end,player.timeControlStatus == .paused,player.timeControlStatus == .waitingToPlayAtSpecifiedRate)
             }
         }
         c.status = player.currentItem?.observe(\.status,options:[.initial,.new]) { [weak player,weak c] item,_ in
@@ -376,7 +381,8 @@ struct NativeMovie: NSViewRepresentable {
                 if item.status == .readyToPlay && !c.started {
                     c.started = true
                     if start > 0 { player.seek(to:CMTime(seconds:start,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero) }
-                    player.play()
+                    if onError != nil && start == 0 { player.playImmediately(atRate:1) }
+                    else { player.play() }
                 }
             }
         }

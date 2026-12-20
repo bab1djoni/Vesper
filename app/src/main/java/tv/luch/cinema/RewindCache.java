@@ -31,9 +31,11 @@ final class RewindCache {
             "lowRam",manager.isLowRamDevice(),"heapMiB",manager.getMemoryClass());
     }
 
+    long capacity(){return policy().optLong("capacity");}
+
     void initialize(){
         File directory=new File(context.getCacheDir(),"rewind");
-        long budget=policy().optLong("capacity");
+        long budget=Math.min(capacity(),128L<<20);
         if(budget<=0)return;
         try{
             SimpleCache cache=new SimpleCache(directory,new LeastRecentlyUsedCacheEvictor(budget),

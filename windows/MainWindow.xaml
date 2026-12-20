@@ -412,7 +412,7 @@
                                 <TextBlock x:Name="NavSettingsText" Text="Настройки" Style="{StaticResource NavTextStyle}" />
                             </StackPanel>
                         </RadioButton>
-                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.1" Style="{StaticResource CaptionStyle}"
+                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.2" Style="{StaticResource CaptionStyle}"
                                    FontSize="11.5" Margin="3,0,0,0" />
                     </StackPanel>
                 </DockPanel>
@@ -797,7 +797,7 @@
                                         BorderThickness="1" CornerRadius="12" Padding="20,18">
                                     <StackPanel>
                                         <TextBlock Text="О ПРОГРАММЕ" Style="{StaticResource EyebrowStyle}" />
-                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.1"
+                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.2"
                                                    Foreground="{DynamicResource PaperBrush}" FontSize="16" FontWeight="SemiBold"
                                                    Margin="0,8,0,6" />
                                         <TextBlock Text="Фильмы, сериалы и аниме в одном окне. История просмотра не уходит с этого компьютера."

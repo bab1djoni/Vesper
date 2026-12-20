@@ -126,7 +126,8 @@ final class CinemaWebMedia {
     static final String STATE="(function(){var v="+ELEMENT+";if(!v)return null;"+
       "function tracks(list){var out=[];if(list)for(var j=0;j<Math.min(32,list.length);j++){var t=list[j];"+
       "out.push([t.label||t.language||('Дорожка '+(j+1)),!!(t.enabled||t.mode==='showing')]);}return out;}"+
-      "return {position:v.currentTime*1000,duration:v.duration*1000,loaded:v.buffered.length?v.buffered.end(v.buffered.length-1)*1000:0,"+
+      "let loadedEnd=0;for(let i=0;i<v.buffered.length;i++){if(v.buffered.start(i)<=v.currentTime&&v.currentTime<=v.buffered.end(i))loadedEnd=v.buffered.end(i);}"+
+      "return {position:v.currentTime*1000,duration:v.duration*1000,loaded:loadedEnd*1000,"+
       "height:v.videoHeight,speed:v.playbackRate,paused:v.paused,seeking:v.seeking,ended:v.ended,ready:v.readyState,error:v.error?v.error.code:0,"+
       "sound:tracks(v.audioTracks),subs:tracks(v.textTracks)};})()";
     void read(){

@@ -1420,15 +1420,8 @@ public partial class PlayerWindow : UserControl
             }
             else if (_isOpening || _isBuffering || _isPlaying || _isPaused)
             {
-                // LibVLC 3 не отдаёт точную границу скачанного буфера.
-                // Для сетевых источников показываем горизонт буферизации впереди позиции.
                 var position = Math.Clamp(_positionMs, 0L, _durationMs);
-                var horizon = Math.Clamp(_durationMs / 25, 10_000L, 60_000L);
-                var candidate = Math.Min(_durationMs, position + horizon);
-                if (_bufferEndMs < position)
-                    _bufferEndMs = position;
-                if (candidate > _bufferEndMs)
-                    _bufferEndMs = candidate;
+                _bufferEndMs = _rewind?.BufferedThrough(position, _durationMs) ?? position;
                 fraction = Math.Clamp(_bufferEndMs / (double)_durationMs, 0, 1);
             }
         }
