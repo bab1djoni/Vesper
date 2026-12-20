@@ -243,3 +243,25 @@ async fn prefer_matching_duration_before_official_compilation() {
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].key, ID);
 }
+
+#[tokio::test]
+async fn failed_variant_is_not_an_empty_result() {
+    let http = Http::mock(|url, _| match url {
+        MASTER => {
+            Ok("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1400,RESOLUTION=1280x720\nbad.m3u8\n".into())
+        }
+        "https://bl.rutube.ru/bad.m3u8" => Err(Error::Status(503)),
+        _ if url == format!("https://rutube.ru/api/play/options/{ID}/") => {
+            Ok(options().to_string())
+        }
+        _ => panic!("unexpected request"),
+    });
+    let source = Source {
+        key: ID.into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        extract(&http, &movie(), &source).await,
+        Err(Error::Status(503))
+    ));
+}

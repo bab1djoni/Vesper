@@ -40,7 +40,7 @@ public partial class MainWindow
     {
         var seenFilms = new HashSet<string>(StringComparer.Ordinal);
         int count = 0;
-        foreach (ProgressEntry entry in StateStore.GetProgressEntries())
+        foreach (ProgressEntry entry in StateStore.History(watching: true))
         {
             if (entry.Film is not { } film)
                 continue;
@@ -95,7 +95,7 @@ public partial class MainWindow
     {
         if (!film.Series)
             return (0, 0);
-        ProgressEntry? progress = StateStore.GetProgress(film.Id);
+        ProgressEntry? progress = StateStore.ContinueProgress(film.Id);
         if (progress is not null
             && progress.Season is >= 1 and <= 999
             && progress.Episode is >= 1 and <= 99999)

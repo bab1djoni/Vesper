@@ -2178,7 +2178,7 @@ public partial class PlayerWindow : UserControl
             var previous = _rewind;
             _rewind = next;
             next = null;
-            _source = ready;
+            _source = WatchSource.From(_source).RestoreAudio(ready);
             MetaText.Text = FormatSource(ready);
             _sourceChange = null;
             SourcesPopup.IsOpen = false;

@@ -303,6 +303,7 @@ pub(super) async fn extract(http: &Http, q: &Query, source: &Source) -> Result<V
     let results = join_all(variants.into_iter().map(|(height, urls)| {
         let studio = &studio;
         async move {
+            let mut failure = None;
             for url in urls {
                 match http.get(url.as_str(), PLAYLIST_LIMIT).await {
                     Ok(body) if hls::media(&body, &url, seconds) => {
@@ -310,18 +311,13 @@ pub(super) async fn extract(http: &Http, q: &Query, source: &Source) -> Result<V
                         stream.seconds = seconds;
                         return Ok(Some(stream));
                     }
-                    Err(Error::Legal | Error::Status(451)) => return Err(Error::Legal),
+                    Err(e) => e.record_probe_failure(&mut failure)?,
                     _ => {}
                 }
             }
-            Ok(None)
+            failure.map_or(Ok(None), Err)
         }
     }))
     .await;
-    Ok(results
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .collect())
+    super::verified_streams(results)
 }

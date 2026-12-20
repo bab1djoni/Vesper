@@ -22,3 +22,11 @@ ffmpeg -v error -i "$w/sample.mkv" -map 0:v -map 0:a:0 -codec copy -f mpegts inp
 ffprobe -v error -show_entries stream=codec_name,width,height -of compact output.mp4 > streams.txt
 grep -F 'codec_name=aac' streams.txt
 grep -F 'codec_name=h264|width=3840|height=2160' streams.txt
+
+ffmpeg -v error -i output.mp4 -map 0:a:0 -codec copy audio.mp4
+cd - >/dev/null
+bash swift.sh -whole-module-optimization -F "$w/Kit" -framework VLCKit ContainerMovie.swift Rewind.swift Catalog.swift \
+    Library.swift Sources.swift Design.swift Controls.swift Player.swift Torrent.swift Audio.swift Filters.swift Downloads.swift \
+    Checks/downloads.swift -o "$w/bin/downloads"
+codesign -fs - "$w/bin/downloads"
+"$w/bin/downloads" "$folder/output.mp4" "$folder/audio.mp4"

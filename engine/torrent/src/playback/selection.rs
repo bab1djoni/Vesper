@@ -47,6 +47,13 @@ fn direct_pick(preference: &str) -> Option<Stream<'_>> {
     })
 }
 
+fn tv_publication(identity: &str) -> Option<&str> {
+    let (publication, height) = identity.rsplit_once(':')?;
+    height.parse::<i32>().ok()?;
+    let (_, key) = publication.split_once(':')?;
+    (!key.is_empty()).then_some(publication)
+}
+
 fn resume(input: &Value, rows: &[Stream<'_>]) -> Option<usize> {
     let complete = input["complete"].as_bool()?;
     let publication = input["identity"].as_str();
@@ -55,15 +62,22 @@ fn resume(input: &Value, rows: &[Stream<'_>]) -> Option<usize> {
     } else {
         Stream::deserialize(&input["saved"]).ok()?
     };
+    let saved_publication = publication.and_then(tv_publication);
     let mut nearest = None;
     let mut distance = (true, u32::MAX);
     for (i, row) in rows.iter().enumerate() {
-        if row.provider != saved.provider {
+        let same_publication = saved_publication.is_some()
+            && saved_publication == row.identity.and_then(tv_publication);
+        if row.provider != saved.provider && !same_publication {
             continue;
         }
         // Older desktop records lack a publication key. Preserve the old
         // provider + voice + height matching rule for those records.
-        let changed = saved.key.is_some() && saved.key != row.key;
+        let changed = if saved_publication.is_some() {
+            !same_publication
+        } else {
+            saved.key.is_some() && saved.key != row.key
+        };
         if let Some(id) = publication {
             // TV stores a publication ID as well as a quality. A recut with
             // the same height is not an exact match, even with the same voice.
@@ -217,6 +231,19 @@ mod tests {
         assert_eq!(handle(&request), Some(index(Some(0))));
         request["saved"] = json!("OK|?|Голос");
         assert_eq!(handle(&request), Some(index(None)));
+    }
+
+    #[test]
+    fn tv_keeps_the_publication_when_its_saved_height_disappears() {
+        let mut request = json!({"op":"selection.resume","saved":"OK|720|Дубляж",
+            "identity":"OK:part:one:720","complete":false,
+            "rows":[{"provider":"OK","voice":"Дубляж","height":720,"identity":"OK:part:two:720"},
+                    {"provider":"OK","voice":"Дубляж","height":480,"identity":"OK:part:one:480"}]});
+        assert_eq!(handle(&request), Some(index(None)));
+        request["complete"] = json!(true);
+        assert_eq!(handle(&request), Some(index(Some(1))));
+        request["rows"][1]["rank"] = json!(2);
+        assert_eq!(handle(&request), Some(index(Some(0))));
     }
 
     #[test]

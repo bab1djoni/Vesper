@@ -151,18 +151,13 @@ async fn archive_streams(http: &Http, q: &Query, key: &str) -> Result<Vec<Stream
         .map(|(h, _, name, size)| {
             let url = format!("https://{host}{dir}/{}", encode(name));
             async move {
-                match http.probe(&url, Some(size)).await {
-                    Ok(true) => Ok(Some(Stream::new(h, url, ""))),
-                    Err(Error::Legal) => Err(Error::Legal),
-                    _ => Ok(None),
-                }
+                Ok(http
+                    .probe(&url, Some(size))
+                    .await?
+                    .then(|| Stream::new(h, url, "")))
             }
         });
-    Ok(futures_util::future::try_join_all(probes)
-        .await?
-        .into_iter()
-        .flatten()
-        .collect())
+    super::verified_streams(futures_util::future::join_all(probes).await)
 }
 
 fn video<'a>(page: &'a Value, q: &Query, key: &str) -> Option<&'a Value> {

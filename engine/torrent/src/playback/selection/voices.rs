@@ -286,7 +286,14 @@ fn audio(input: &Value) -> Option<usize> {
         if input["subtitle"] == true && !ru {
             continue;
         }
-        let score = 2 * u8::from(studio_in_label(studio, label)) + u8::from(ru);
+        let exact = input["subtitle"] != true
+            && !display(studio).is_empty()
+            && (same_studio(studio, label) || same_studio(studio, text(&row["name"])));
+        let score = if exact {
+            4
+        } else {
+            2 * u8::from(studio_in_label(studio, label))
+        } + u8::from(ru);
         if score > best_score {
             best = Some(i);
             best_score = score;
@@ -373,6 +380,13 @@ mod tests {
         assert_eq!(audio(&input), Some(1));
         input["saved"]["label"] = json!("Missing");
         assert_eq!(audio(&input), Some(2));
+    }
+
+    #[test]
+    fn exact_studio_beats_a_longer_name_with_the_same_prefix() {
+        let input = json!({"studio":"SENU",
+            "rows":[{"label":"SENU 2","language":"ru"},{"label":"SENU","language":"ru"}]});
+        assert_eq!(audio(&input), Some(1));
     }
 
     #[test]
