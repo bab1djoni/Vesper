@@ -407,6 +407,7 @@ struct Overview:View {
         }
     }
     func findTorrents(usePrepared:Bool=false){
+        Torrents.warm()
         torrentStudio="";torrentQuality=0
         torrents.reset();torrents.run(mark,usePrepared:usePrepared)
     }

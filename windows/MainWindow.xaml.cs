@@ -2739,6 +2739,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         else if (key == "torrents")
         {
             _torrentsEngaged = true;
+            TorrentService.Warm();
             _ = SearchTorrentsAsync();
         }
     }
@@ -3448,6 +3449,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         }
 
         _torrentsEngaged = true;
+        TorrentService.Warm();
         await RunTorrentSearchAsync(film, season, episode, focusLoading: true);
     }
 
@@ -3623,6 +3625,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         var season = film.Series ? _selectedSeason : 0;
         var episode = film.Series ? _selectedEpisode : 0;
 
+        TorrentOpeningText.Text = "Ищем пиров…";
         SetTorrentState(TorrentUiState.Opening);
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -3634,13 +3637,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         try
         {
             int? index = null;
+            (string Status, double Fraction) stats = ("Ищем пиров…", 0);
             session = await TorrentService.OpenAsync(film, season, episode, choice,
                 async (files, token) =>
                 {
                     index = resume?.FileIndex is int saved && files.Any(f => f.Index == saved) ? saved :
                         await ChooseTorrentVideoAsync(film, season, episode, generation, cts, files, token);
                     return index;
-                }, cts.Token);
+                }, cts.Token, (message, fraction) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    stats = (message, fraction);
+                    if (!_isClosing && generation == _torrentOpenGeneration && session == null)
+                        TorrentOpeningText.Text = message;
+                })));
             if (_isClosing || cts.IsCancellationRequested || generation != _torrentOpenGeneration)
                 return;
             if (!IsCurrentSelection(film, season, episode))
@@ -3649,8 +3658,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 throw new InvalidOperationException("Движок не вернул адрес потока.");
 
             var label = string.IsNullOrWhiteSpace(choice.Label) ? "Торрент" : $"Торрент · {Shorten(choice.Label.Trim(), 80)}";
+            var currentTorrent = session;
             var source = new StreamOption(label, session.Url, choice.Height, choice.Studio ?? string.Empty)
             {
+                TorrentInfo = duration => { currentTorrent.SetDuration(duration); return stats; },
                 Track = resume?.AudioFor(choice.Id, index)
             };
             if (PlaybackHost.IsActive(this))

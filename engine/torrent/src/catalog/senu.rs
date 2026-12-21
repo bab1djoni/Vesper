@@ -449,6 +449,7 @@ fn release(data: &[u8], text: &str, span: [i32; 4], q: &Query) -> Result<Option<
     {
         return Err(());
     }
+    crate::swarm_cache::remember_info(info);
     let key = format!("{:x}", Sha1::digest(info));
     let (height, codec) = row_format(text, &files.paths);
     let row = Release {

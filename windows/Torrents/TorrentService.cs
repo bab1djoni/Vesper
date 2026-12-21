@@ -104,13 +104,14 @@ internal sealed class TorrentQuery
         return stream.ToArray();
     }
 
-    public byte[] BuildPlayRequest(string origin, string id, string selectionJson, bool allowFileChoice = false)
+    public byte[] BuildPlayRequest(string origin, string id, string selectionJson, bool allowFileChoice = false, int budget = 0)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
             writer.WriteString("op", "play");
+            if (budget > 0) writer.WriteNumber("budget", budget);
             writer.WriteString("origin", origin);
             writer.WritePropertyName("query");
             writer.WriteRawValue(QueryJson, skipInputValidation: true);
@@ -134,6 +135,24 @@ internal sealed class TorrentQuery
 /// </summary>
 public static class TorrentService
 {
+    private static long nextWarmup;
+    internal static void Warm()
+    {
+        long now = Environment.TickCount64;
+        long before = Interlocked.Read(ref nextWarmup);
+        if (now < before || Interlocked.CompareExchange(ref nextWarmup, now + 90000, before) != before) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await using var worker = TorrentEngineProcess.Start();
+                await worker.SendAndReceiveLineAsync(Encoding.UTF8.GetBytes("{\"op\":\"warm\"}\n"),
+                    TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
+        });
+    }
+
     internal static TimeSpan SearchTimeout = TimeSpan.FromSeconds(20);
     internal static TimeSpan PlayTimeout = TimeSpan.FromSeconds(75);
     internal static TimeSpan VideoChoiceTimeout = TimeSpan.FromSeconds(165);
@@ -202,14 +221,15 @@ public static class TorrentService
         => OpenCoreAsync(film, season, episode, choice, null, ct);
 
     internal static async Task<TorrentSession> OpenAsync(Film film, int season, int episode, TorrentChoice choice,
-        Func<IReadOnlyList<TorrentVideoChoice>, CancellationToken, Task<int?>> chooseVideo, CancellationToken ct)
+        Func<IReadOnlyList<TorrentVideoChoice>, CancellationToken, Task<int?>> chooseVideo, CancellationToken ct,
+        Action<string,double>? progress = null)
     {
         if (chooseVideo is null) throw new ArgumentNullException(nameof(chooseVideo));
-        return await OpenCoreAsync(film, season, episode, choice, chooseVideo, ct).ConfigureAwait(false);
+        return await OpenCoreAsync(film, season, episode, choice, chooseVideo, ct, progress).ConfigureAwait(false);
     }
 
     private static async Task<TorrentSession> OpenCoreAsync(Film film, int season, int episode, TorrentChoice choice,
-        Func<IReadOnlyList<TorrentVideoChoice>, CancellationToken, Task<int?>>? chooseVideo, CancellationToken ct)
+        Func<IReadOnlyList<TorrentVideoChoice>, CancellationToken, Task<int?>>? chooseVideo, CancellationToken ct, Action<string,double>? progress = null)
     {
         ct.ThrowIfCancellationRequested();
         if (film is null) throw new ArgumentNullException(nameof(film));
@@ -218,13 +238,14 @@ public static class TorrentService
         if (!IsLocalId(choice.Id)) throw new IOException("Раздача недоступна");
         string selection = FindSelection(ContextKeyOf(film, query), choice.Id);
         bool allowFileChoice = chooseVideo is not null;
-        byte[] request = query.BuildPlayRequest(Origin, choice.Id, selection, allowFileChoice);
+        byte[] request = query.BuildPlayRequest(Origin, choice.Id, selection, allowFileChoice,
+            progress == null ? 0 : Math.Max(32 << 20, RewindStore.Budget() - (64 << 20)));
         TorrentEngineProcess? engine = null;
         TorrentPlayback? playback = null;
         PlaybackBridge? bridge = null;
         try
         {
-            engine = TorrentEngineProcess.Start();
+            engine = TorrentEngineProcess.Start(progress);
             byte[] line = await engine.SendAndReceiveLineAsync(request, PlayTimeout, ct).ConfigureAwait(false);
             PlayReady ready;
             if (allowFileChoice)
