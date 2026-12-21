@@ -22,6 +22,8 @@ pub mod provider_url;
 mod providers;
 #[path = "playback/rewind.rs"]
 mod rewind;
+mod swarm_cache;
+mod trackers;
 
 pub use providers::{anime_sources, exact_mobile, lookup_value, mobile_search};
 mod stream;
@@ -52,13 +54,20 @@ pub fn anime_season(title: &str) -> Option<(std::ops::Range<usize>, i32)> {
     Some((m.get(0)?.range(), n))
 }
 pub use protocol::run;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex, OnceLock,
+};
 use tokio::sync::{watch, Semaphore};
 use window::Window;
 
 type Hash = [u8; 20];
 
 struct Shared {
+    attempts: AtomicU64,
+    connected: AtomicU64,
+    received: AtomicU64,
+    sources: Mutex<Vec<discovery::Address>>,
     metadata: OnceLock<Vec<u8>>,
     metadata_slots: Semaphore,
     window: Mutex<Option<Window>>,
@@ -70,13 +79,83 @@ impl Shared {
         self.changed.send_replace(());
     }
 
+    fn duration(&self, ms: u64) {
+        if self
+            .window
+            .lock()
+            .unwrap()
+            .as_mut()
+            .is_some_and(|w| w.duration(ms))
+        {
+            self.wake()
+        }
+    }
+    async fn report(self: Arc<Self>) {
+        use std::{
+            io::Write,
+            time::{Duration, Instant},
+        };
+        let mut last = Instant::now();
+        let mut before = 0;
+        loop {
+            let peers = self.connected.load(Ordering::Relaxed);
+            let bytes = self.received.load(Ordering::Relaxed);
+            let rate = ((bytes - before) as f64 / last.elapsed().as_secs_f64().max(0.001) / 1024.)
+                .round() as u64;
+            before = bytes;
+            last = Instant::now();
+            let coverage = self.window.lock().unwrap().as_ref().map(Window::coverage);
+            let (end, length) = coverage.unwrap_or_default();
+            let stage = if coverage.is_some() {
+                if end > 0 {
+                    "Загрузка"
+                } else {
+                    "Первые фрагменты"
+                }
+            } else if self.metadata.get().is_some() {
+                "Выбор файла"
+            } else if peers > 0 {
+                "Метаданные"
+            } else {
+                if self.attempts.load(Ordering::Relaxed) == 0 {
+                    "Поиск"
+                } else {
+                    "Подключение"
+                }
+            };
+            let status = format!("{stage} · пиров {peers} · {rate} КиБ/с");
+            if writeln!(
+                std::io::stderr(),
+                "{}",
+                serde_json::json!({"torrent":status,"end":end,"length":length,"attempts":self.attempts.load(Ordering::Relaxed),"peers":peers,"speedKiB":rate})
+            )
+            .is_err()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(650)).await;
+        }
+    }
+
     fn start(hash: Hash, local_port: u16) -> Option<Arc<Self>> {
         let shared = Arc::new(Shared {
+            attempts: AtomicU64::new(0),
+            connected: AtomicU64::new(0),
+            received: AtomicU64::new(0),
+            sources: Mutex::default(),
             metadata: OnceLock::new(),
             metadata_slots: Semaphore::new(2),
             window: Mutex::new(None),
             changed: watch::channel(()).0,
         });
+        if local_port == 0 {
+            if let Some(info) = swarm_cache::info(&hash) {
+                let _ = shared.metadata.set(info);
+            }
+        }
+        if std::env::var_os("VESPER_PROGRESS").is_some() {
+            tokio::spawn(shared.clone().report());
+        }
         let mut id = [0; 20];
         getrandom::fill(&mut id).ok()?;
         tokio::spawn(peer::run(shared.clone(), hash, id, local_port));

@@ -18,7 +18,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 // Resolve inside the connector. A second DNS lookup after validation could
 // hand the transport a different address. IP literals skip DNS entirely.
-struct PublicDns;
+pub(crate) struct PublicDns;
 impl Resolve for PublicDns {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
@@ -153,9 +153,9 @@ pub(crate) async fn run(
         .dns_resolver(Arc::new(PublicDns))
         .connect_timeout(Duration::from_secs(10))
         .user_agent(if op == "save" {
-            "Vesper/2.5.2 Windows"
+            "Vesper/2.5.3 Windows"
         } else {
-            "Vesper/2.5.2"
+            "Vesper/2.5.3"
         })
         .build()
         .map_err(|_| "local")?;

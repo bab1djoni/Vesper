@@ -24,6 +24,7 @@ public sealed class TorrentSession : IAsyncDisposable
     internal string FileExtension { get; }
 
     internal long Length => playback.Length;
+    internal void SetDuration(long duration) => Interlocked.Exchange(ref playback.DurationMs, duration);
 
     public async ValueTask DisposeAsync()
     {

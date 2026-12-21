@@ -9,14 +9,22 @@ internal sealed class RewindStore : IDisposable
     private FileStream? file;
     private long cursor;
 
+    internal static int Budget()
+    {
+        try
+        {
+            long free = new DriveInfo(Path.GetPathRoot(Path.GetTempPath())!).AvailableFreeSpace;
+            return PlaybackCore.Call(new { op = "downloads.cache", free }).GetProperty("capacity").GetInt32();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return 0; }
+    }
+
     internal RewindStore(int limit = int.MaxValue)
     {
         try
         {
             string temp = Path.GetTempPath();
-            long free = new DriveInfo(Path.GetPathRoot(temp)!).AvailableFreeSpace;
-            var policy = PlaybackCore.Call(new { op = "downloads.cache", free });
-            capacity = Math.Min(limit, policy.GetProperty("capacity").GetInt32());
+            capacity = Math.Min(limit, Budget());
             if (capacity <= 0) return;
             file = new FileStream(Path.Combine(temp, "vesper-" + Path.GetRandomFileName()),
                 FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096,

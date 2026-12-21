@@ -101,6 +101,7 @@ final class Transport {
         String text=!playing()?"На паузе":waiting?"Загрузка…":
                 web!=null||player.isPlaying()?"Сейчас идёт":"Ожидание…";
         if(a.direct())text+=" · "+a.getIntent().getStringExtra("videoLabel");
+        if(!a.torrentStatus.isEmpty())text+=" · "+a.torrentStatus;
         if(!text.contentEquals(state.getText()))state.setText(text);
     }
     void update(){

@@ -62,16 +62,35 @@ final class EmbeddedStreams {
     }
     interface Launcher { Process start()throws IOException; }
 
+    interface Progress { void update(String message,double fraction); }
+
     static Launcher launcher(Context app,String... arguments){
+        return monitored(app,null,arguments);
+    }
+    static Launcher monitored(Context app,Progress progress,String... arguments){
         return ()->{
             File engine=new File(app.getApplicationInfo().nativeLibraryDir,"libvesper.so");
             ProcessBuilder builder=new ProcessBuilder(engine.getAbsolutePath()).directory(app.getCacheDir());
+            builder.environment().put("VESPER_PEER_CACHE",new File(app.getCacheDir(),"peers-v1").getAbsolutePath());
+            if(progress!=null)builder.environment().put("VESPER_PROGRESS","1");
             builder.command().addAll(java.util.Arrays.asList(arguments));
             if(arguments.length==1&&"session-v1".equals(arguments[0]))
                 builder.environment().put("VESPER_CATALOG_CACHE",new File(app.getCacheDir(),"catalog-v3").getAbsolutePath());
-            if(Build.VERSION.SDK_INT>=26)builder.redirectError(new File("/dev/null"));
+            if(progress==null&&Build.VERSION.SDK_INT>=26)builder.redirectError(new File("/dev/null"));
             Process child=builder.start();
-            if(Build.VERSION.SDK_INT<26){
+            if(progress!=null){
+                new Thread(()->{
+                    try(BufferedReader reader=new BufferedReader(new InputStreamReader(child.getErrorStream(),UTF_8))){
+                        for(String line;(line=reader.readLine())!=null;){
+                            try{
+                                JSONObject row=new JSONObject(line);
+                                long length=row.optLong("length");
+                                progress.update(row.getString("torrent"),length>0?(double)row.optLong("end")/length:0);
+                            }catch(JSONException ignored){}
+                        }
+                    }catch(IOException ignored){}
+                },"VesperProgress").start();
+            }else if(Build.VERSION.SDK_INT<26){
                 // Old Android versions lack redirectError. Never merge stderr into the binary protocol.
                 new Thread(()->{
                     try(InputStream errors=child.getErrorStream()){
@@ -84,10 +103,27 @@ final class EmbeddedStreams {
         };
     }
 
+    private static long lastWarm;
+    static void warm(Context context){
+        long now=android.os.SystemClock.elapsedRealtime();
+        RemoteStreams.Config cfg=RemoteStreams.load(context);
+        if(cfg==null||!cfg.local())return;
+        synchronized(EmbeddedStreams.class){
+            if(lastWarm!=0&&now-lastWarm<90000)return;
+            lastWarm=now;
+        }
+        Channel worker=new Channel(launcher(context));
+        try{worker.start(new JSONObject().put("op","warm"),5000);}
+        catch(IOException|JSONException ignored){}
+        finally{worker.stop();}
+    }
+
     private final String origin;
     private final Launcher launcher;
     private Channel active;
     private boolean cancelled;
+    long budget;
+    synchronized void duration(long ms){if(active!=null&&ms>0)active.duration=ms;}
 
     EmbeddedStreams(String origin,Launcher launcher){this.origin=origin;this.launcher=launcher;}
     private synchronized Channel begin()throws IOException{
@@ -110,7 +146,7 @@ final class EmbeddedStreams {
         try{
             JSONObject request=new JSONObject().put("op",op).put("origin",origin)
                     .put("query",query==null?new JSONObject():query.localJson()).put("id",id);
-            if("play".equals(op))request.put("selection",selection(origin,query,id));
+            if("play".equals(op))request.put("selection",selection(origin,query,id)).put("budget",budget);
             return request;
         }catch(JSONException bad){throw new IOException("Не удалось составить запрос");}
     }
@@ -208,6 +244,8 @@ final class EmbeddedStreams {
         private DataInputStream input;
         private OutputStream output;
         private volatile boolean stopped;
+        private volatile long duration;
+        private long sentDuration;
         private String session;
         private long length,blockStart;
         private byte[] block;
@@ -351,6 +389,11 @@ final class EmbeddedStreams {
                     buffered=0;
                     int want=(int)Math.min(BLOCK,length-position);
                     int count=call(()->{
+                        long ms=duration;
+                        if(ms>0&&ms!=sentDuration){
+                            writeLine("@"+ms);
+                            sentDuration=ms;
+                        }
                         writeLine(position+" "+want);
                         int n=input.readInt();
                         if(n< -1||n>want)throw new IOException();
