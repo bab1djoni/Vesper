@@ -454,6 +454,7 @@ final class StreamMenu {
         }
     }
     void search(StreamTarget target){
+        a.app.io.execute(()->EmbeddedStreams.warm(a.app));
         Main.Panel p=a.panel("Торренты",target.title());
         p.reload=()->{
             if(!top(p)||owner==p)return;

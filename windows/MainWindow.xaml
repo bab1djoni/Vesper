@@ -412,7 +412,7 @@
                                 <TextBlock x:Name="NavSettingsText" Text="Настройки" Style="{StaticResource NavTextStyle}" />
                             </StackPanel>
                         </RadioButton>
-                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.2" Style="{StaticResource CaptionStyle}"
+                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.3" Style="{StaticResource CaptionStyle}"
                                    FontSize="11.5" Margin="3,0,0,0" />
                     </StackPanel>
                 </DockPanel>
@@ -797,7 +797,7 @@
                                         BorderThickness="1" CornerRadius="12" Padding="20,18">
                                     <StackPanel>
                                         <TextBlock Text="О ПРОГРАММЕ" Style="{StaticResource EyebrowStyle}" />
-                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.2"
+                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.3"
                                                    Foreground="{DynamicResource PaperBrush}" FontSize="16" FontWeight="SemiBold"
                                                    Margin="0,8,0,6" />
                                         <TextBlock Text="Фильмы, сериалы и аниме в одном окне. История просмотра не уходит с этого компьютера."
@@ -1367,7 +1367,7 @@
                                                         <local:VesperSpinner Grid.Column="0" Width="24" Height="24" HorizontalAlignment="Left" Margin="0,0,12,0" />
                                                         <TextBlock Grid.Column="1" Foreground="{DynamicResource MilkBrush}" FontSize="14"
                                                                    VerticalAlignment="Center" TextWrapping="Wrap"
-                                                                   Text="Подключаемся к раздаче и буферизуем поток…" />
+                                                                   x:Name="TorrentOpeningText" Text="Ищем пиров…" />
                                                     </Grid>
                                                     <Button x:Name="CancelTorrentOpenButton" Content="Отмена" Style="{StaticResource GhostButton}"
                                                             HorizontalAlignment="Left" Click="CancelTorrentOpen_Click" />

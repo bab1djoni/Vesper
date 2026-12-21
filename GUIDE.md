@@ -27,7 +27,7 @@
 
 ## Как скачать и установить
 
-1. Скачайте файл [Vesper-TV-2.5.2-standalone.apk](https://github.com/bab1djoni/vesper-tv/releases/download/v2.5.2/Vesper-TV-2.5.2-standalone.apk) из релиза на GitHub. Для скачивания нужен аккаунт с доступом к репозиторию.
+1. Скачайте файл [Vesper-TV-2.5.3-standalone.apk](https://github.com/bab1djoni/vesper-tv/releases/download/v2.5.3/Vesper-TV-2.5.3-standalone.apk) из релиза на GitHub. Для скачивания нужен аккаунт с доступом к репозиторию.
 2. Скопируйте APK на флешку и подключите её к телевизору.
 3. Откройте APK через файловый менеджер и нажмите «Установить». Если телевизор попросит разрешение на установку, дайте его файловому менеджеру.
 4. В меню телевизора откройте «Vesper TV» со значком TV.

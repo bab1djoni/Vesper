@@ -30,7 +30,18 @@ final class EngineProcess {
     let process = Process()
     let input = Pipe()
     let output = Pipe()
-    init(directory: URL? = nil) throws {
+    private var monitor: Task<Void,Never>?
+    @MainActor private(set) var progress = ""
+    @MainActor private(set) var fraction = 0.0
+    @MainActor private var duration = 0
+    @MainActor func setDuration(_ seconds:Double) {
+        guard seconds.isFinite, seconds >= 1, seconds <= 604800 else { return }
+        let ms = Int(seconds*1000)
+        if duration == ms { return }
+        duration = ms
+        try? input.fileHandleForWriting.write(contentsOf:Data("\(ms)\n".utf8))
+    }
+    init(directory: URL? = nil, torrent: Bool = false) throws {
         guard let helper = Bundle.main.url(forAuxiliaryExecutable:"vesper-engine") else { throw URLError(.fileDoesNotExist) }
         process.executableURL = helper
         let folder = directory ?? AppPaths.current.data
@@ -38,8 +49,30 @@ final class EngineProcess {
         process.currentDirectoryURL = folder
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        var env = ProcessInfo.processInfo.environment
+        env["VESPER_PEER_CACHE"] = AppPaths.current.cache.appendingPathComponent("peers-v1").path
+        let stats = torrent ? Pipe() : nil
+        if let stats {
+            env["VESPER_PROGRESS"] = "1"
+            process.standardError = stats
+        } else { process.standardError = FileHandle.nullDevice }
+        process.environment = env
         try process.run()
+        if let stats {
+            monitor = Task { @MainActor [weak self] in
+                do {
+                    for try await line in stats.fileHandleForReading.bytes.lines {
+                        guard let self, !Task.isCancelled else { return }
+                        guard let row = try? JSONSerialization.jsonObject(with:Data(line.utf8)) as? [String:Any],
+                              let message = row["torrent"] as? String else { continue }
+                        progress = message
+                        let length = row["length"] as? Double ?? 0
+                        fraction = length > 0 ? (row["end"] as? Double ?? 0)/length : 0
+                        onProgress?(message)
+                    }
+                } catch {}
+            }
+        }
     }
     func send(_ object: [String:Any], release:Data?=nil) throws {
         var command=object
@@ -47,7 +80,9 @@ final class EngineProcess {
         try input.fileHandleForWriting.write(contentsOf:try JSONSerialization.data(withJSONObject:command) + Data([10]))
         if let release {try input.fileHandleForWriting.write(contentsOf:release)}
     }
+    @MainActor var onProgress: ((String)->Void)?
     func stop() {
+        monitor?.cancel()
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
     }
@@ -136,6 +171,21 @@ final class EngineProcess {
         } onCancel: { Task { @MainActor in worker.stop() } }
     }
 
+    private static var warmup: Task<Void,Never>?
+    private static var lastWarm: ContinuousClock.Instant?
+    static func warm() {
+        if let lastWarm, lastWarm.duration(to:.now) < .seconds(90) { return }
+        lastWarm = .now
+        warmup = Task.detached {
+            do {
+                let worker = try EngineProcess()
+                defer { worker.stop() }
+                try worker.send(["op":"warm"])
+                for try await _ in worker.output.fileHandleForReading.bytes.lines { break }
+            } catch {}
+        }
+    }
+
     static func prepare(_ mark:Mark) async {
         _ = try? await search(mark,refresh:false)
     }
@@ -165,8 +215,15 @@ final class EngineProcess {
                     return
                 }
                 try Task.checkCancellation()
-                let p = try EngineProcess()
+                let p = try EngineProcess(torrent:true)
                 session = p
+                p.onProgress = { [weak self, weak p] message in
+                    guard let self, let p, session === p, files.isEmpty else { return }
+                    status = message
+                }
+                let space = try? AppPaths.current.data.resourceValues(forKeys:[.volumeAvailableCapacityKey])
+                let policy = PlaybackCore.call("downloads.cache",["free":max(0,space?.volumeAvailableCapacity ?? 0)])
+                command["budget"] = max(32 << 20, (policy["capacity"] as? NSNumber)?.intValue ?? 0)
                 try p.send(command)
                 for try await line in p.output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()

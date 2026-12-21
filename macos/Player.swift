@@ -26,6 +26,7 @@ struct Track: Decodable, Identifiable, Equatable {
     var failed = false
     var ready = false
     var webStalled = false
+    var torrentStatus = ""
     var switching = false
     var siteChoice: WatchSource?
     var hasTracks = false
@@ -235,12 +236,12 @@ struct Screen: View {
                 Group {
                     if playback.engine != nil {
                         ContainerMovie(url:url,start:start,control:control,studio:playback.studio,
-                                       track:control.chosenAudio ?? playback.track)
+                                       track:control.chosenAudio ?? playback.track,engine:playback.engine)
                     } else if playback.web || Playback.browserVideo(url) { WebMovie(url:url,start:start,control:control,restore:control.siteChoice ?? playback.mark.continuation) }
                     else { CachedMovie(url:url,start:start,control:control) }
                 }.id(control.generation).allowsHitTesting(false)
                 if control.waiting && !control.showMenu && !control.webStalled {
-                    ProgressView(control.switching ? "Настраиваем дорожку…" : control.ready ? "Буферизация…" : "Открываем видео…").tint(.white)
+                    ProgressView(control.switching ? "Настраиваем дорожку…" : !control.torrentStatus.isEmpty ? control.torrentStatus : control.ready ? "Буферизация…" : "Открываем видео…").tint(.white)
                         .padding(22).background(Color.dusk.opacity(0.82),in:.rect(cornerRadius:18))
                 } else if control.paused && !control.showMenu {
                     Image(systemName:control.ended ? "arrow.counterclockwise" : "play.fill")

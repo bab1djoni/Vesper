@@ -21,6 +21,8 @@ public final class Watch extends Stage {
     private EmbeddedStreams.Channel buffer;
     private MediaItem original;
     private long diskAt,diskEnd;
+    String torrentStatus="";
+    private double torrentCoverage;
 
     private void stopBuffer(){
         if(buffer!=null)buffer.stop();
@@ -29,6 +31,8 @@ public final class Watch extends Stage {
         diskAt=diskEnd=0;
     }
     long bufferedEnd(long position){
+        if(remote!=null&&player!=null&&player.getDuration()>0)
+            return Math.max(position,(long)(torrentCoverage*player.getDuration()));
         return position>=diskAt&&position<=diskEnd?diskEnd:position;
     }
     private void pollBuffer(EmbeddedStreams.Channel channel){
@@ -315,6 +319,7 @@ public final class Watch extends Stage {
     }
     void stop(){
         stopBuffer();
+        torrentStatus="";torrentCoverage=0;
         closePicker();
         playbackScreen(false,false);
         gen++;
@@ -492,7 +497,14 @@ public final class Watch extends Stage {
             app.ui.post(()->{
                 if(!valid(run))return;
                 if(cfg==null){error("Сначала настройте торренты в Vesper.");return;}
-                RemoteStreams client=new RemoteStreams(cfg);
+                RemoteStreams client=RemoteStreams.monitored(cfg,app,Math.max(32L<<20,app.rewind.capacity()-(128L<<20)),(message,fraction)->
+                    app.ui.post(()->{
+                        if(!valid(run)||remote==null||finished)return;
+                        torrentStatus=message;
+                        torrentCoverage=fraction;
+                        if(player==null||player.getPlaybackState()==Player.STATE_BUFFERING)status.setText(message);
+                        if(player!=null)remote.duration(player.getDuration());
+                    }));
                 remote=client;
                 status.setText(cfg.local()?"Ищем раздающих…":"Сервер готовит видео…");
                 app.io.execute(()->{

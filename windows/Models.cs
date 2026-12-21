@@ -26,7 +26,7 @@ public sealed record Film(
 /// <summary>Идентифицирует конкретный фильм или эпизод независимо от оформления карточки.</summary>
 internal sealed record VideoRequest(string FilmId, string Title, string Original, int Year, int Season, int Episode)
 {
-    internal const string UserAgent = "Vesper/2.5.2";
+    internal const string UserAgent = "Vesper/2.5.3";
     internal bool Series => Season > 0;
     internal int Minutes { get; init; }
     internal string Poster { get; init; } = "";
@@ -55,6 +55,7 @@ public sealed record StreamOption(
     int Height = 0,
     string Studio = "")
 {
+    internal Func<long,(string Status, double Fraction)>? TorrentInfo { get; init; }
     internal VideoSource? Source { get; init; }
     internal SavedAudio? Track { get; init; }
     internal string? AnimeProvider { get; init; }

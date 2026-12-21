@@ -87,6 +87,10 @@ async fn dispatch() -> Reply {
     let cmd: Command = serde_json::from_str(&first).map_err(|_| "generic")?;
     let release = release_document(&cmd, io::stdin().lock())?;
     match cmd.op.as_str() {
+        "warm" => {
+            crate::discovery::warm().await;
+            return send(json!({"ok":true}));
+        }
         "health" => return send(json!({"ok":true})),
         "provider" => return crate::providers::run(&first).await,
         "aniliberty" => {
@@ -128,7 +132,13 @@ async fn dispatch() -> Reply {
             }
             let video=open(cmd,&mut lines).await?;
             match video {
-                Output::Http(video)=>stream::serve(stream::Source::Torrent(video)).await,
+                Output::Http(video)=>{
+                    let shared=video.shared.clone();
+                    tokio::select!{
+                        result=stream::serve(stream::Source::Torrent(video))=>result,
+                        _=async{while let Some(line)=lines.recv().await{if let Ok(ms)=line.trim().parse(){shared.duration(ms)}}}=>Ok(())
+                    }
+                },
                 Output::Pipe(video)=>serve_blocks(video,lines).await,
             }
         }=>result,
@@ -189,13 +199,18 @@ async fn open(cmd: Command, lines: &mut Lines) -> Reply<Output> {
     let port = 0;
     let shared =
         Shared::start(hash.try_into().map_err(|_| "unavailable")?, port).ok_or("generic")?;
+    let cached = shared.metadata.get().is_some();
     let raw = wait_metadata(&shared).await?;
     let meta = metadata::parse(raw).ok_or("metadata")?;
+    if !cached && port == 0 {
+        crate::swarm_cache::remember_info(raw);
+    }
     let index = choose(&cmd, &row, &meta, lines).await?;
     let extension = catalog::select::video_extension(&meta.paths[index]).ok_or("episode")?;
     let start = meta.sizes[..index].iter().sum::<i64>() as u64;
     let length = meta.sizes[index] as u64;
-    let window = Window::new(meta.size, meta.stride, meta.hashes).map_err(|_| "storage")?;
+    let mut window = Window::new(meta.size, meta.stride, meta.hashes).map_err(|_| "storage")?;
+    window.start(start..start + length, cmd.budget);
     *shared.window.lock().unwrap() = Some(window);
     shared.wake();
     let video = Video {
@@ -278,6 +293,10 @@ fn request(line: &str) -> Option<(u64, usize)> {
 
 async fn serve_blocks(video: Video, mut lines: Lines) -> Reply {
     while let Some(line) = lines.recv().await {
+        if let Some(ms) = line.strip_prefix('@').and_then(|s| s.trim().parse().ok()) {
+            video.shared.duration(ms);
+            continue;
+        }
         let Some((offset, len)) = request(&line) else {
             break;
         };

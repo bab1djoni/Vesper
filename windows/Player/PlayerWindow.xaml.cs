@@ -1229,7 +1229,9 @@ public partial class PlayerWindow : UserControl
         LoadingPanel.Visibility = showLoading ? Visibility.Visible : Visibility.Collapsed;
         if (showLoading)
         {
-            if (_isBuffering)
+            if (_source.TorrentInfo is { } progress)
+                LoadingText.Text = progress(_durationMs).Status;
+            else if (_isBuffering)
             {
                 var percent = (int)Math.Round(Math.Clamp(_bufferPercent, 0f, 100f));
                 LoadingText.Text = percent > 0 && percent < 100
@@ -1421,7 +1423,11 @@ public partial class PlayerWindow : UserControl
             else if (_isOpening || _isBuffering || _isPlaying || _isPaused)
             {
                 var position = Math.Clamp(_positionMs, 0L, _durationMs);
-                _bufferEndMs = _rewind?.BufferedThrough(position, _durationMs) ?? position;
+                _bufferEndMs = _source.TorrentInfo is { } info
+                    ? Math.Max(position, (long)(info(_durationMs).Fraction * _durationMs))
+                    : _rewind?.BufferedThrough(position, _durationMs) ?? position;
+                if (LoadingPanel.Visibility == Visibility.Visible && _source.TorrentInfo is { } torrent)
+                    LoadingText.Text = torrent(_durationMs).Status;
                 fraction = Math.Clamp(_bufferEndMs / (double)_durationMs, 0, 1);
             }
         }

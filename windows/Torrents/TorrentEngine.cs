@@ -89,18 +89,18 @@ internal sealed class TorrentEngineProcess : IAsyncDisposable
     public Stream Input { get; }
     public TorrentLineReader Reader { get; }
 
-    private TorrentEngineProcess(Process process, string directory)
+    private TorrentEngineProcess(Process process, string directory, Action<string,double>? progress)
     {
         this.process = process;
         this.directory = directory;
         Input = process.StandardInput.BaseStream;
         Reader = new TorrentLineReader(process.StandardOutput.BaseStream);
-        _ = Task.Run(DrainErrorsAsync);
+        _ = Task.Run(() => DrainErrorsAsync(progress));
     }
 
     public static string EnginePath => Path.Combine(AppContext.BaseDirectory, "vesper-engine.exe");
 
-    public static TorrentEngineProcess Start()
+    public static TorrentEngineProcess Start(Action<string,double>? progress = null)
     {
         string engine = EnginePath;
         if (!File.Exists(engine)) throw new IOException("Не удалось запустить встроенный движок");
@@ -119,9 +119,18 @@ internal sealed class TorrentEngineProcess : IAsyncDisposable
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
             };
+            var data = Environment.GetEnvironmentVariable("VESPER_DATA_DIR");
+            if (string.IsNullOrWhiteSpace(data))
+                data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vesper");
+            info.Environment["VESPER_PEER_CACHE"] = Path.Combine(data, "cache", "peers-v1");
+            if (progress != null)
+            {
+                info.Environment["VESPER_PROGRESS"] = "1";
+                info.StandardErrorEncoding = System.Text.Encoding.UTF8;
+            }
             var process = new Process { StartInfo = info, EnableRaisingEvents = true };
             if (!process.Start()) throw new IOException("Не удалось запустить встроенный движок");
-            return new TorrentEngineProcess(process, directory);
+            return new TorrentEngineProcess(process, directory, progress);
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -130,11 +139,29 @@ internal sealed class TorrentEngineProcess : IAsyncDisposable
         }
     }
 
-    private async Task DrainErrorsAsync()
+    private async Task DrainErrorsAsync(Action<string,double>? progress)
     {
         try
         {
-            await process.StandardError.BaseStream.CopyToAsync(Stream.Null).ConfigureAwait(false);
+            if (progress == null)
+            {
+                await process.StandardError.BaseStream.CopyToAsync(Stream.Null).ConfigureAwait(false);
+                return;
+            }
+            while (await process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (!line.StartsWith('{')) continue;
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(line);
+                    var row = doc.RootElement;
+                    if (row.TryGetProperty("torrent", out var message) && message.GetString() is { } status
+                        && row.TryGetProperty("end", out var end) && end.TryGetDouble(out var bytes)
+                        && row.TryGetProperty("length", out var length) && length.TryGetDouble(out var total))
+                        progress(status, total > 0 ? Math.Clamp(bytes / total, 0, 1) : 0);
+                }
+                catch (System.Text.Json.JsonException) { }
+            }
         }
         catch (Exception)
         {

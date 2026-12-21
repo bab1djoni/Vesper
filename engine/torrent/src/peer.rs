@@ -6,7 +6,7 @@ use crate::{
 };
 use sha1::{Digest, Sha1};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::HashSet,
     io::{self, ErrorKind::InvalidData},
     sync::Arc,
     time::Duration,
@@ -25,45 +25,77 @@ const WAIT: Duration = Duration::from_secs(5);
 
 pub async fn run(shared: Arc<Shared>, hash: Hash, id: Hash, local_port: u16) {
     let (send, mut receive) = mpsc::channel(160);
+    let (trackers, mut candidates) = mpsc::channel(160);
     let local = local_port != 0;
     let local_addr = Address::new(std::net::Ipv4Addr::LOCALHOST, local_port);
     if local {
         let _ = send.try_send(local_addr);
     } else {
+        let known = crate::swarm_cache::addresses(Some(&hash));
+        for &peer in &known {
+            let _ = send.try_send(peer);
+        }
+        let fallback = trackers.clone();
+        let stats = shared.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(750)).await;
+            if stats.connected.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+                crate::trackers::https(id, hash, &fallback).await;
+            }
+        });
+        let tracker_peers = trackers;
+        let state = shared.clone();
+        tokio::spawn(async move {
+            if !known.is_empty() {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if state.received.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                    return;
+                }
+            }
+            crate::trackers::discover(id, hash, tracker_peers).await
+        });
         tokio::spawn(discovery::discover(id, hash, send.clone()));
     }
-    let dialing = Arc::new(Semaphore::new(10));
+    // Do not let a large tracker response occupy every TCP slot before
+    // DHT and PEX can offer peers. Keep cached, proven sources first.
+    let dialing = Arc::new(Semaphore::new(16));
     let mut tasks = JoinSet::new();
     let mut active = HashSet::new();
-    let mut queue = VecDeque::new();
+    let mut tracker_active = 0usize;
     let mut serial = 0u64;
     loop {
-        tokio::select! {
-            Some(addr)=receive.recv()=>{
-                if (if local {addr==local_addr} else {discovery::public(addr)}) &&
-                    !active.contains(&addr) && !queue.contains(&addr) && queue.len()<160 {
-                    queue.push_back(addr);
-                }
-            },
-            Some(Ok(addr))=tasks.join_next(),if !tasks.is_empty()=>{active.remove(&addr);},
+        let (addr, tracker) = tokio::select! {
+            Some(addr) = receive.recv(), if tasks.len() < 28 => (addr, false),
+            Some(addr) = candidates.recv(), if tracker_active < 6 && tasks.len() < 28 => (addr, true),
+            Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                let Ok((finished, from_tracker)) = result else { continue };
+                active.remove(&finished);
+                tracker_active -= usize::from(from_tracker);
+                continue;
+            }
+        };
+        let allowed = if local {
+            addr == local_addr
+        } else {
+            discovery::public(addr)
+        };
+        if !allowed || !active.insert(addr) {
+            continue;
         }
-        while tasks.len() < 28 {
-            let Some(addr) = queue.pop_front() else { break };
-            active.insert(addr);
-            serial += 1;
-            let number = serial;
-            let shared = shared.clone();
-            let peers = send.clone();
-            let dialing = dialing.clone();
-            tasks.spawn(async move {
-                let _ = connect(addr, hash, id, number, &shared, &peers, dialing).await;
-                if let Some(window) = shared.window.lock().unwrap().as_mut() {
-                    window.release(number)
-                }
-                shared.wake();
-                addr
-            });
-        }
+        tracker_active += usize::from(tracker);
+        serial += 1;
+        let number = serial;
+        let shared = shared.clone();
+        let peers = send.clone();
+        let dialing = dialing.clone();
+        tasks.spawn(async move {
+            let _ = connect(addr, hash, id, number, &shared, &peers, dialing).await;
+            if let Some(window) = shared.window.lock().unwrap().as_mut() {
+                window.release(number)
+            }
+            shared.wake();
+            (addr, tracker)
+        });
     }
 }
 
@@ -77,7 +109,11 @@ async fn connect(
     dialing: Arc<Semaphore>,
 ) -> io::Result<()> {
     let permit = dialing.acquire().await.unwrap();
-    let mut stream = timeout(WAIT, TcpStream::connect(addr)).await??;
+    shared
+        .attempts
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Allow one TCP retransmission, then let the next candidate try.
+    let mut stream = timeout(Duration::from_millis(1800), TcpStream::connect(addr)).await??;
     drop(permit);
     stream.set_nodelay(true)?;
     let mut handshake = [0; 68];
@@ -100,7 +136,20 @@ async fn connect(
     }
     frame(&mut initial, &[2]);
     timeout(WAIT, stream.write_all(&initial)).await??;
+    struct Connection<'a>(&'a Shared);
+    impl Drop for Connection<'_> {
+        fn drop(&mut self) {
+            self.0
+                .connected
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    shared
+        .connected
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _active = Connection(shared);
     let mut peer = Peer::new();
+    let mut recorded = false;
     let mut changed = shared.changed.subscribe();
     let mut incoming = Vec::new();
     let mut buf = [0; BLOCK];
@@ -128,6 +177,16 @@ async fn connect(
         } else {
             peer.fetch = None;
         }
+        if peer.useful && !recorded && discovery::public(addr) {
+            recorded = true;
+            let mut list = shared.sources.lock().unwrap();
+            if list.len() < 24 && !list.contains(&addr) {
+                list.push(addr);
+                if matches!(list.len(), 1..=4 | 8 | 16 | 24) {
+                    crate::swarm_cache::remember(Some(&hash), &list);
+                }
+            }
+        }
         peer.schedule(shared, number, &mut out)?;
         if out.is_empty() && last_write.elapsed() > Duration::from_secs(3) {
             frame(&mut out, &[])
@@ -138,7 +197,7 @@ async fn connect(
         }
         tokio::select! {
             _=changed.changed()=>continue,
-            _=tokio::time::sleep(Duration::from_millis(500))=>continue,
+            _=tokio::time::sleep(Duration::from_millis(250))=>continue,
             n=stream.read(&mut buf)=>{
                 let n=n?;
                 if n==0 {return Ok(())}
@@ -225,6 +284,8 @@ struct Peer<'a> {
     choked: bool,
     pending: Vec<(Request, Instant)>,
     since: Instant,
+    useful: bool,
+    pipeline: usize,
 }
 
 impl Peer<'_> {
@@ -236,6 +297,8 @@ impl Peer<'_> {
             choked: true,
             pending: Vec::new(),
             since: Instant::now(),
+            useful: false,
+            pipeline: 4,
         }
     }
 
@@ -261,7 +324,7 @@ impl Peer<'_> {
         if self.choked {
             return Ok(());
         }
-        while self.pending.len() < PIPELINE {
+        while self.pending.len() < self.pipeline {
             let Some(r) = window.claim(number, |i| {
                 self.bits
                     .get(i / 8)
@@ -312,10 +375,24 @@ impl Peer<'_> {
                     .iter()
                     .position(|(r, _)| r.piece == piece && r.begin == begin)
                 {
-                    let (r, _) = self.pending.swap_remove(i);
+                    let (r, sent) = self.pending.swap_remove(i);
+                    if raw.len() - 8 != r.len {
+                        return Err(InvalidData.into());
+                    }
+                    shared
+                        .received
+                        .fetch_add(r.len as u64, std::sync::atomic::Ordering::Relaxed);
+                    self.pipeline = if sent.elapsed() < Duration::from_millis(450) {
+                        (self.pipeline + 2).min(PIPELINE)
+                    } else if sent.elapsed() > Duration::from_secs(1) {
+                        (self.pipeline / 2).max(2)
+                    } else {
+                        self.pipeline
+                    };
                     let mut guard = shared.window.lock().unwrap();
                     if let Some(window) = guard.as_mut() {
                         if window.accept(number, r, &raw[8..])? {
+                            self.useful = true;
                             shared.wake()
                         }
                     }
@@ -336,6 +413,7 @@ impl Peer<'_> {
                         if Sha1::digest(&fetch.bytes)[..] != *hash {
                             return Err(InvalidData.into());
                         }
+                        self.useful = true;
                         let _ = shared.metadata.set(std::mem::take(&mut fetch.bytes));
                         self.fetch = None;
                         shared.wake();
