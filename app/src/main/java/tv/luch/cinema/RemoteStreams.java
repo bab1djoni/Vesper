@@ -234,6 +234,14 @@ final class RemoteStreams {
     static boolean isLocalId(String id){
         return id!=null&&id.length()==49&&id.startsWith("local_")&&ID.matcher(id).matches();
     }
+    static RemoteStreams monitored(Config cfg,Context app,long budget,EmbeddedStreams.Progress progress){
+        if(!cfg.local())return new RemoteStreams(cfg);
+        RemoteStreams client=new RemoteStreams(new Config(EmbeddedStreams.monitored(app,progress),cfg.origin));
+        client.embedded.budget=budget;
+        return client;
+    }
+    void duration(long ms){if(embedded!=null)embedded.duration(ms);}
+
     String play(Query query,String id)throws IOException{return play(query,id,null);}
     String play(Query query,String id,EmbeddedStreams.FilePicker picker)throws IOException{
         if(id==null||!ID.matcher(id).matches())throw new IOException("Раздача недоступна");

@@ -14,7 +14,9 @@ internal sealed class TorrentPlayback : IAsyncDisposable
     internal const int MaxBlock = 128 * 1024;
 
     private readonly TorrentEngineProcess engine;
-    private readonly RewindStore rewind = new();
+    private readonly RewindStore rewind = new(64 << 20);
+    internal long DurationMs;
+    private long sentDuration;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly CancellationTokenSource lifetime = new();
     private string? fault;
@@ -50,6 +52,12 @@ internal sealed class TorrentPlayback : IAsyncDisposable
             using var kill = timeout.Token.Register(() => Abort("Встроенный движок не отвечает"));
             try
             {
+                long duration = Interlocked.Read(ref DurationMs);
+                if (duration > 0 && duration != sentDuration)
+                {
+                    await engine.Input.WriteAsync(Encoding.ASCII.GetBytes(FormattableString.Invariant($"@{duration}\n")), timeout.Token).ConfigureAwait(false);
+                    sentDuration = duration;
+                }
                 byte[] command = Encoding.ASCII.GetBytes(
                     offset.ToString(CultureInfo.InvariantCulture) + " " + want.ToString(CultureInfo.InvariantCulture) + "\n");
                 await engine.Input.WriteAsync(command, timeout.Token).ConfigureAwait(false);

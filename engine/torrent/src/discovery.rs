@@ -1,7 +1,8 @@
 use crate::{
     bencode::{header, Value},
-    Hash,
+    swarm_cache, Hash,
 };
+use futures_util::StreamExt;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io,
@@ -109,11 +110,13 @@ async fn lookup(
     hash: &Hash,
     roots: &[Address],
     peers: &Peers,
+    warm: bool,
 ) -> io::Result<()> {
     let mut queue = Candidates::new();
     for &root in roots {
         queue.insert(([0; 20], root));
     }
+    let mut responsive = Vec::new();
     let mut visited = HashSet::new();
     let mut pending = HashMap::new();
     let mut buf = [0; 4096];
@@ -127,7 +130,21 @@ async fn lookup(
             }
             let mut tx = [0; 4];
             getrandom::fill(&mut tx).map_err(|_| io::ErrorKind::Other)?;
-            if socket.send_to(&query(id, hash, tx), addr).await.is_ok() {
+            let request = if warm {
+                [
+                    b"d1:ad2:id20:".as_slice(),
+                    id,
+                    b"6:target20:",
+                    hash,
+                    b"e1:q9:find_node2:roi1e1:t4:",
+                    &tx,
+                    b"1:y1:qe",
+                ]
+                .concat()
+            } else {
+                query(id, hash, tx)
+            };
+            if socket.send_to(&request, addr).await.is_ok() {
                 pending.insert(addr, (tx, Instant::now() + Duration::from_millis(1500)));
             }
         }
@@ -140,6 +157,15 @@ async fn lookup(
             if let Some(&(tx, _)) = pending.get(&addr) {
                 if response(&buf[..n], tx, hash, &mut queue, peers).is_some() {
                     pending.remove(&addr);
+                    if responsive.len() < 24 {
+                        responsive.push(addr);
+                        if matches!(responsive.len(), 4 | 12 | 24) {
+                            swarm_cache::remember(None, &responsive);
+                        }
+                    }
+                    if warm && responsive.len() >= 12 {
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -148,30 +174,73 @@ async fn lookup(
     Ok(())
 }
 
-pub async fn discover(id: Hash, hash: Hash, peers: Peers) {
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await else {
-        return;
-    };
-    loop {
-        let mut roots = Vec::new();
-        for host in [
-            "router.bittorrent.com",
-            "router.utorrent.com",
-            "dht.transmissionbt.com",
-        ] {
-            if let Ok(Ok(addrs)) = timeout(Duration::from_secs(2), lookup_host((host, 6881))).await
-            {
-                for addr in addrs {
-                    if let SocketAddr::V4(a) = addr {
-                        if public(a) {
-                            roots.push(a)
-                        }
+const BOOTSTRAP: [&str; 3] = [
+    "router.bittorrent.com",
+    "router.utorrent.com",
+    "dht.transmissionbt.com",
+];
+async fn bootstrap() -> Vec<Address> {
+    let mut queries = BOOTSTRAP
+        .iter()
+        .map(|&host| timeout(Duration::from_secs(2), lookup_host((host, 6881))))
+        .collect::<futures_util::stream::FuturesUnordered<_>>();
+    let mut roots = Vec::new();
+    while let Some(answer) = queries.next().await {
+        if let Ok(Ok(addrs)) = answer {
+            for ip in addrs {
+                if let SocketAddr::V4(a) = ip {
+                    if public(a) && !roots.contains(&a) {
+                        roots.push(a)
                     }
                 }
             }
         }
-        let _ = lookup(&socket, &id, &hash, &roots, &peers).await;
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        if roots.len() >= 2 {
+            break;
+        }
+    }
+    roots
+}
+
+// Opening a tab warms routing only. No swarm ID is advertised until Play.
+pub async fn warm() {
+    if !swarm_cache::addresses(None).is_empty() {
+        return;
+    }
+    let mut id = [0; 20];
+    if getrandom::fill(&mut id).is_err() {
+        return;
+    }
+    if let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await {
+        let roots = bootstrap().await;
+        let (tx, _rx) = mpsc::channel(1);
+        let _ = timeout(
+            Duration::from_secs(2),
+            lookup(&socket, &id, &id, &roots, &tx, true),
+        )
+        .await;
+    }
+}
+
+pub async fn discover(id: Hash, hash: Hash, peers: Peers) {
+    let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await else {
+        return;
+    };
+    let mut roots = swarm_cache::addresses(None);
+    // Keep room for bootstrap and closer nodes even when the network changed.
+    roots.truncate(4);
+    if !roots.is_empty() {
+        if let Ok(fresh) = timeout(Duration::from_millis(150), bootstrap()).await {
+            roots.extend(fresh);
+        }
+    }
+    loop {
+        if roots.is_empty() {
+            roots = bootstrap().await
+        }
+        let _ = lookup(&socket, &id, &hash, &roots, &peers, false).await;
+        roots.clear();
+        tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }
 

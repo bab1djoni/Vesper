@@ -8,6 +8,7 @@ struct ContainerMovie: NSViewRepresentable {
     let control: Transport
     let studio: String?
     var track: SavedAudio?
+    var engine: EngineProcess?
 
     @MainActor final class Coordinator {
         var player: VLCMediaPlayer?
@@ -16,7 +17,7 @@ struct ContainerMovie: NSViewRepresentable {
         var tracks = 0
 
         func attach(_ view: VLCVideoView, media: URL, start: Double, control: Transport,
-                    studio: String?, track: SavedAudio? = nil, silent: Bool = false) {
+                    studio: String?, track: SavedAudio? = nil, silent: Bool = false, engine: EngineProcess? = nil) {
             let options = ["--no-video-title-show", "--no-osd", "--no-snapshot-preview",
                            "--no-sub-autodetect-file", "--audio-language=rus,ru", "--sub-language=rus,ru"]
                 + (silent ? ["--aout=dummy"] : [])
@@ -45,6 +46,7 @@ struct ContainerMovie: NSViewRepresentable {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(250))
                     guard let self, let player, !Task.isCancelled, generation == control.generation else { return }
+                    if let engine { control.torrentStatus = engine.progress }
                     let state = player.state
                     if state == .error { control.failed = true; return }
                     if state == .playing || player.isPlaying { self.started = true }
@@ -57,7 +59,9 @@ struct ContainerMovie: NSViewRepresentable {
                     guard self.started else { continue }
                     self.updateTracks(player, control, studio, track)
                     let time = max(0, Double(player.time.intValue) / 1000)
-                    control.tick(time, length, time, state == .paused, state == .buffering && !player.isPlaying)
+                    engine?.setDuration(length)
+                    let end = max(time, (engine?.fraction ?? 0)*length)
+                    control.tick(time, length, end, state == .paused, state == .buffering && !player.isPlaying)
                 }
             }
         }
@@ -103,7 +107,7 @@ struct ContainerMovie: NSViewRepresentable {
     func makeNSView(context: Context) -> VLCVideoView {
         let view = VLCVideoView(frame: .zero)
         view.backColor = .black
-        context.coordinator.attach(view, media: url, start: start, control: control, studio: studio, track: track)
+        context.coordinator.attach(view, media: url, start: start, control: control, studio: studio, track: track, engine: engine)
         return view
     }
     func updateNSView(_ view: VLCVideoView, context: Context) {}

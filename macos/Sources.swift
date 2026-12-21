@@ -114,7 +114,7 @@ struct Lookup: Encodable {
         if op=="prepare" {
             guard let selected,selected.provider=="anidub",let master=selected.master else {throw URLError(.badURL)}
             request=["op":"provider","mode":"refresh","provider":"anidub","master":master,
-                     "height":selected.height,"userAgent":download ? "Vesper/2.5.2 Windows" : "Vesper/2.5.2"]
+                     "height":selected.height,"userAgent":download ? "Vesper/2.5.3 Windows" : "Vesper/2.5.3"]
         } else if op=="sources",let film,!film.anime {
             let video:[String:Any]=["filmId":film.id,"title":film.title,"original":film.original,
                 "year":film.year,"poster":film.poster,"minutes":film.minutes,
