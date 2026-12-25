@@ -61,9 +61,13 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           sudo setfacl -m u:"$(id -un)":rw /dev/kvm
           sdkmanager "emulator" "system-images;android-34;android-tv;x86" "ndk;28.2.13676358"
           echo no | avdmanager create avd -n vesper-ci -k "system-images;android-34;android-tv;x86" -d tv_1080p
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx vesper-ci
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
           if ! command -v ffmpeg >/dev/null; then
             sudo apt-get update
