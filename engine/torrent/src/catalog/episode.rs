@@ -81,6 +81,8 @@ fn normalized(raw: &str) -> String {
     let mut text = clean(raw);
     // Canonicalize "2nd season", "2 сезон", "серия 3" and "2x03" to S/E.
     for (pattern, replacement) in [
+        // In S01E03-1080p the dash separates quality, not an episode range.
+        (pattern!(r"- *([0-9]{3,4}[pi])\b"), " $1"),
         (
             pattern!(
                 r"(^|[ -])([0-9]{1,3})(?:st|nd|rd|th)?(?: *- *(?:й|ий|ый|ой))? +(?:seasons?|сезон\p{L}*)"
