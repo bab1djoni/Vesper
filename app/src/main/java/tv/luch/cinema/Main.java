@@ -1510,6 +1510,11 @@ public final class Main extends Stage {
         if(!f.series||app.resumePos(f)>0)streams.preload(p,preload);
         if(!f.series&&!AnimeCatalog.owns(f)&&app.prefs.getBoolean("prefetchVideo",true))
             streams.prepare(p,StreamTarget.of(f,f.id),false);
+        // Keep the home controls hidden while the preview is loading or unavailable.
+        p.layer.setBackgroundColor(INK);
+        ImageView star=put(p.layer,new ImageView(this),222,122,42,42);
+        star.setImageResource(R.drawable.dusk);
+        star.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         p.preview=put(p.layer,new ImageView(this),0,0,486,317);
         p.preview.setCropToPadding(true);p.showPreview(f);
         FrameLayout info=put(p.layer,frame(),0,0,486,540);
