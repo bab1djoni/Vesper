@@ -60,6 +60,7 @@ jobs:
       - name: Prepare Android TV 34 and a silent seekable video
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           sudo setfacl -m u:"$(id -un)":rw /dev/kvm
           sdkmanager "emulator" "system-images;android-34;android-tv;x86" "ndk;28.2.13676358"
           echo no | avdmanager create avd -n vesper-ci -k "system-images;android-34;android-tv;x86" -d tv_1080p
@@ -80,6 +81,7 @@ jobs:
       - name: Run the offline TV interface and player checks
         timeout-minutes: 12
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_SERIAL=emulator-5554
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd vesper-ci -port 5554 -no-window -no-audio \
