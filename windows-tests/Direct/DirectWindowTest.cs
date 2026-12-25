@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.IO;
 using Vesper.DesktopSmoke;
 using System.Windows;
@@ -13,6 +14,16 @@ using Vesper;
 
 internal static class DirectWindowTest
 {
+    [DllImport("winmm.dll", ExactSpelling = true)]
+    private static extern uint waveOutGetNumDevs();
+
+    // LibVLC cannot report mute without an active audio output. Always check
+    // the player controls, including on runners without a playback device.
+    private static bool IsMuted(PlayerWindow view, LibVLCSharp.Shared.MediaPlayer player, bool checkNativeMute) =>
+        ((FrameworkElement)view.FindName("VolumeMuteCross")).Visibility == Visibility.Visible
+        && ((TextBlock)view.FindName("VolumeText")).Text == "0%"
+        && (!checkNativeMute || player.Mute);
+
     internal static Task<IReadOnlyList<StreamOption>> LoadRowsAsync(Film film, bool playOk = false, bool siteOnly = false)
     {
         var done = new TaskCompletionSource<IReadOnlyList<StreamOption>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -366,7 +377,9 @@ internal static class DirectWindowTest
         mp.SetPause(true);
         await Task.Delay(150);
         var pausedAt = mp.Time;
-        await CheckPlayerModesAsync(window, view, output);
+        bool checkNativeMute = second == null || waveOutGetNumDevs() > 0;
+        if (!checkNativeMute) Console.WriteLine("No Windows audio device: checking mute in player controls only");
+        await CheckPlayerModesAsync(window, view, output, checkNativeMute);
         await Task.Delay(250);
         ((Button)view.FindName("SourcesButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var list = (StackPanel)view.FindName("SourceList");
@@ -378,8 +391,8 @@ internal static class DirectWindowTest
             || !ReferenceEquals(mp, output.MediaPlayer) || mp.State != LibVLCSharp.Shared.VLCState.Paused)
             throw new Exception($"Switch failed requests={second?.RequestCount} height={view.LastPlayedSource?.Height} fs={view.IsFullscreen} state={mp.State}");
         ((Button)view.FindName("PlayPauseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        for (int i = 0; i < 300 && (!mp.Mute || mp.Time < pausedAt + 100 || mp.VoutCount == 0); i++) await Task.Delay(40);
-        if (!mp.Mute || mp.Time < pausedAt + 100 || mp.Time > pausedAt + 3500 || mp.VoutCount == 0)
+        for (int i = 0; i < 300 && (!IsMuted(view, mp, checkNativeMute) || mp.Time < pausedAt + 100 || mp.VoutCount == 0); i++) await Task.Delay(40);
+        if (!IsMuted(view, mp, checkNativeMute) || mp.Time < pausedAt + 100 || mp.Time > pausedAt + 3500 || mp.VoutCount == 0)
             throw new Exception($"Resume after switch: mute={mp.Mute}, volume={mp.Volume}, time={mp.Time}, vout={mp.VoutCount}, state={mp.State}");
         Console.WriteLine($"PASS resume after switch pausedAt={pausedAt} mute={mp.Mute} time={mp.Time} vout={mp.VoutCount}");
         ((Button)view.FindName("CloseButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -390,7 +403,7 @@ internal static class DirectWindowTest
         Console.WriteLine("PASS 720p to 480p switch in fullscreen, back restores card and bounds");
     }
 
-    private static async Task CheckPlayerModesAsync(MainWindow window, PlayerWindow view, VideoView output)
+    private static async Task CheckPlayerModesAsync(MainWindow window, PlayerWindow view, VideoView output, bool checkNativeMute = true)
     {
         var native = output.MediaPlayer!;
         var root = (Grid)window.Content;
@@ -405,7 +418,7 @@ internal static class DirectWindowTest
             var style = PlayerNative.GetWindowLongPtr(hwnd, PlayerNative.GWL_STYLE).ToInt64();
             if (PlaybackHost.IsFullscreen(window) != fullscreen || view.IsFullscreen != fullscreen
                 || ((style & PlayerNative.WS_OVERLAPPEDWINDOW) == 0) != fullscreen
-                || !ReferenceEquals(native, output.MediaPlayer) || !native.Mute
+                || !ReferenceEquals(native, output.MediaPlayer) || !IsMuted(view, native, checkNativeMute)
                 || Math.Abs(view.ActualWidth - root.ActualWidth) > 1 || Math.Abs(view.ActualHeight - root.ActualHeight) > 1
                 || icon.ActualWidth < 16 || Math.Abs(center.X - full.ActualWidth / 2) > 1 || Math.Abs(center.Y - full.ActualHeight / 2) > 1)
                 throw new Exception($"Mode {fullscreen}: player {view.RenderSize}, window {root.RenderSize}, style={style:X}, icon={icon.RenderSize} center={center} button={full.RenderSize}");
