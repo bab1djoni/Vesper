@@ -1836,7 +1836,7 @@ public partial class PlayerWindow : UserControl
 
         try
         {
-            player.Volume = _volume;
+            player.Volume = PlayerMedia.VlcVolume(_volume);
             player.Mute = _muted;
         }
         catch (Exception ex)

@@ -51,6 +51,36 @@ assert.equal(video.currentTime,27);
 assert.equal(video.muted,true);
 console.log('PASS delayed controls, reordered voices, resume at 27s');
 
+// While a new track loads, only a user action can replace the saved sound settings.
+const controls=script('SitePlayerControls');
+const sound=controls.slice(controls.indexOf('function updateVolume()'),controls.indexOf('let scrubbing='));
+const player=new Function('video','volume','mute','performance',
+    'const icon=x=>x, show=()=>{};let scrubbing=false,seekArmed=false;'+sound+code+
+    'return {selectTrack,checkHandoff,adjustVolume}');
+const slider={style:{setProperty(){}}}, mute={setAttribute(){}};
+const clip={...video,volume:.04,muted:false,readyState:0,addEventListener(){}};
+const audio=player(clip,slider,mute,{now:()=>now});
+function switchTrack(action){
+    clip.readyState=0;
+    audio.selectTrack(row,42,false);
+    action();
+    // The site resets its own video element while changing sources.
+    clip.volume=.02;
+    clip.muted=false;
+    clip.readyState=3;
+    audio.checkHandoff();
+}
+switchTrack(()=>{slider.value=100;slider.oninput()});
+assert.equal(clip.volume,1);
+switchTrack(()=>mute.onclick());
+assert.equal(clip.muted,true);
+switchTrack(()=>audio.adjustVolume(5));
+assert.equal(clip.muted,false);
+assert.equal(clip.volume,.05);
+switchTrack(()=>{});
+assert.equal(clip.volume,.05);
+console.log('PASS volume, mute and arrow key during a track switch');
+
 function script(name, key='Script') {
     const file = fs.readFileSync('windows/Cinema/'+name+'.cs','utf8');
     return file.split('const string '+key+' = """')[1].split('"""')[0];

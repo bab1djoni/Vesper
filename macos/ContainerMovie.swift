@@ -10,6 +10,12 @@ struct ContainerMovie: NSViewRepresentable {
     var track: SavedAudio?
     var engine: EngineProcess?
 
+    static func vlcVolume(_ level: Double) -> Int32 {
+        // VLC 3's AUHAL output cubes its volume before passing it to Core Audio.
+        guard level.isFinite, level > 0 else { return 0 }
+        return Int32((cbrt(min(level, 1)) * 100).rounded())
+    }
+
     @MainActor final class Coordinator {
         var player: VLCMediaPlayer?
         var observer: Task<Void, Never>?
@@ -27,11 +33,11 @@ struct ContainerMovie: NSViewRepresentable {
             let source = VLCMedia(url: media)
             if start > 0 { source.addOption(":start-time=\(start)") }
             player.media = source
-            player.audio?.volume = silent || control.muted ? 0 : Int32(control.volume * 100)
+            player.audio?.volume = silent || control.muted ? 0 : ContainerMovie.vlcVolume(control.volume)
             control.command = { [weak player] action, value in
                 guard let player else { return }
                 switch action {
-                case "sound": player.audio?.volume = silent ? 0 : Int32(value * 100)
+                case "sound": player.audio?.volume = silent ? 0 : ContainerMovie.vlcVolume(value)
                 case "pause": if player.isPlaying { player.pause() }
                 case "play": player.play()
                 case "seek": player.time = VLCTime(int: Int32(clamping: Int(value * 1000)))

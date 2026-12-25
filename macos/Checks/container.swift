@@ -3,6 +3,11 @@ import VLCKit
 
 @main struct ContainerCheck {
     @MainActor static func main() async throws {
+        precondition(ContainerMovie.vlcVolume(0) == 0)
+        precondition(ContainerMovie.vlcVolume(0.125) == 50)
+        precondition(ContainerMovie.vlcVolume(0.5) == 79)
+        precondition(ContainerMovie.vlcVolume(1) == 100)
+        precondition(ContainerMovie.vlcVolume(1.5) == 100)
         let clock = Transport()
         var recorded = 0.0
         clock.progress = { position, _ in recorded = position }
