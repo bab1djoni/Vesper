@@ -27,6 +27,10 @@ internal sealed record PlayerTrackOption(int Id, string Label, bool Preferred = 
 /// <summary>Разбор адреса источника, параметры LibVLC и форматирование времени.</summary>
 internal static class PlayerMedia
 {
+    // В VLC 3 выход MMDevice возводит уровень в куб перед передачей в микшер Windows.
+    public static int VlcVolume(int percent) =>
+        (int)Math.Round(100 * Math.Cbrt(Math.Clamp(percent, 0, 100) / 100.0));
+
     public static PlayerSourceInfo Resolve(string? url)
     {
         var raw = (url ?? string.Empty).Trim();

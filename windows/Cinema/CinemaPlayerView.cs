@@ -690,9 +690,8 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private async Task InitializeWebViewAsync()
     {
-        string userDataFolder = ResolveUserDataFolder();
-        Directory.CreateDirectory(userDataFolder);
-        _environment = await GetSharedEnvironmentAsync(userDataFolder, _readyTimeout).WaitAsync(_viewCts.Token);
+        bool shareAudio = _owner is ISiteSelection { ShareAudio: true };
+        _environment = await GetSharedEnvironmentAsync(shareAudio, _readyTimeout).WaitAsync(_viewCts.Token);
         if (_done) return;
         await _web.EnsureCoreWebView2Async(_environment).WaitAsync(_viewCts.Token);
         if (_done) return;
@@ -896,7 +895,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                || string.Equals(trimmed, address + "/", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveUserDataFolder()
+    internal static (string Folder, string Arguments) BrowserConfiguration(bool shareAudio)
     {
         string dataRoot = Environment.GetEnvironmentVariable("VESPER_DATA_DIR") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(dataRoot))
@@ -905,18 +904,22 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             if (string.IsNullOrWhiteSpace(local)) local = Path.GetTempPath();
             dataRoot = Path.Combine(local, "Vesper");
         }
-        return Path.Combine(dataRoot, "cinema-webview2");
+        // Windows can miss the audio service one level below the WebView2 browser
+        // when capturing Vesper. A separate profile keeps the preloaded browser isolated.
+        var folder = Path.Combine(dataRoot, shareAudio ? "cinema-webview2-stream" : "cinema-webview2");
+        const string arguments = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling"
+            + " --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+        return (folder, shareAudio ? arguments + " --disable-features=AudioServiceOutOfProcess" : arguments);
     }
 
     internal static async Task<CoreWebView2Environment> GetDiscoveryEnvironmentAsync(TimeSpan timeout, CancellationToken ct)
     {
-        string userDataFolder = ResolveUserDataFolder();
-        Directory.CreateDirectory(userDataFolder);
-        return await GetSharedEnvironmentAsync(userDataFolder, timeout).WaitAsync(ct);
+        return await GetSharedEnvironmentAsync(false, timeout).WaitAsync(ct);
     }
 
-    private static async Task<CoreWebView2Environment> GetSharedEnvironmentAsync(string folder, TimeSpan timeout)
+    private static async Task<CoreWebView2Environment> GetSharedEnvironmentAsync(bool shareAudio, TimeSpan timeout)
     {
+        var (folder, arguments) = BrowserConfiguration(shareAudio);
         lock (EnvironmentGate)
         {
             if (EnvironmentCache.TryGetValue(folder, out CoreWebView2Environment? cached))
@@ -924,8 +927,8 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         }
 
         try { Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF000000"); } catch { }
-        var options = new CoreWebView2EnvironmentOptions(
-            "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows");
+        Directory.CreateDirectory(folder);
+        var options = new CoreWebView2EnvironmentOptions(arguments);
         CoreWebView2Environment created = await CoreWebView2Environment
             .CreateAsync(null, folder, options)
             .WaitAsync(timeout);

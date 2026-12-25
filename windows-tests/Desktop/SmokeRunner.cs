@@ -68,6 +68,7 @@ internal sealed partial class SmokeRunner : IDisposable
 
         // Must be set before ANY Vesper type/StateStore code runs in this process.
         Environment.SetEnvironmentVariable("VESPER_DATA_DIR", _isolatedDir);
+        Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", Path.Combine(_isolatedDir, "catalog"));
     }
 
     public int Run()

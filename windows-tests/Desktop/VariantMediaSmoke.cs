@@ -209,9 +209,6 @@ namespace Vesper.DesktopSmoke
             string fixtureDir = Path.Combine(_isolatedDir, "variant-fixtures");
             Directory.CreateDirectory(fixtureDir);
             string downloadsDir = Path.Combine(_isolatedDir, live ? "variant-live-downloads" : "variant-downloads");
-            string catalogCache = Path.Combine(_isolatedDir, "catalog");
-            Directory.CreateDirectory(catalogCache);
-            Environment.SetEnvironmentVariable("VESPER_CATALOG_CACHE", catalogCache);
 
             string snapshotName = live ? "variant-media-live-play.png" : "variant-media-play.png";
             string snapshotPath = Path.Combine(_opt.OutputDir, snapshotName);
@@ -250,7 +247,7 @@ namespace Vesper.DesktopSmoke
                     networkProp.SetValue(null, blockNetwork);
                     imageProp.SetValue(null, blockImage);
                     catalogType.GetMethod("ClearMemory", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)?.Invoke(null, null);
-                    Log.Line("variant_catalog_network=blocked(test seam); catalog_cache=" + catalogCache);
+                    Log.Line("variant_catalog_network=blocked(test seam); catalog_cache=" + Environment.GetEnvironmentVariable("VESPER_CATALOG_CACHE"));
                 }
                 else
                 {

@@ -7,6 +7,8 @@ namespace Vesper;
 
 public partial class MainWindow : ISiteSelection
 {
+    bool ISiteSelection.ShareAudio => SiteShareAudio.IsChecked == true;
+
     (string? Voice, string? Quality) ISiteSelection.SiteTracks
     {
         get => (_siteChoice.Voice, _siteChoice.Quality);

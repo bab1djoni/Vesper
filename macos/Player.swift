@@ -428,6 +428,10 @@ struct WebMovie: NSViewRepresentable {
             control.command = { [weak web=message.webView] action,value in
                 web?.callAsyncJavaScript("window.vesper(action,value)",arguments:["action":action,"value":value], in:frame,in:.defaultClient,completionHandler:nil)
             }
+            if let initial = data["initialVolume"] as? Double {
+                let current = control.muted ? 0 : control.volume
+                if initial != current { control.send("sound",current) }
+            }
             control.hasTracks = state[5] == 1
             control.switching = data["switching"] as? Bool == true
             if control.switching {
