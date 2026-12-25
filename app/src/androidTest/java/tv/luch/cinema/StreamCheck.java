@@ -48,6 +48,7 @@ public class StreamCheck extends Instrumentation {
     }
     void checkLocalPlayback() throws Exception{
         byte[] mp4=Luch.read(getContext().getAssets().open("fixture.mp4"),5*1024*1024);
+        Handler main=new Handler(Looper.getMainLooper());
         java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
         String[] result={null,null};android.webkit.WebView[] instance={null};
         runOnMainSync(()->{
@@ -65,21 +66,31 @@ public class StreamCheck extends Instrumentation {
                 }
                 public void onPageFinished(android.webkit.WebView view,String u){
                     view.evaluateJavascript(CinemaWebMedia.MOUNT,null);
-                    new Handler(Looper.getMainLooper()).postDelayed(()->{
-                        view.evaluateJavascript(CinemaWebMedia.STATE,v->{
-                            result[0]=v;
-                            view.evaluateJavascript("(function(){var v="+CinemaWebMedia.ELEMENT+";v.pause();v.playbackRate=1.25;})()",s->
-                               view.evaluateJavascript(CinemaWebMedia.STATE,t->{result[1]=t;latch.countDown();}));
-                        });
-                    },1600);
+                    waitForPlayback(view);
+                }
+                private void waitForPlayback(android.webkit.WebView view){
+                    if(instance[0]!=view)return;
+                    view.evaluateJavascript(CinemaWebMedia.STATE,v->{
+                        if(instance[0]!=view)return;
+                        result[0]=v;
+                        try{
+                            org.json.JSONObject state=new org.json.JSONObject(v);
+                            if(state.optInt("error")==0&&(state.optLong("position")<=0||state.optInt("height")<=0)){
+                                main.postDelayed(()->waitForPlayback(view),150);
+                                return;
+                            }
+                        }catch(org.json.JSONException e){latch.countDown();return;}
+                        view.evaluateJavascript("(function(){var v="+CinemaWebMedia.ELEMENT+";v.pause();v.playbackRate=1.25;})()",s->
+                           view.evaluateJavascript(CinemaWebMedia.STATE,t->{result[1]=t;latch.countDown();}));
+                    });
                 }
             });
             w.loadDataWithBaseURL("https://fixture.invalid/", "<!doctype html><body><div class='entity-player'>"+
                 "<video preload='none' src='https://fixture.invalid/test.mp4'></video></div>","text/html","UTF-8",null);
         });
         boolean ok=latch.await(9,java.util.concurrent.TimeUnit.SECONDS);
-        runOnMainSync(()->instance[0].destroy());
-        if(!ok||result[0]==null||result[1]==null)throw new AssertionError("HTML timeout");
+        runOnMainSync(()->{main.removeCallbacksAndMessages(null);instance[0].destroy();instance[0]=null;});
+        if(!ok||result[0]==null||result[1]==null)throw new AssertionError("HTML playback did not start: "+result[0]);
         org.json.JSONObject before=new org.json.JSONObject(result[0]),after=new org.json.JSONObject(result[1]);
         if(before.optInt("height")<=0||before.optLong("position")<=0||!after.optBoolean("paused")||after.optDouble("speed")!=1.25)
             throw new AssertionError("HTML media state "+Arrays.toString(result));
