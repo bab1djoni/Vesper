@@ -200,8 +200,10 @@ internal static class PlayerTrackPreference
             var rawName = (description.Name ?? string.Empty).Trim();
             var descriptionText = (info?.Description ?? string.Empty).Trim();
             var language = (info?.Language ?? string.Empty).Trim();
-            var label = BuildLabel(description, descriptionText, language, i, subtitle);
-            rows.Add(new { description.Id, name = label, label = rawName + " " + descriptionText, language });
+            var title = TrackTitle(rawName, descriptionText, i, subtitle);
+            var suffix = LanguageSuffix(title, language);
+            var label = suffix.Length > 0 ? title + " · " + suffix : title;
+            rows.Add(new { description.Id, title, name = label, label = rawName + " " + descriptionText, language });
             result.Add(new PlayerTrackOption(description.Id, label));
         }
 
@@ -212,15 +214,12 @@ internal static class PlayerTrackPreference
         return result;
     }
 
-    private static string BuildLabel(
-        TrackDescription description,
+    private static string TrackTitle(
+        string rawName,
         string descriptionText,
-        string language,
         int ordinal,
         bool subtitle)
     {
-        var rawName = (description.Name ?? string.Empty).Trim();
-
         // В HLS-потоках LibVLC иногда подставляет качество («720») в имя и
         // описание аудиодорожки — для выбора звука это бесполезно.
         if (IsQualityLike(descriptionText))
@@ -228,21 +227,11 @@ internal static class PlayerTrackPreference
         if (IsQualityLike(rawName))
             rawName = string.Empty;
 
-        string label;
         if (descriptionText.Length > 0)
-            label = descriptionText;
-        else if (rawName.Length > 0)
-            label = LocalizeRawName(rawName);
-        else
-            label = ordinal == 0
-                ? (subtitle ? "Субтитры" : "Дорожка 1")
-                : $"Дорожка {ordinal + 1}";
-
-        var suffix = LanguageSuffix(label, language);
-        if (suffix.Length > 0)
-            label += " · " + suffix;
-
-        return label;
+            return descriptionText;
+        if (rawName.Length > 0)
+            return LocalizeRawName(rawName);
+        return ordinal == 0 && subtitle ? "Субтитры" : $"Дорожка {ordinal + 1}";
     }
 
     private static bool IsQualityLike(string value) =>
