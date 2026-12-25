@@ -89,15 +89,22 @@ internal static class SitePlayerControls
             mute.innerHTML=icon('<path d="M3 9h4l5-4v14l-5-4H3Z"/>'+(silent?
                 '<path d="m16 9 6 6m-6 0 6-6"/>':'<path d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>'));
         }
+        function applyUserVolume(){
+            if(handoff){
+                handoff.volume=video.volume;
+                handoff.muted=video.muted;
+            }
+            updateVolume();show();
+        }
         mute.onclick=()=>{
             if(!video.volume){video.volume=.5;video.muted=false;}
             else video.muted=!video.muted;
-            updateVolume();show();
+            applyUserVolume();
         };
         volume.oninput=()=>{
             video.volume=Number(volume.value)/100;
             video.muted=false;
-            updateVolume();show();
+            applyUserVolume();
         };
         function adjustVolume(step){
             volume.value=Number(volume.value)+step;

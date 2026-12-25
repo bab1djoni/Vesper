@@ -45,6 +45,16 @@ tick();
 assert.deepEqual(video.audioTracks.map(track => track.enabled), [false, false]);
 video = stream();
 tick();
+for (const [before, after] of [[0.04, 1], [1, 0]]) {
+    frame.vesper('sound', before);
+    video = null;
+    frame.vesper('sound', after);
+    video = stream(true);
+    tick();
+    assert.equal(video.volume, after);
+    assert.equal(video.muted, after === 0);
+}
+frame.vesper('sound', 0.35);
 console.log('Web audio checks passed');
 
 // Simulate a site handoff with a ready-looking buffer but no playback clock.
@@ -120,3 +130,19 @@ advance(300);
 assert.equal(video.muted,true);
 assert.equal(message.switching,false);
 console.log('Web handoff checks passed');
+
+// A reloaded iframe starts with the volume embedded when WebMovie was created.
+const initialLevels = [];
+frame.webkit.messageHandlers.clock.postMessage = data => {
+    if (data.initialVolume === undefined) return;
+    initialLevels.push(data.initialVolume);
+    frame.vesper('sound', 1);
+};
+frame.initialVolume = 0.04;
+video = stream(true);
+vm.runInNewContext(script, frame);
+tick();
+tick();
+assert.deepEqual(initialLevels, [0.04]);
+assert.equal(video.volume, 1);
+console.log('Web frame volume check passed');
