@@ -421,7 +421,7 @@ public final class Watch extends Stage {
                     });
                 }
             });
-        }else if(source.torrent())error("Выберите «Торренты» в карточке фильма.");
+        }else if(source.torrent())error("Нажмите «Смотреть» и выберите «Торренты».");
         else setup();
     }
     private AnimeRoute animeRoute(){return AnimeRoute.of(getIntent().getStringExtra("route"));}

@@ -22,11 +22,7 @@ final class StreamMenu {
     private Main.Panel videoOwner;
     private Main.Panel choicesPanel;
     private Main.Panel sourcePanel;
-    private TextView providerButton;
-    private void updateStatus(){
-        if(providerButton!=null&&a.app.video!=null)
-            rowText(providerButton,"Провайдеры",a.app.video.status());
-    }
+    private String sourceKey;
     void refreshProviders(StreamTarget t){
         if(choicesPanel!=null&&top(choicesPanel))a.pop();
         if(a.app.video!=null)a.app.video.cancel();
@@ -39,48 +35,61 @@ final class StreamMenu {
 
     void choose(StreamTarget target,ArrayList<String> queue){
         if(target==null){a.message("Выберите сезон и серию ещё раз");return;}
-        Film f=target.film;
-        Main.Panel p=a.panel("Выберите источник",target.title());
-        preload(p,target);
-        Runnable torrents=()->row(p,"Торренты","Русская озвучка · HD и 4K",RIGHT,()->search(target));
-        if(AnimeCatalog.owns(f)){
-            // Torrents are the primary way to find SENU and Студия МИР voiceovers.
-            // The local P2P engine is still enabled only by an explicit user action.
-            row(p,"Торренты","Выбор озвучки и качества",RIGHT,()->search(target));
-            animePanel=p;
-            for(AnimeRoute route:AnimeRoute.values()){
-                if(!route.available(f))continue;
-                TextView button=row(p,route.menu,"Проверяем выпуск…",PLAY,()->online(target,route));
-                checks.put(route,a.app.io.submit(()->{
-                    String message;
-                    List<Source> found=null;
-                    try{
-                        found=route.resolve(a.app.anime,target);
-                        List<String> sizes=new ArrayList<>();
-                        if(found!=null)for(Source item:found)sizes.add(route==AnimeRoute.ANIMEGO?item.label:item.height+"p");
-                        message=sizes.isEmpty()?"Нет этого выпуска":Film.join(sizes,"  ·  ");
-                    }catch(Exception e){message="Нет ответа · ОК для повтора";}
-                    String detail=message;
-                    a.app.ui.post(()->{if(p.active())rowText(button,route.menu,detail);});
-                    return found;
-                }));
-            }
+        if(sourcePanel!=null&&sourcePanel.active()&&target.key.equals(sourceKey)){
+            // A failed torrent can return here from inside the release or voice list.
+            while(!top(sourcePanel))a.pop();
             return;
         }
+        Film f=target.film;
+        Main.Panel p=a.panel("Как смотреть?",target.title());
         sourcePanel=p;
-        VideoSearchSession session=prepare(p,target,false);
-        providerButton=row(p,"Провайдеры",session.status(),RIGHT,()->providers(target));
-        session.changed=this::updateStatus;
-        if(!f.web.isEmpty()){
-            row(p,"Плеер сайта","Кино · управление с пульта",PLAY,
-                ()->a.launchCinema(target));
+        sourceKey=target.key;
+        preload(p,target);
+        if(AnimeCatalog.owns(f)){
+            sourceRow(p,AnimeRoute.ANIMEGO.menu,"Выбрать озвучку на сайте",RIGHT,()->online(target,AnimeRoute.ANIMEGO));
+            sourceRow(p,"Провайдеры","Выбрать студию озвучки",RIGHT,()->animeProviders(target));
         }else{
-            row(p,"Мой источник","Ссылка или подключённый сервис",PLAY,()->{
-                a.pop();
-                a.sources(f,target.key,target.title(),false,false,queue);
-            });
+            prepare(p,target,false);
+            if(!f.web.isEmpty()){
+                sourceRow(p,"Плеер сайта","Открыть видео на сайте Кино",PLAY,()->a.launchCinema(target));
+            }else{
+                String hint=f.media.isEmpty()?"Своя ссылка или видеосервис":"Открыть видео в Vesper";
+                sourceRow(p,"Плеер",hint,PLAY,()->a.sources(f,target.key,target.title(),false,false,queue));
+            }
+            TextView providers=sourceRow(p,"Провайдеры","Выбрать озвучку и качество",RIGHT,()->providers(target));
+            if(f.web.isEmpty()&&f.media.isEmpty()&&a.app.provider().isEmpty()&&!a.app.prefs.contains("link:"+target.key))
+                a.focus(providers);
         }
-        torrents.run();
+        sourceRow(p,"Торренты","Видео от других пользователей",RIGHT,()->search(target));
+        a.paragraph(p.layer,"Стрелки вверх и вниз меняют выбор.\nОК — открыть     Назад — вернуться",527,428,401,74,14,2);
+    }
+
+    private TextView sourceRow(Main.Panel p,String name,String hint,String icon,Runnable action){
+        TextView item=row(p,name,hint,icon,action);
+        a.size(item,17);
+        return item;
+    }
+
+    private void animeProviders(StreamTarget target){
+        Main.Panel p=a.panel("Провайдеры",target.title());
+        animePanel=p;
+        for(AnimeRoute route:AnimeRoute.values()){
+            if(route==AnimeRoute.ANIMEGO||!route.available(target.film))continue;
+            TextView button=row(p,route.menu,"Проверяем выпуск…",PLAY,()->online(target,route));
+            checks.put(route,a.app.io.submit(()->{
+                String message;
+                List<Source> found=null;
+                try{
+                    found=route.resolve(a.app.anime,target);
+                    List<String> sizes=new ArrayList<>();
+                    if(found!=null)for(Source item:found)sizes.add(item.height+"p");
+                    message=sizes.isEmpty()?"Нет этого выпуска":Film.join(sizes,"  ·  ");
+                }catch(Exception e){message="Нет ответа · ОК для повтора";}
+                String detail=message;
+                a.app.ui.post(()->{if(p.active())rowText(button,route.menu,detail);});
+                return found;
+            }));
+        }
     }
 
     VideoSearchSession prepare(Main.Panel owner,StreamTarget t,boolean refresh){
@@ -155,10 +164,8 @@ final class StreamMenu {
                 session=prepare(p,target,refresh);
                 p.reload=()->render(false);
                 session.changed=()->{
-                    updateStatus();
                     if(top(p))render(false);else p.dirty=true;
                 };
-                updateStatus();
                 render(true);
             }
             void render(boolean initial){
@@ -247,7 +254,7 @@ final class StreamMenu {
                     p.item("Обновить список",AGAIN,()->show(true)).setTag("refresh");
                     if(session.options.isEmpty())p.item("Другие источники",RIGHT,()->{
                         a.pop();
-                        if(sourcePanel==null||!top(sourcePanel))choose(target,null);
+                        choose(target,null);
                     });
                 }
                 if(back)a.focus(p.back);
@@ -286,10 +293,7 @@ final class StreamMenu {
                     if(!top(p))return;
                     if(options==null||options.isEmpty()){
                         p.subtitle.setText(options==null?studio+" не отвечает. Попробуйте другой источник.":"У "+studio+" нет озвучки этого выпуска.");
-                        for(AnimeRoute other:AnimeRoute.values())
-                            if(other!=route&&other.available(target.film))
-                                p.item("Проверить "+other.menu,PLAY,()->{a.pop();online(target,other);});
-                        p.item("Искать в торрентах",RIGHT,()->{a.pop();search(target);});
+                        p.item(route==AnimeRoute.ANIMEGO?"Другие источники":"Выбрать другую студию",BACK,a::pop);
                         p.item("Повторить",AGAIN,p.reload);
                         return;
                     }
@@ -326,7 +330,7 @@ final class StreamMenu {
     }
     void changeAction(Main.Panel p,Film film){
         StreamTarget target=last(film);
-        if(target!=null)p.item("Сменить источник",TUNE,()->choose(target,null));
+        if(target!=null)p.item("Сменить источник",RIGHT,()->choose(target,null)).setTag("changeSource");
     }
     boolean resume(Film f){
         if(a.app.streamItem(f).isEmpty()||a.app.resumePos(f)<=0)return false;
@@ -374,10 +378,10 @@ final class StreamMenu {
         if(warm!=null&&warm.owner==p)clearWarm();
         if(warm!=null&&warm.waiter==p)warm.waiter=null;
         if(owner==p)cancel();
-        if(p==sourcePanel){sourcePanel=null;providerButton=null;}
+        if(p==sourcePanel){sourcePanel=null;sourceKey=null;}
         if(p==choicesPanel){
             choicesPanel=null;
-            if(a.app.video!=null)a.app.video.changed=this::updateStatus;
+            if(a.app.video!=null)a.app.video.changed=null;
         }
         if(videoOwner==p){
             if(a.app.video!=null)a.app.video.cancel();
