@@ -87,6 +87,21 @@ internal static class DirectWindowTest
                             throw new Exception("Site tab must wait for an explicit click");
                         if (siteOnly)
                         {
+                            var share = (CheckBox)window.FindName("SiteShareAudio");
+                            var selection = (ISiteSelection)window;
+                            if (!share.IsVisible || selection.ShareAudio)
+                                throw new Exception("Site audio sharing must be visible and opt-in");
+                            var normal = CinemaPlayerView.BrowserConfiguration(selection.ShareAudio);
+                            share.IsChecked = true;
+                            var shared = CinemaPlayerView.BrowserConfiguration(selection.ShareAudio);
+                            const string audioFlag = "--disable-features=AudioServiceOutOfProcess";
+                            if (shared.Folder == normal.Folder || normal.Arguments.Contains(audioFlag)
+                                || !shared.Arguments.Contains(audioFlag))
+                                throw new Exception("Audio sharing must not reuse the preloaded browser process");
+                            share.IsChecked = false;
+                            if (CinemaPlayerView.BrowserConfiguration(selection.ShareAudio) != normal)
+                                throw new Exception("Turning off audio sharing must restore the ordinary player");
+                            Console.WriteLine("PASS separate WebView2 environment for audio sharing");
                             for (int i = 0; i < 100 && Volatile.Read(ref discoveries) == 0; i++) await Task.Delay(50);
                             if (button.IsEnabled || discoveries != 1 || CinemaPlayback.PageFetchCount != 1
                                 || CinemaPlayback.PrepareCacheHits == 0)

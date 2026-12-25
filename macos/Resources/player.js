@@ -140,6 +140,11 @@
         }
         window.vesper = (action,value) => {
             const v = one('video');
+            if (action === 'sound') {
+                volume = value;
+                if (v) syncSound(v);
+                return;
+            }
             if (!v) return;
             switch(action) {
             case 'play': if (change) change.paused = false; v.play().catch(()=>{}); break;
@@ -148,7 +153,6 @@
                 if (change) change.target = value;
                 if (Number.isFinite(v.duration)) v.currentTime = value;
                 break;
-            case 'sound': volume = value; syncSound(v); break;
             case 'options': menu = true; openRows(); break;
             case 'close': menu = false; closeDrawer(); break;
             case 'choose': {
@@ -164,7 +168,8 @@
             settle(v);
             restoreTrack(v);
             if (v.readyState >= 1) syncSound(v);
-            if (!started && v.readyState >= 1) {
+            const starting = !started && v.readyState >= 1;
+            if (starting) {
                 started = true;
                 if (v.paused) {
                     const play = one('.vjs-play-control');
@@ -189,7 +194,9 @@
             const time = change?.target ?? (restore ? resumeAt : v.currentTime || 0);
             const state = [time, Number.isFinite(v.duration) ? v.duration : 0, switching ? 0 : end,
                 +(change?.paused ?? v.paused), +(switching || v.readyState<3 || v.seeking), +!!options()];
-            window.webkit.messageHandlers.clock.postMessage({state,rows:JSON.stringify(visibleRows),switching,voice,quality,timedOut});
+            const sample = {state,rows:JSON.stringify(visibleRows),switching,voice,quality,timedOut};
+            if (starting) sample.initialVolume = volume;
+            window.webkit.messageHandlers.clock.postMessage(sample);
         },300);
     }
 })();

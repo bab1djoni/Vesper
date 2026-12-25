@@ -11,6 +11,12 @@ static void Check(bool ok, string description)
 static Film Movie(string name, int year, bool series = false) =>
     new("qa", name, "", year, series, false, "", "", "", 0);
 
+Check(PlayerMedia.VlcVolume(0) == 0 && PlayerMedia.VlcVolume(100) == 100,
+    "VLC preserves silence and full scale");
+Check(Enumerable.Range(0, 101).All(percent =>
+    Math.Abs(Math.Pow(PlayerMedia.VlcVolume(percent) / 100.0, 3) - percent / 100.0) < .015),
+    "VLC session gain follows the volume slider within one native volume step");
+
 var film = Movie("Кино", 2021);
 var series = Movie("Кино", 2021, true);
 var publications = PlaybackCore.Call(new
