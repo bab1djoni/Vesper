@@ -22,7 +22,7 @@ jobs:
       - name: Check site player on two first episodes
         run: |
           result=0
-          for sample in gangsterlend 12-stulev-1976; do
+          for sample in vo-vse-tyazhkie-2008 sherlok; do
             echo "$sample"
             "$RUNNER_TEMP/probe" "https://w1.zona.im/tvseries/$sample/season-1/episode-1" "$PWD/macos/Resources" || result=1
           done
