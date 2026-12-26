@@ -89,19 +89,21 @@ internal static class DirectWindowTest
                         {
                             var share = (CheckBox)window.FindName("SiteShareAudio");
                             var selection = (ISiteSelection)window;
-                            if (!share.IsVisible || selection.ShareAudio)
-                                throw new Exception("Site audio sharing must be visible and opt-in");
-                            var normal = CinemaPlayerView.BrowserConfiguration(selection.ShareAudio);
-                            share.IsChecked = true;
-                            var shared = CinemaPlayerView.BrowserConfiguration(selection.ShareAudio);
+                            if (!share.IsVisible || !share.IsEnabled || !selection.ShareAudio)
+                                throw new Exception("Site audio sharing must be enabled before the first launch");
+                            var shared = CinemaPlayerView.BrowserConfiguration(selection);
                             const string audioFlag = "--disable-features=AudioServiceOutOfProcess";
-                            if (shared.Folder == normal.Folder || normal.Arguments.Contains(audioFlag)
-                                || !shared.Arguments.Contains(audioFlag))
-                                throw new Exception("Audio sharing must not reuse the preloaded browser process");
+                            if (!shared.Arguments.Contains(audioFlag))
+                                throw new Exception("The default site player must use the capture-compatible browser");
                             share.IsChecked = false;
-                            if (CinemaPlayerView.BrowserConfiguration(selection.ShareAudio) != normal)
-                                throw new Exception("Turning off audio sharing must restore the ordinary player");
-                            Console.WriteLine("PASS separate WebView2 environment for audio sharing");
+                            var normal = CinemaPlayerView.BrowserConfiguration(selection);
+                            if (shared.Folder == normal.Folder || normal.Arguments.Contains(audioFlag)
+                                || normal != CinemaPlayerView.BrowserConfiguration(null))
+                                throw new Exception("Opting out must restore a separate browser with isolated audio");
+                            share.IsChecked = true;
+                            if (CinemaPlayerView.BrowserConfiguration(selection) != shared)
+                                throw new Exception("Re-enabling audio sharing must restore the default browser");
+                            Console.WriteLine("PASS site audio sharing by default, opt-out and re-enable");
                             for (int i = 0; i < 100 && Volatile.Read(ref discoveries) == 0; i++) await Task.Delay(50);
                             if (button.IsEnabled || discoveries != 1 || CinemaPlayback.PageFetchCount != 1
                                 || CinemaPlayback.PrepareCacheHits == 0)

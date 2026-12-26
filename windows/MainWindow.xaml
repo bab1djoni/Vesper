@@ -412,7 +412,7 @@
                                 <TextBlock x:Name="NavSettingsText" Text="Настройки" Style="{StaticResource NavTextStyle}" />
                             </StackPanel>
                         </RadioButton>
-                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.4" Style="{StaticResource CaptionStyle}"
+                        <TextBlock x:Name="SidebarVersion" Text="Vesper для Windows · 2.5.5" Style="{StaticResource CaptionStyle}"
                                    FontSize="11.5" Margin="3,0,0,0" />
                     </StackPanel>
                 </DockPanel>
@@ -797,7 +797,7 @@
                                         BorderThickness="1" CornerRadius="12" Padding="20,18">
                                     <StackPanel>
                                         <TextBlock Text="О ПРОГРАММЕ" Style="{StaticResource EyebrowStyle}" />
-                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.4"
+                                        <TextBlock x:Name="SettingsAboutVersion" Text="Vesper для Windows · 2.5.5"
                                                    Foreground="{DynamicResource PaperBrush}" FontSize="16" FontWeight="SemiBold"
                                                    Margin="0,8,0,6" />
                                         <TextBlock Text="Фильмы, сериалы и аниме в одном окне. История просмотра не уходит с этого компьютера."
@@ -1108,10 +1108,10 @@
                                                 <WrapPanel>
                                                     <Button x:Name="SiteWatchButton" Style="{StaticResource SecondaryButton}" Height="40" Padding="16,0"
                                                             Margin="0,0,18,0" Content="Открыть плеер" Click="DetailWatch_Click" />
-                                                    <CheckBox x:Name="SiteShareAudio" Content="Звук для трансляции в Discord"
+                                                    <CheckBox x:Name="SiteShareAudio" IsChecked="True" Content="Звук для трансляции в Discord"
                                                               Style="{StaticResource FilterCheckBoxStyle}" VerticalAlignment="Center"
                                                               IsEnabled="{Binding IsEnabled, ElementName=SiteWatchButton}"
-                                                              ToolTip="Включите до запуска плеера, если зрители не слышат фильм. Звук будет работать в процессе браузера. Выбор действует до закрытия Vesper." />
+                                                              ToolTip="По умолчанию звук работает в процессе браузера, чтобы зрители слышали фильм. Снимите флажок до запуска плеера, чтобы вернуть аудиослужбу в отдельный процесс. Выбор действует до закрытия Vesper." />
                                                 </WrapPanel>
                                                 <TextBlock x:Name="SiteError" Visibility="Collapsed" Style="{StaticResource CaptionStyle}"
                                                            TextWrapping="Wrap" Margin="0,10,0,0" />
