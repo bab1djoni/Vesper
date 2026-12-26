@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 224de47bc1900a8bf814ce6c186cf109111cad52
+          ref: 1a5e4dfd9fdb5f42cbc343e435acb15aeb91f1b9
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
@@ -46,10 +46,10 @@ jobs:
         shell: powershell
         run: |
           .\windows\package.ps1 -Wix "$env:RUNNER_TEMP\wix\wix.exe" -UiExtension "$env:RUNNER_TEMP\ui\wixext6\WixToolset.UI.wixext.dll" -Verify
-          if (!(Test-Path 'windows\dist\Vesper-2.5.9-win-x64.msi')) { throw 'Unexpected package version' }
+          if (!(Test-Path 'windows\dist\Vesper-2.5.10-win-x64.msi')) { throw 'Unexpected package version' }
       - name: Verify ZIP files against publish directory
         run: |
-          $name = 'Vesper-2.5.9-win-x64'
+          $name = 'Vesper-2.5.10-win-x64'
           $dst = Join-Path $env:RUNNER_TEMP 'zip-check'
           Expand-Archive -LiteralPath "windows\dist\$name.zip" -DestinationPath $dst
           $root = (Resolve-Path 'windows\out').Path
@@ -64,7 +64,7 @@ jobs:
           Get-FileHash windows\dist\* | Format-Table -AutoSize -Wrap
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Vesper-2.5.9-Windows-all
+          name: Vesper-2.5.10-Windows-all
           path: windows/dist/
           if-no-files-found: error
           retention-days: 2
@@ -77,7 +77,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - name: Verify Windows artifacts and attach to the existing 2.5.9 draft
+      - name: Verify Windows artifacts and attach to the existing 2.5.10 draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -85,21 +85,21 @@ jobs:
           repo=bab1djoni/Vesper
           [ "$GITHUB_REPOSITORY" = "$repo" ]
           api="repos/$repo"
-          draft=497964423
+          draft=498846384
           check_draft() {
-            [ "$(gh api "$api/releases/$draft" --jq 'select(.tag_name=="v2.5.9" and .draft==true) | .target_commitish')" = "224de47bc1900a8bf814ce6c186cf109111cad52" ]
+            [ "$(gh api "$api/releases/$draft" --jq 'select(.tag_name=="v2.5.10" and .draft==true) | .target_commitish')" = "1a5e4dfd9fdb5f42cbc343e435acb15aeb91f1b9" ]
           }
           check_draft
-          gh api "$api/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="Vesper-2.5.9-Windows-all" and .expired==false) | [.id,.size_in_bytes,.digest] | @tsv' > artifacts.tsv
+          gh api "$api/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="Vesper-2.5.10-Windows-all" and .expired==false) | [.id,.size_in_bytes,.digest] | @tsv' > artifacts.tsv
           [ "$(wc -l < artifacts.tsv)" = 1 ]
           read -r id size digest < artifacts.tsv
           gh api "$api/actions/artifacts/$id/zip" > artifact.zip
           [ "$(stat -c %s artifact.zip)" = "$size" ]
           printf '%s  artifact.zip\n' "${digest#sha256:}" | sha256sum -c -
-          base=Vesper-2.5.9-win-x64
+          base=Vesper-2.5.10-win-x64
           unzip -q artifact.zip "$base.msi" "$base.zip" SHA256SUMS.txt
           sha256sum "$base.msi" "$base.zip" > verified.txt
           tr -d '\r' < SHA256SUMS.txt | cmp - verified.txt
           cat verified.txt
           check_draft
-          gh release upload v2.5.9 --repo "$repo" "$base.msi" "$base.zip"
+          gh release upload v2.5.10 --repo "$repo" "$base.msi" "$base.zip"
