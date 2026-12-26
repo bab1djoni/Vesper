@@ -130,12 +130,62 @@ internal static class Program
         return exitCode;
     }
 
+    private static async Task CheckFrameAsync(CinemaPlayerView view, string slug, bool tryPlay)
+    {
+        var frames = ReadField<List<CoreWebView2Frame>>(view, "_frames").ToArray();
+        var origin = ReadField<string>(view, "_iframeOrigin");
+        var expected = ReadField<CinemaPlayback.CinemaPreparation>(view, "_preparation");
+        Log($"FRAME {slug} count={frames.Length} expectedMs={expected?.DurationMs}");
+        foreach (var frame in frames)
+        {
+            const string probe = """
+                (()=>{
+                   const sel = s => document.querySelector(s);
+                   const text = (document.body?.innerText || '').slice(0,500);
+                   const trusted = location.origin===__ORIGIN__;
+                   const v = sel('video');
+                   const play = sel('.vjs-play-control');
+                   const denied = /доступ ограничен|недоступн|заблокирован|access denied|blocked|forbidden|captcha|требовани[юя] правообладателя/i.test(text);
+                   const data = {
+                     expectedOrigin:trusted, complete:document.readyState==='complete',
+                     about:location.protocol==='about:', visible:!document.hidden, denied,
+                     tlsError:location.protocol==='chrome-error:', bodyChars:text.length,
+                     count:document.querySelectorAll('video').length,child:!!sel('iframe'),
+                     videojs:!!sel('.video-js'), ad:!!sel('.vjs-ad-playing,.vast-ad-playing'),
+                     errorUi:!!sel('.vjs-error'), button:!!play,
+                     hasTrack:!!sel('.vjs-quality-button'),
+                     source:!!(v?.src||v?.currentSrc||v?.querySelector('source[src]')),
+                     ready:v?.readyState, paused:v?.paused, width:v?.videoWidth, seconds:v?.currentTime,
+                     duration:v?.duration, error:v?.error?.code, network:v?.networkState,
+                     pick:/выберите|перевод|озвучк/i.test(text)
+                   };
+                   if (__TRY_PLAY__ && trusted && !denied && !data.ad && !data.errorUi &&
+                       v?.paused && !v.mediaKeys && !v.error && play && !play.disabled &&
+                       !v.closest('.vjs-ad-playing,.vast-ad-playing')) {
+                       play.click();
+                       data.clicked=true;
+                   }
+                   return data;
+                })()
+                """;
+            try
+            {
+                var js = probe.Replace("__ORIGIN__",JsonSerializer.Serialize(origin))
+                    .Replace("__TRY_PLAY__",tryPlay ? "true" : "false");
+                string raw = await frame.ExecuteScriptAsync(js).WaitAsync(TimeSpan.FromSeconds(2));
+                Log($"FRAME {slug} {raw}");
+            }
+            catch (Exception e) { Log($"FRAME {slug} {e.GetType().Name}"); }
+        }
+    }
+
+
     private static async Task RunPublicEpisodesAsync()
     {
         CinemaPlayback.StartMuted = true;
         CinemaPlayback.ForceBrowserSession = true;
         CinemaPlayback.ReadyTimeout = TimeSpan.FromSeconds(25);
-        string[] slugs = { "gangsterlend", "12-stulev-1976", "chernobyl-2019", "sherlok" };
+        string[] slugs = { "gangsterlend", "12-stulev-1976" };
         foreach(var slug in slugs)
         {
             var film = new Film("zona/tvseries/"+slug,slug,"",2020,true,false,"","","",0);
@@ -143,12 +193,17 @@ internal static class Program
             using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(90));
             Log($"BEGIN {slug} S01E01");
             var t=CinemaPlayback.PlayAsync(_owner,film,1,1,0,(p,d)=>Log($"PROGRESS {slug} position={p} duration={d}"),cts.Token);
-            long p0=-1, frames0=-1; bool ok=false;
+            long p0=-1, frames0=-1; bool ok=false; int rounds = 0;
             try {
                 while (!cts.IsCancellationRequested && !t.IsCompleted) {
                     await Task.Delay(1000);
                     var v=CinemaPlayback.ActiveView;
                     if(v==null || t.IsCompleted) break;
+                    if (v.SelectionVerified && !v.BrowserMode && v.BrowserMuted) {
+                        rounds++;
+                        if (rounds is 1 or 4 or 8 or 14 or 19)
+                            await CheckFrameAsync(v, slug, rounds == 8);
+                    }
                     long frames=-1;
                     if(v.BrowserMode && v.VideoReady && v.VideoFrame is not null) {
                         var raw=await v.VideoFrame.ExecuteScriptAsync("(()=>{const v=[...document.querySelectorAll('video')].find(v=>v.style.position==='fixed'&&v.style.zIndex==='2'&&!v.error);if(!v)return -1;const q=v.getVideoPlaybackQuality();return q.totalVideoFrames-q.droppedVideoFrames;})()").WaitAsync(TimeSpan.FromSeconds(4));

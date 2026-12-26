@@ -21,6 +21,15 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '8.0.x'
+      - name: Use the published 2.5.8 native binaries
+        run: |
+          $archive = "$env:RUNNER_TEMP/vesper.zip"
+          Invoke-WebRequest https://github.com/bab1djoni/Vesper/releases/download/v2.5.8/Vesper-2.5.8-win-x64.zip -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '7a2a1fbaacab22c238ef34f186ef29d5b7de3a577edebd7be0292f63207dd3c7') { throw 'Release hash mismatch' }
+          Expand-Archive $archive -DestinationPath "$env:RUNNER_TEMP/dist"
+          $root = "$env:RUNNER_TEMP/dist/Vesper-2.5.8-win-x64"
+          "VESPER_PLAYBACK_LIB=$root/vesper_playback.dll" >> $env:GITHUB_ENV
+          "VESPER_TEST_ENGINE=$root/vesper-engine.exe" >> $env:GITHUB_ENV
       - name: Check episode page response
         continue-on-error: true
         run: |
