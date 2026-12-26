@@ -103,10 +103,19 @@ final class SeekCheck {
     private void checkResults(Luch app,Film film)throws Exception{
         Main main=(Main)test.startActivitySync(new Intent(app,Main.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
+            boolean[] opened={false};
             test.runOnMainSync(()->{
                 main.streams.choose(StreamTarget.of(film,KEY),null);
-                main.panels.get(main.panels.size()-1).list.getChildAt(1).performClick();
+                Main.Panel menu=main.panels.get(main.panels.size()-1);
+                for(int i=0;i<menu.list.getChildCount();i++){
+                    if(menu.list.getChildAt(i) instanceof android.widget.TextView item
+                            &&item.getText().toString().startsWith("Торренты\n")){
+                        opened[0]=item.performClick();
+                        break;
+                    }
+                }
             });
+            if(!opened[0])throw new AssertionError("Cannot open torrents from the source menu");
             String[] label={""};
             for(int i=0;i<60&&label[0].isEmpty();i++){
                 Thread.sleep(100);
