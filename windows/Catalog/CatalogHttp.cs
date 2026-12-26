@@ -111,11 +111,11 @@ internal static class CatalogHttp
     {
         if (string.IsNullOrEmpty(url) || url.Length > 400 || !IsHttps(url)) return false;
         if (ImageCheckOverride != null) return await ImageCheckOverride(url, ct).ConfigureAwait(false);
-        return await Images.ResolveAsync(url, ct, token => ProbeAsync(url, token)).ConfigureAwait(false) ?? true;
+        return await Images.ResolveAsync(url, ct, token => ProbeAsync(Client, url, token)).ConfigureAwait(false) ?? true;
     }
 
     // Unknown transport errors keep the artwork visible without caching a success.
-    private static async Task<bool?> ProbeAsync(string url, CancellationToken ct)
+    internal static async Task<bool?> ProbeAsync(HttpClient client, string url, CancellationToken ct)
     {
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Duration("image"));
@@ -126,42 +126,24 @@ internal static class CatalogHttp
             acquired = true;
             using HttpRequestMessage request = new(HttpMethod.Head, url);
             request.Headers.TryAddWithoutValidation("Accept", "image/*,*/*;q=0.8");
-            using HttpResponseMessage response = await Client
+            using HttpResponseMessage response = await client
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             int status = (int)response.StatusCode;
-            if (status == 200)
-            {
-                string media = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
-                long? length = response.Content.Headers.ContentLength;
-                bool ok = (media.Length == 0 || media.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) &&
-                          (length == null || length > 200);
-                return ok;
-            }
-            if (status is 400 or 403 or 404 or 410)
-            {
-                return false;
-            }
-            // 405/501 or another status: confirm with a one-byte ranged GET.
+            if (status == 200 && HasImageType(response.Content.Headers) &&
+                response.Content.Headers.ContentLength is null or > 200) return true;
+            if (status is 404 or 410) return false;
+
+            // Some hosts reject HEAD or report a zero length for it, but serve a valid image on GET.
             using HttpRequestMessage get = new(HttpMethod.Get, url);
             get.Headers.TryAddWithoutValidation("Accept", "image/*,*/*;q=0.8");
             get.Headers.Range = new RangeHeaderValue(0, 0);
-            using HttpResponseMessage ranged = await Client
+            using HttpResponseMessage ranged = await client
                 .SendAsync(get, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
             int rangedStatus = (int)ranged.StatusCode;
-            if (rangedStatus is 404 or 410)
-            {
-                return false;
-            }
+            if (rangedStatus is 404 or 410) return false;
             if (rangedStatus is 200 or 206)
-            {
-                string media = ranged.Content.Headers.ContentType?.MediaType ?? string.Empty;
-                bool ok = media.Length == 0 || media.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
-                if (!ok)
-                {
-                    return false;
-                }
-                return true;
-            }
+                return ranged.Content.Headers.ContentLength != 0 && HasImageType(ranged.Content.Headers);
+            // A rejected Range request alone does not rule out a regular GET.
             return null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -176,6 +158,12 @@ internal static class CatalogHttp
         {
             if (acquired) Gate.Release();
         }
+    }
+
+    private static bool HasImageType(HttpContentHeaders headers)
+    {
+        string? media = headers.ContentType?.MediaType;
+        return string.IsNullOrEmpty(media) || media.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<byte[]> FetchNetworkAsync(string url, CatalogFetchKind kind, CancellationToken ct)
