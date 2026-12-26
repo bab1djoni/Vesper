@@ -17,7 +17,7 @@ public partial class DetailGallery : UserControl
     private const double ThumbStepFraction = 0.75;
     private const double WideAspectRatio = 1.5;
 
-    private readonly record struct FrameItem(string Url, BitmapImage Thumb);
+    private readonly record struct FrameItem(int Order, string Url, BitmapImage Thumb);
 
     private readonly List<FrameItem> _frames = new();
     private CancellationTokenSource? _loadCts;
@@ -130,40 +130,24 @@ public partial class DetailGallery : UserControl
             if (urls.Count == 0)
                 return;
 
-            var tasks = new Task<FrameItem?>[urls.Count];
-            for (var i = 0; i < urls.Count; i++)
-                tasks[i] = LoadFrameAsync(urls[i], cts.Token);
-
-            FrameItem?[] loaded;
-            try
+            var pending = urls.Select((url, index) => LoadFrameAsync(index, url, cts.Token)).ToList();
+            bool wideReady = false;
+            while (pending.Count > 0)
             {
-                loaded = await Task.WhenAll(tasks).ConfigureAwait(true);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            if (cts.IsCancellationRequested || generation != _generation)
-                return;
-
-            var valid = new List<FrameItem>(loaded.Length);
-            foreach (var item in loaded)
-            {
-                if (item is { } frame)
-                    valid.Add(frame);
-            }
-
-            if (valid.Count == 0)
-                return;
-
-            ShowFrames(valid);
-            foreach (var frame in valid)
-            {
-                if (!IsWideFrame(frame.Thumb))
+                var completed = await Task.WhenAny(pending);
+                pending.Remove(completed);
+                var item = await completed;
+                if (cts.IsCancellationRequested || generation != _generation)
+                    return;
+                if (item is not { } frame)
                     continue;
-                WideFrameReady?.Invoke(film.Id, frame.Url, previewToken);
-                break;
+
+                AddFrame(frame);
+                if (!wideReady && IsWideFrame(frame.Thumb))
+                {
+                    wideReady = true;
+                    WideFrameReady?.Invoke(film.Id, frame.Url, previewToken);
+                }
             }
         }
         finally
@@ -201,18 +185,14 @@ public partial class DetailGallery : UserControl
         return result;
     }
 
-    private static async Task<FrameItem?> LoadFrameAsync(string url, CancellationToken ct)
+    private static async Task<FrameItem?> LoadFrameAsync(int order, string url, CancellationToken ct)
     {
         try
         {
             var bitmap = await PosterImageLoader.LoadAsync(url, ThumbDecodeWidth, ct).ConfigureAwait(false);
             if (bitmap is null)
                 return null;
-            return new FrameItem(url, bitmap);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
+            return new FrameItem(order, url, bitmap);
         }
         catch
         {
@@ -220,36 +200,38 @@ public partial class DetailGallery : UserControl
         }
     }
 
-    private void ShowFrames(List<FrameItem> frames)
+    private void AddFrame(FrameItem frame)
     {
-        _frames.Clear();
-        _frames.AddRange(frames);
-        DetailGalleryStrip.Children.Clear();
-
-        var style = (Style)FindResource("GalleryThumbButtonStyle");
-        for (var i = 0; i < _frames.Count; i++)
+        // Keep the source order even when a slow mirror finishes after a later frame.
+        int index = _frames.FindIndex(item => item.Order > frame.Order);
+        if (index < 0) index = _frames.Count;
+        _frames.Insert(index, frame);
+        var button = new Button
         {
-            var index = i;
-            var button = new Button
+            Style = (Style)FindResource("GalleryThumbButtonStyle"),
+            ToolTip = "Открыть кадр",
+            Content = new Image
             {
-                Style = style,
-                Tag = index,
-                ToolTip = "Открыть кадр",
-                Content = new Image
-                {
-                    Source = _frames[i].Thumb,
-                    Stretch = Stretch.UniformToFill,
-                    IsHitTestVisible = false,
-                },
-            };
-            AutomationProperties.SetName(button, $"Кадр {index + 1} из {_frames.Count}");
-            button.Click += Thumb_Click;
-            DetailGalleryStrip.Children.Add(button);
+                Source = frame.Thumb,
+                Stretch = Stretch.UniformToFill,
+                IsHitTestVisible = false,
+            },
+        };
+        button.Click += Thumb_Click;
+        DetailGalleryStrip.Children.Insert(index, button);
+        for (int i = 0; i < _frames.Count; i++)
+        {
+            var thumb = (Button)DetailGalleryStrip.Children[i];
+            thumb.Tag = i;
+            AutomationProperties.SetName(thumb, $"Кадр {i + 1} из {_frames.Count}");
         }
 
+        if (_zoomOpen)
+        {
+            if (index <= _zoomIndex) _zoomIndex++;
+            UpdateZoomCaption();
+        }
         GalleryCountText.Text = $"{_frames.Count} {UiText.Plural(_frames.Count, "кадр", "кадра", "кадров")}";
-        StripView.Visibility = Visibility.Visible;
-        ZoomView.Visibility = Visibility.Collapsed;
         Visibility = Visibility.Visible;
         _ = Dispatcher.BeginInvoke(new Action(UpdateStripArrows), DispatcherPriority.Loaded);
     }
@@ -274,7 +256,7 @@ public partial class DetailGallery : UserControl
         StripView.Visibility = Visibility.Collapsed;
         ZoomView.Visibility = Visibility.Visible;
         UpdateZoomLayout();
-        ShowZoomFrame(loadLarge: true);
+        ShowZoomFrame();
         _ = Dispatcher.BeginInvoke(new Action(() =>
         {
             if (!_zoomOpen)
@@ -291,38 +273,42 @@ public partial class DetailGallery : UserControl
         }), DispatcherPriority.Loaded);
     }
 
-    private void ShowZoomFrame(bool loadLarge)
+    private void ShowZoomFrame()
     {
         if (!_zoomOpen || _zoomIndex < 0 || _zoomIndex >= _frames.Count)
             return;
 
         var frame = _frames[_zoomIndex];
-        _lastZoomIndex = _zoomIndex;
         ZoomImage.Source = frame.Thumb;
+        UpdateZoomCaption();
+        StartZoomLargeLoad(frame);
+    }
+
+    private void UpdateZoomCaption()
+    {
+        _lastZoomIndex = _zoomIndex;
         GalleryZoomCaption.Text = $"Кадр {_zoomIndex + 1} из {_frames.Count}";
         AutomationProperties.SetName(ZoomImage, $"Кадр {_zoomIndex + 1} из {_frames.Count}");
         var multiple = _frames.Count > 1;
         DetailGalleryZoomPrevButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
         DetailGalleryZoomNextButton.Visibility = multiple ? Visibility.Visible : Visibility.Collapsed;
-        if (loadLarge)
-            StartZoomLargeLoad(_zoomIndex, frame);
     }
 
-    private void StartZoomLargeLoad(int index, FrameItem frame)
+    private void StartZoomLargeLoad(FrameItem frame)
     {
         CancelZoomLargeLoad();
         var cts = new CancellationTokenSource();
         _zoomLargeCts = cts;
         var generation = _generation;
-        _ = LoadZoomLargeAsync(frame.Url, index, generation, cts);
+        _ = LoadZoomLargeAsync(frame.Url, generation, cts);
     }
 
-    private async Task LoadZoomLargeAsync(string url, int index, int generation, CancellationTokenSource cts)
+    private async Task LoadZoomLargeAsync(string url, int generation, CancellationTokenSource cts)
     {
         try
         {
             var big = await PosterImageLoader.LoadAsync(url, ZoomDecodeWidth, cts.Token).ConfigureAwait(true);
-            if (big is null || cts.IsCancellationRequested || generation != _generation || !_zoomOpen || _zoomIndex != index)
+            if (big is null || cts.IsCancellationRequested || generation != _generation || !_zoomOpen || _frames[_zoomIndex].Url != url)
                 return;
             ZoomImage.Source = big;
         }
@@ -346,7 +332,7 @@ public partial class DetailGallery : UserControl
             return;
         var count = _frames.Count;
         _zoomIndex = ((_zoomIndex + delta) % count + count) % count;
-        ShowZoomFrame(loadLarge: true);
+        ShowZoomFrame();
     }
 
     public void CloseZoom()

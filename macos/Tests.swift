@@ -21,6 +21,26 @@ extension Catalog {
 }
 
 @main struct Checks {
+    static func checkMirrors() async throws {
+        let poster = URL(string:"https://img1.zonapic.com/images/film_240/1/1000.jpg")!
+        let cache = URLCache(memoryCapacity:1<<20, diskCapacity:0)
+        let png = Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+        var tried = Set<URL>()
+        let image = try await Pictures.load(poster, limit:80, cache:cache) { url, mirrors in
+            precondition(mirrors && url.path == poster.path && tried.insert(url).inserted)
+            if tried.count == 1 { throw URLError(.timedOut) }
+            let response = HTTPURLResponse(url:url, statusCode:200, httpVersion:nil, headerFields:nil)!
+            let bytes = tried.count == 2 ? Data("not an image".utf8) : png
+            cache.storeCachedResponse(CachedURLResponse(response:response,data:bytes), for:URLRequest(url:url))
+            return (bytes, response)
+        }
+        precondition(image?.width == 1 && tried.count == 3)
+        let cached = try await Pictures.load(poster, limit:80, cache:cache) { _,_ in
+            preconditionFailure("Expected a cached mirror before any network request")
+        }
+        precondition(cached?.width == 1)
+    }
+
     static func main() async throws {
         let stream=Stream(provider:"animego",voice:"JAM CLUB",key:"animego",height:1080,
                           url:URL(string:"https://test.ya-low1.site/ab/Abc12345678/master.m3u8")!)
@@ -114,6 +134,7 @@ extension Catalog {
         }
         let oldPoster = URL(string:"https://aniliberty.top/storage/releases/posters/7/test.jpg")!
         precondition(Catalog.artworkURL(oldPoster)?.absoluteString == "https://api.anilibria.app/storage/releases/posters/7/test.jpg")
+        try await checkMirrors()
         let same = Film(id:"num-tv-2",title:"ТЕСТ я",year:series.year,poster:nil,info:series.record)
         var seen=Set<String>()
         precondition(Film.newCards([series,same],seen:&seen)==[series])

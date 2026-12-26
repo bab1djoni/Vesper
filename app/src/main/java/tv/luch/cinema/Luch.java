@@ -335,12 +335,12 @@ public final class Luch extends Application {
                 ready=posterSource.fetch(uri,System.nanoTime(),this::fetchImage);
             }catch(RuntimeException|IOException ignored){}
             deliver(ready,true);
-            if(cachedBytes!=null){
+            if(ready!=null&&cachedBytes!=null){
                 entry.save(cachedBytes);
                 cachedBytes=null;
             }
         }
-        private Bitmap fetchImage(String url)throws IOException{
+        private Bitmap fetchImage(String url,long deadline)throws IOException{
             boolean tmdb=!ReleaseIndex.poster(uri).isEmpty();
             if(tmdb&&url.equals(uri)&&!PosterSource.external(InetAddress.getAllByName("image.tmdb.org")))
                 throw new UnknownHostException("Недоступен сервер постеров");
@@ -349,8 +349,13 @@ public final class Luch extends Application {
                 if(tmdb){
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(2500);conn.setReadTimeout(4000);
+                }else if(deadline!=0){
+                    conn.setInstanceFollowRedirects(false);
+                    int remaining=PosterSource.remaining(deadline);
+                    conn.setConnectTimeout(remaining);conn.setReadTimeout(remaining);
                 }
                 if(conn.getResponseCode()!=200)return null;
+                if(deadline!=0)PosterSource.remaining(deadline);
                 if(tmdb){
                     String type=conn.getContentType();
                     if(type==null||!type.toLowerCase(Locale.ROOT).startsWith("image/"))return null;
@@ -358,11 +363,13 @@ public final class Luch extends Application {
                 int max=tmdb?2*1024*1024:6*1024*1024;
                 int length=conn.getContentLength();
                 if(length>max)throw new IOException("Слишком большое изображение");
+                InputStream body=conn.getInputStream();
+                if(deadline!=0)body=PosterSource.timed(body,deadline);
                 byte[] data;
                 if(length>0&&conn.getContentEncoding()==null){
                     data=new byte[length];
-                    try(DataInputStream s=new DataInputStream(conn.getInputStream())){s.readFully(data);}
-                }else data=read(conn.getInputStream(),max);
+                    try(DataInputStream s=new DataInputStream(body)){s.readFully(data);}
+                }else data=read(body,max);
                 BitmapFactory.Options opts=new BitmapFactory.Options();
                 opts.inJustDecodeBounds=true;
                 BitmapFactory.decodeByteArray(data,0,data.length,opts);
