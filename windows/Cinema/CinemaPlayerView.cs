@@ -690,7 +690,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private async Task InitializeWebViewAsync()
     {
-        _environment = await GetPlaybackEnvironmentAsync(_owner, _readyTimeout, _viewCts.Token);
+        _environment = await GetPlaybackEnvironmentAsync(_readyTimeout, _viewCts.Token);
         if (_done) return;
         await _web.EnsureCoreWebView2Async(_environment).WaitAsync(_viewCts.Token);
         if (_done) return;
@@ -894,9 +894,19 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                || string.Equals(trimmed, address + "/", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static (string Folder, string Arguments) BrowserConfiguration(ISiteSelection? selection)
+    private const string BrowserArguments = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling"
+        + " --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+    // Windows capture can miss audio in a child of the WebView2 browser process.
+    // Keep playback audio in that browser, without changing the discovery profile.
+    internal static (string Folder, string Arguments) PlaybackConfiguration() =>
+        (BrowserFolder("cinema-webview2-stream"), BrowserArguments + " --disable-features=AudioServiceOutOfProcess");
+
+    internal static (string Folder, string Arguments) DiscoveryConfiguration() =>
+        (BrowserFolder("cinema-webview2"), BrowserArguments);
+
+    private static string BrowserFolder(string profile)
     {
-        bool shareAudio = selection?.ShareAudio == true;
         string dataRoot = Environment.GetEnvironmentVariable("VESPER_DATA_DIR") ?? string.Empty;
         if (string.IsNullOrWhiteSpace(dataRoot))
         {
@@ -904,23 +914,19 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             if (string.IsNullOrWhiteSpace(local)) local = Path.GetTempPath();
             dataRoot = Path.Combine(local, "Vesper");
         }
-        // Windows can miss the audio service one level below the WebView2 browser
-        // when capturing Vesper. Separate profiles allow changing modes after preloading.
-        var folder = Path.Combine(dataRoot, shareAudio ? "cinema-webview2-stream" : "cinema-webview2");
-        const string arguments = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling"
-            + " --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
-        return (folder, shareAudio ? arguments + " --disable-features=AudioServiceOutOfProcess" : arguments);
+        return Path.Combine(dataRoot, profile);
     }
 
-    internal static Task<CoreWebView2Environment> GetPlaybackEnvironmentAsync(Window owner, TimeSpan timeout, CancellationToken ct) =>
-        GetSharedEnvironmentAsync(owner as ISiteSelection, timeout).WaitAsync(ct);
+    internal static Task<CoreWebView2Environment> GetPlaybackEnvironmentAsync(TimeSpan timeout, CancellationToken ct) =>
+        GetSharedEnvironmentAsync(PlaybackConfiguration(), timeout).WaitAsync(ct);
 
     internal static Task<CoreWebView2Environment> GetDiscoveryEnvironmentAsync(TimeSpan timeout, CancellationToken ct) =>
-        GetSharedEnvironmentAsync(null, timeout).WaitAsync(ct);
+        GetSharedEnvironmentAsync(DiscoveryConfiguration(), timeout).WaitAsync(ct);
 
-    private static async Task<CoreWebView2Environment> GetSharedEnvironmentAsync(ISiteSelection? selection, TimeSpan timeout)
+    private static async Task<CoreWebView2Environment> GetSharedEnvironmentAsync(
+        (string Folder, string Arguments) configuration, TimeSpan timeout)
     {
-        var (folder, arguments) = BrowserConfiguration(selection);
+        var (folder, arguments) = configuration;
         lock (EnvironmentGate)
         {
             if (EnvironmentCache.TryGetValue(folder, out CoreWebView2Environment? cached))

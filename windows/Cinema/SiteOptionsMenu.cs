@@ -2,7 +2,6 @@ namespace Vesper;
 
 internal interface ISiteSelection
 {
-    bool ShareAudio { get; }
     (string? Voice, string? Quality) SiteTracks { get; set; }
 }
 

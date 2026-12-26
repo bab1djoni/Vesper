@@ -200,7 +200,7 @@ public partial class MainWindow
             if (await CinemaPlayback.PrepareAsync(film, season, episode, cts.Token))
             {
                 cts.Token.ThrowIfCancellationRequested();
-                await CinemaPlayerView.GetPlaybackEnvironmentAsync(this, TimeSpan.FromSeconds(8), cts.Token);
+                await CinemaPlayerView.GetPlaybackEnvironmentAsync(TimeSpan.FromSeconds(8), cts.Token);
             }
         }
         catch (Exception)
