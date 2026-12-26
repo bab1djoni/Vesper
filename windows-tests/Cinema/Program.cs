@@ -144,12 +144,19 @@ internal static class Program
                    const text = (document.body?.innerText || '').slice(0,500);
                    const trusted = location.origin===__ORIGIN__;
                    const v = sel('video');
-                   const play = sel('.vjs-play-control');
+                   const onScreen = n => n && n.getClientRects().length && getComputedStyle(n).visibility!=='hidden' && getComputedStyle(n).display!=='none';
+                   const controls = ['.vjs-first-screen-restart-button','.vjs-first-screen-continue-button','.custom-big-play-button','.vjs-big-play-button','.vjs-play-control'];
+                   const visible = controls.filter(x=>onScreen(sel(x)));
+                   const play = visible.length ? sel(visible[0]) : null;
+                   const message = trusted && /^[а-яА-ЯёЁa-zA-Z ,.!?()«»…–—-]{3,100}$/.test(text.trim().replace(/\s+/g,' ')) ? text.trim().replace(/\s+/g,' ') : '';
+                   const captions = text.replace(/[^а-яА-ЯёЁ ]+/g,' ').replace(/\s+/g,' ').slice(0,90);
                    const denied = /доступ ограничен|недоступн|заблокирован|access denied|blocked|forbidden|captcha|требовани[юя] правообладателя/i.test(text);
                    const data = {
                      expectedOrigin:trusted, complete:document.readyState==='complete',
                      about:location.protocol==='about:', visible:!document.hidden, denied,
-                     tlsError:location.protocol==='chrome-error:', bodyChars:text.length,
+                     tlsError:location.protocol==='chrome-error:', bodyChars:text.length, message, captions: trusted ? captions : '', visibleButtons:visible,
+                     hasAuthPrompt:/войдите|авторизуйтесь|регистрац/i.test(text),
+                     frameHasPlayer:!!sel('.vjs-first-screen'),
                      count:document.querySelectorAll('video').length,child:!!sel('iframe'),
                      videojs:!!sel('.video-js'), ad:!!sel('.vjs-ad-playing,.vast-ad-playing'),
                      errorUi:!!sel('.vjs-error'), button:!!play,
@@ -159,7 +166,7 @@ internal static class Program
                      duration:v?.duration, error:v?.error?.code, network:v?.networkState,
                      pick:/выберите|перевод|озвучк/i.test(text)
                    };
-                   if (__TRY_PLAY__ && trusted && !denied && !data.ad && !data.errorUi &&
+                   if (__TRY_PLAY__ && trusted && !denied && !data.hasAuthPrompt && !data.ad && !data.errorUi &&
                        v?.paused && !v.mediaKeys && !v.error && play && !play.disabled &&
                        !v.closest('.vjs-ad-playing,.vast-ad-playing')) {
                        play.click();
@@ -201,8 +208,8 @@ internal static class Program
                     if(v==null || t.IsCompleted) break;
                     if (v.SelectionVerified && !v.BrowserMode && v.BrowserMuted) {
                         rounds++;
-                        if (rounds is 1 or 4 or 8 or 14 or 19)
-                            await CheckFrameAsync(v, slug, rounds == 8);
+                        if (rounds is 2 or 6 or 11 or 17)
+                            await CheckFrameAsync(v, slug, rounds == 6);
                     }
                     long frames=-1;
                     if(v.BrowserMode && v.VideoReady && v.VideoFrame is not null) {
