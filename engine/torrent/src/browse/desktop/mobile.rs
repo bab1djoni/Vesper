@@ -165,6 +165,35 @@ pub(super) async fn listing(
     Ok(result)
 }
 
+// Don't duplicate a fast web request. If it stalls, take the first usable
+// result. An empty mobile page must not beat a pending web page.
+pub(super) async fn first_listing<T>(
+    web: impl std::future::Future<Output = Result<T, ()>>,
+    backup: impl std::future::Future<Output = Result<T, ()>>,
+    has_rows: impl Fn(&T) -> bool,
+    delay: Duration,
+) -> Result<T, ()> {
+    tokio::pin!(web, backup);
+    match timeout(delay, &mut web).await {
+        Ok(Ok(rows)) => return Ok(rows),
+        Ok(Err(())) => return backup.await,
+        Err(_) => {}
+    }
+    tokio::select! {
+        biased;
+        result = &mut web => match result {
+            Ok(rows) => Ok(rows),
+            Err(()) => backup.await,
+        },
+        result = &mut backup => match result {
+            Ok(rows) if has_rows(&rows) => Ok(rows),
+            other => web.await.or(other),
+        }
+    }
+}
+
+pub(super) const BACKUP_DELAY: Duration = Duration::from_millis(750);
+
 // Preserve the TV HTML contract on success. Probe a failed web origin again
 // after a short cooldown; never cache the fallback as a healthy web page.
 pub(super) async fn tv_listing(s: &Session, v: &Value) -> Result<Value, ()> {
@@ -191,15 +220,6 @@ pub(super) async fn tv_listing(s: &Session, v: &Value) -> Result<Value, ()> {
         }
         Ok::<_, ()>(rows)
     };
-    tokio::pin!(web);
-    let mut pending = false;
-    if v["cooldown"] != true {
-        match timeout(Duration::from_millis(1800), &mut web).await {
-            Ok(Ok(rows)) => return Ok(rows),
-            Err(_) => pending = true,
-            _ => {}
-        }
-    }
     let backup = async {
         let mut rows = if !query.is_empty() {
             if page > 1 {
@@ -240,17 +260,57 @@ pub(super) async fn tv_listing(s: &Session, v: &Value) -> Result<Value, ()> {
         }
         Ok::<_, ()>(json!({"mobile":true,"retryMs":90000,"cards":rows,"genres":{},"countries":{}}))
     };
-    tokio::pin!(backup);
-    if pending {
-        tokio::select! {
-            first=&mut web=>match first{Ok(rows)=>Ok(rows),Err(_)=>backup.await},
-            result=&mut backup=>match result{Ok(rows)=>Ok(rows),Err(_)=>web.await}
-        }
-    } else {
-        match backup.await {
-            Err(()) if v["cooldown"] == true => web.await,
-            result => result,
-        }
+    if v["cooldown"] == true {
+        return match backup.await {
+            Ok(rows) if !array(&rows["cards"]).is_empty() => Ok(rows),
+            other => web.await.or(other),
+        };
+    }
+    if !rules.is_empty() || page > 1 {
+        return match web.await {
+            Ok(rows) => Ok(rows),
+            Err(()) => backup.await,
+        };
+    }
+    first_listing(
+        web,
+        backup,
+        |v| !array(&v["cards"]).is_empty(),
+        BACKUP_DELAY,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn delayed_backup_never_replaces_fast_web_or_wins_with_an_empty_result() {
+    use std::future::{pending, ready};
+    let rows = |n: &i32| *n > 0;
+    let unused = async { panic!("backup should not run") };
+    assert_eq!(
+        first_listing(ready(Ok(1)), unused, rows, BACKUP_DELAY).await,
+        Ok(1)
+    );
+    let late = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        Ok(1)
+    };
+    assert_eq!(
+        first_listing(late, ready(Ok(0)), rows, Duration::ZERO).await,
+        Ok(1)
+    );
+    for (web, delay) in [(true, Duration::from_millis(5)), (false, BACKUP_DELAY)] {
+        let primary = async move {
+            if web {
+                pending::<()>().await
+            }
+            Err(())
+        };
+        let result = timeout(
+            Duration::from_millis(250),
+            first_listing(primary, ready(Ok(2)), rows, delay),
+        )
+        .await;
+        assert_eq!(result, Ok(Ok(2)));
     }
 }
 

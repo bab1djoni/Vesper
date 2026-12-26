@@ -195,7 +195,7 @@ internal sealed class SegmentedHttpException(int status) : IOException("HLS requ
 
 internal sealed class SegmentedTransport : IDisposable
 {
-    internal const string UserAgent = "Vesper/2.5.6 Windows";
+    internal const string UserAgent = "Vesper/2.5.7 Windows";
     private const int PlaylistTimeoutSeconds = 12;
     private const int SegmentTimeoutSeconds = 120;
     private const int DnsTimeoutSeconds = 4;

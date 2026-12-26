@@ -149,7 +149,6 @@ impl Drop for Session {
         if let Some(root) = &self.root {
             // A single home page can contain more than a hundred detail documents.
             prune(&root.join("raw"), 320, 256);
-            prune(&root.join("artwork-checks"), 512, 384);
             if self.bridge.is_some() {
                 prune(&root.join("results"), 160, 110)
             } else {
@@ -163,7 +162,7 @@ impl Session {
         let client = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent("Vesper/2.5.5 Windows")
+            .user_agent("Vesper/2.5.7 Windows")
             .connect_timeout(Duration::from_secs(rules::CONNECT_SECONDS))
             .build()
             .map_err(|_| ())?;
@@ -330,34 +329,26 @@ impl Session {
             _ => Err(()),
         }
     }
-    pub async fn catalog_image(&self, url: &str) -> bool {
-        if !vesper_torrent::image_url::gallery(url) {
-            return false;
-        }
-        let file = self
-            .root
-            .as_ref()
-            .map(|root| path(root, "artwork-checks", url));
-        if let Some(file) = &file {
-            if !self.refresh
-                && read(file, 64)
-                    .and_then(|stamp| now().checked_sub(stamp.as_u64()?))
-                    .is_some_and(|age| age < rules::PAGE_TTL * 1000)
-            {
-                return true;
-            }
-        }
-        let valid = self.probe_image(url).await;
-        if let Some(file) = file {
-            if valid {
-                let _ = write(&file, &json!(now()));
-            } else if self.refresh {
-                let _ = fs::remove_file(file);
-            }
-        }
-        valid
-    }
     pub(super) async fn probe_image(&self, url: &str) -> bool {
+        let urls = vesper_torrent::image_url::sources(url);
+        if urls.len() <= 1 {
+            return self.probe_one(url).await;
+        }
+        // A missing frame on one host can still exist on another. Don't let
+        // slow HEAD requests consume the gallery deadline before the real GET.
+        timeout(Duration::from_millis(750), async {
+            for target in urls {
+                if self.probe_one(&target).await {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap_or(true)
+    }
+
+    async fn probe_one(&self, url: &str) -> bool {
         if let Some(bridge) = &self.bridge {
             return bridge.fetch(url, "Image").await.is_ok_and(|s| s == b"1");
         }
@@ -381,7 +372,7 @@ impl Session {
                         && r.headers()
                             .get("content-type")
                             .and_then(|h| h.to_str().ok())
-                            .is_some_and(|s| s.starts_with("image/"))
+                            .is_none_or(|s| s.is_empty() || s.starts_with("image/"))
                     {
                         return true;
                     }
@@ -557,26 +548,6 @@ mod tests {
         assert!(mobile::guide(&offline(root), item, None).await.is_err());
     }
     #[tokio::test]
-    async fn artwork_hit_does_not_renew_and_refresh_rechecks() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let url = "https://img-vibio.imgzona.video/1/1234/frame00005.jpg";
-        let file = path(root, "artwork-checks", url);
-        let stamp = json!(now() - 1000);
-        write(&file, &stamp).unwrap();
-        let mut s = offline(root);
-        assert!(s.catalog_image(url).await);
-        assert_eq!(read(&file, 64), Some(stamp.clone()));
-        s.refresh = true;
-        assert!(s.catalog_image(url).await);
-        assert_ne!(read(&file, 64), Some(stamp));
-        s.refresh = false;
-        write(&file, &json!(now() - rules::PAGE_TTL * 1000 - 1)).unwrap();
-        assert!(s.catalog_image(url).await);
-        assert!(now() - read(&file, 64).unwrap().as_u64().unwrap() < 5000);
-    }
-
-    #[tokio::test]
     async fn home_streams_filtered_prefixes_before_the_full_listing() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -615,6 +586,11 @@ mod tests {
         assert_eq!(frames.iter().map(Vec::len).collect::<Vec<_>>(), [6, 24]);
         assert!(frames[1].starts_with(&frames[0]));
         assert_eq!(array(&reply["items"]).len(), 27);
+        assert_eq!(
+            reply["items"][0]["backdrop"],
+            "https://img-vibio.imgzona.video/1/1234/frame00005.jpg"
+        );
+        assert!(!root.join("artwork-checks").exists());
         assert!(!root.join("results").exists());
     }
 

@@ -2,7 +2,7 @@ use crate::{
     bencode::{header, Value},
     swarm_cache, Hash,
 };
-use futures_util::StreamExt;
+use futures_util::{stream, Stream, StreamExt};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     io,
@@ -40,7 +40,8 @@ fn compact(bytes: &[u8]) -> Option<Address> {
     public(address).then_some(address)
 }
 
-pub fn offer(peers: &Peers, bytes: &[u8]) {
+pub fn offer(peers: &Peers, bytes: &[u8]) -> bool {
+    let mut offered = false;
     for addr in bytes
         .as_chunks::<6>()
         .0
@@ -51,7 +52,9 @@ pub fn offer(peers: &Peers, bytes: &[u8]) {
         if peers.try_send(addr).is_err() {
             break;
         }
+        offered = true;
     }
+    offered
 }
 
 fn query(id: &Hash, hash: &Hash, tx: [u8; 4]) -> Vec<u8> {
@@ -87,7 +90,7 @@ fn response(
             .filter_map(Value::bytes)
             .filter(|v| v.len() == 6)
         {
-            offer(peers, raw)
+            offer(peers, raw);
         }
     }
     if let Some(nodes) = reply.field(b"nodes").and_then(Value::bytes) {
@@ -108,14 +111,12 @@ async fn lookup(
     socket: &UdpSocket,
     id: &Hash,
     hash: &Hash,
-    roots: &[Address],
+    roots: impl Stream<Item = Address> + Unpin,
     peers: &Peers,
     warm: bool,
 ) -> io::Result<()> {
     let mut queue = Candidates::new();
-    for &root in roots {
-        queue.insert(([0; 20], root));
-    }
+    let mut roots = roots.fuse();
     let mut responsive = Vec::new();
     let mut visited = HashSet::new();
     let mut pending = HashMap::new();
@@ -148,12 +149,21 @@ async fn lookup(
                 pending.insert(addr, (tx, Instant::now() + Duration::from_millis(1500)));
             }
         }
-        if pending.is_empty() {
-            break;
-        }
-        if let Ok(Ok((n, SocketAddr::V4(addr)))) =
-            timeout(Duration::from_millis(200), socket.recv_from(&mut buf)).await
-        {
+        // Start with cached nodes or the first DNS answer. Slower lookups
+        // can still contribute roots while we process replies.
+        let packet = tokio::select! {
+            Some(addr) = roots.next(), if visited.len() < 160 => {
+                queue.insert(([0; 20], addr));
+                if queue.len() > 128 {
+                    queue.pop_last();
+                }
+                continue;
+            }
+            reply = timeout(Duration::from_millis(200), socket.recv_from(&mut buf)),
+                if !pending.is_empty() => reply,
+            else => break,
+        };
+        if let Ok(Ok((n, SocketAddr::V4(addr)))) = packet {
             if let Some(&(tx, _)) = pending.get(&addr) {
                 if response(&buf[..n], tx, hash, &mut queue, peers).is_some() {
                     pending.remove(&addr);
@@ -179,27 +189,20 @@ const BOOTSTRAP: [&str; 3] = [
     "router.utorrent.com",
     "dht.transmissionbt.com",
 ];
-async fn bootstrap() -> Vec<Address> {
-    let mut queries = BOOTSTRAP
+fn bootstrap() -> impl Stream<Item = Address> {
+    let mut seen = HashSet::new();
+    BOOTSTRAP
         .iter()
         .map(|&host| timeout(Duration::from_secs(2), lookup_host((host, 6881))))
-        .collect::<futures_util::stream::FuturesUnordered<_>>();
-    let mut roots = Vec::new();
-    while let Some(answer) = queries.next().await {
-        if let Ok(Ok(addrs)) = answer {
-            for ip in addrs {
-                if let SocketAddr::V4(a) = ip {
-                    if public(a) && !roots.contains(&a) {
-                        roots.push(a)
-                    }
-                }
-            }
-        }
-        if roots.len() >= 2 {
-            break;
-        }
-    }
-    roots
+        .collect::<stream::FuturesUnordered<_>>()
+        .flat_map(|answer| stream::iter(answer.ok().and_then(Result::ok).into_iter().flatten()))
+        .filter_map(move |addr| {
+            std::future::ready(match addr {
+                SocketAddr::V4(a) if public(a) && seen.insert(a) => Some(a),
+                _ => None,
+            })
+        })
+        .take(2)
 }
 
 // Opening a tab warms routing only. No swarm ID is advertised until Play.
@@ -212,11 +215,16 @@ pub async fn warm() {
         return;
     }
     if let Ok(socket) = UdpSocket::bind("0.0.0.0:0").await {
-        let roots = bootstrap().await;
+        // Slow DNS must not consume the two seconds reserved for DHT replies.
+        let mut roots = bootstrap();
+        let Some(first) = roots.next().await else {
+            return;
+        };
+        let nodes = stream::iter([first]).chain(roots);
         let (tx, _rx) = mpsc::channel(1);
         let _ = timeout(
             Duration::from_secs(2),
-            lookup(&socket, &id, &id, &roots, &tx, true),
+            lookup(&socket, &id, &id, nodes, &tx, true),
         )
         .await;
     }
@@ -229,17 +237,9 @@ pub async fn discover(id: Hash, hash: Hash, peers: Peers) {
     let mut roots = swarm_cache::addresses(None);
     // Keep room for bootstrap and closer nodes even when the network changed.
     roots.truncate(4);
-    if !roots.is_empty() {
-        if let Ok(fresh) = timeout(Duration::from_millis(150), bootstrap()).await {
-            roots.extend(fresh);
-        }
-    }
     loop {
-        if roots.is_empty() {
-            roots = bootstrap().await
-        }
-        let _ = lookup(&socket, &id, &hash, &roots, &peers, false).await;
-        roots.clear();
+        let nodes = stream::iter(roots.drain(..)).chain(bootstrap());
+        let _ = lookup(&socket, &id, &hash, nodes, &peers, false).await;
         tokio::time::sleep(Duration::from_secs(3)).await;
     }
 }
@@ -247,6 +247,35 @@ pub async fn discover(id: Hash, hash: Hash, peers: Peers) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn first_root_is_queried_while_other_dns_answers_are_pending() {
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let node = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let SocketAddr::V4(addr) = node.local_addr().unwrap() else {
+            unreachable!()
+        };
+        let roots = stream::iter([addr]).chain(stream::pending());
+        let (tx, _rx) = mpsc::channel(1);
+        let mut buf = [0; 256];
+        tokio::select! {
+            _ = lookup(&client, &[1; 20], &[2; 20], roots, &tx, false) => panic!("lookup stopped early"),
+            result = timeout(Duration::from_secs(2), node.recv_from(&mut buf)) => {
+                let (len, _) = result.unwrap().unwrap();
+                let query = header(&mut &buf[..len]).unwrap();
+                assert_eq!(query.field(b"q").unwrap().bytes(), Some(&b"get_peers"[..]));
+            }
+        }
+    }
+
+    #[test]
+    fn tracker_needs_at_least_one_usable_address() {
+        let (tx, mut rx) = mpsc::channel(1);
+        assert!(!offer(&tx, b"\x7f\0\0\x01\x1a\xe1"));
+        assert!(offer(&tx, b"\x08\x08\x08\x08\x1a\xe1"));
+        assert_eq!(rx.try_recv().unwrap(), "8.8.8.8:6881".parse().unwrap());
+    }
+
     #[test]
     fn only_matching_public_peers() {
         for addr in [

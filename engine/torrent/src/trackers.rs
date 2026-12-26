@@ -4,7 +4,7 @@ use crate::{
     discovery::{offer, public, Peers},
     Hash,
 };
-use std::{io, net::SocketAddr, time::Duration};
+use std::{future::Future, io, net::SocketAddr, time::Duration};
 use tokio::{
     net::{lookup_host, UdpSocket},
     time::timeout,
@@ -56,7 +56,7 @@ async fn announce(host: (&str, u16), id: Hash, hash: Hash, peers: &Peers) -> io:
     msg[96..].copy_from_slice(&socket.local_addr()?.port().to_be_bytes());
     let n = exchange(&socket, &mut msg, &mut reply).await?;
     if n >= 20 && (n - 20) % 6 == 0 {
-        offer(peers, &reply[20..n])
+        offer(peers, &reply[20..n]);
     }
     Ok(())
 }
@@ -69,6 +69,71 @@ fn compact(mut body: &[u8]) -> Option<&[u8]> {
         .field(b"peers")?
         .bytes()
         .filter(|v| !v.is_empty() && v.len() % 6 == 0)
+}
+
+async fn announce_with_backup(
+    primary: impl Future<Output = Option<()>>,
+    backup: impl Future<Output = Option<()>>,
+) -> Option<()> {
+    // A fast success needs just one announce. Once both are running, keep
+    // both lists: a public address does not guarantee a working connection.
+    tokio::pin!(primary);
+    match timeout(Duration::from_millis(350), &mut primary).await {
+        Ok(Some(())) => Some(()),
+        Ok(None) => backup.await,
+        Err(_) => {
+            let (first, second) = tokio::join!(primary, backup);
+            first.or(second)
+        }
+    }
+}
+
+#[tokio::test]
+async fn backup_adds_peers_before_the_slow_primary_finishes_and_both_lists_survive() {
+    let (peers, mut rx) = tokio::sync::mpsc::channel(2);
+    let (resume, ready) = tokio::sync::oneshot::channel();
+    let primary = async {
+        ready.await.ok()?;
+        offer(&peers, b"\x08\x08\x08\x08\x1a\xe1").then_some(())
+    };
+    let backup = async { offer(&peers, b"\x09\x09\x09\x09\x1a\xe1").then_some(()) };
+    let consume = async {
+        assert_eq!(rx.recv().await.unwrap(), "9.9.9.9:6881".parse().unwrap());
+        resume.send(()).unwrap();
+        assert_eq!(rx.recv().await.unwrap(), "8.8.8.8:6881".parse().unwrap());
+    };
+    timeout(Duration::from_secs(2), async {
+        let (result, ()) = tokio::join!(announce_with_backup(primary, backup), consume);
+        result.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn failed_backup_does_not_cancel_a_slow_primary() {
+    let (send, arrival) = tokio::sync::oneshot::channel();
+    let response = announce_with_backup(async { arrival.await.ok() }, async {
+        send.send(()).unwrap();
+        None
+    });
+    timeout(Duration::from_secs(2), response)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn fast_primary_skips_backup_but_errors_fall_through() {
+    announce_with_backup(async { Some(()) }, async { panic!("unexpected backup") })
+        .await
+        .unwrap();
+    announce_with_backup(async { None }, async { Some(()) })
+        .await
+        .unwrap();
+    assert!(announce_with_backup(async { None }, async { None })
+        .await
+        .is_none());
 }
 
 // Some networks pass TCP but drop all UDP, including DHT. Only use a fixed
@@ -86,26 +151,24 @@ pub async fn https(id: Hash, hash: Hash, peers: &Peers) -> Option<()> {
         .ok()?;
     let suffix=format!("/announce?info_hash={}&peer_id={}&port=6881&uploaded=0&downloaded=0&left=1&compact=1&numwant=50&event=started",
         percent_encode(&hash,NON_ALPHANUMERIC),percent_encode(&id,NON_ALPHANUMERIC));
-    for host in ["tracker.aburaya.live", "track3r.site"] {
-        let Ok(mut response) = client.get(format!("https://{host}{suffix}")).send().await else {
-            continue;
-        };
-        if !response.status().is_success() {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if bytes.len() + chunk.len() > 16384 {
-                return None;
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        if let Some(addrs) = compact(&bytes) {
-            offer(peers, addrs);
-            return Some(());
-        }
+    let announce =
+        |host: &str| https_announce(client.get(format!("https://{host}{suffix}")), peers);
+    announce_with_backup(announce("tracker.aburaya.live"), announce("track3r.site")).await
+}
+
+async fn https_announce(request: reqwest::RequestBuilder, peers: &Peers) -> Option<()> {
+    let mut response = request.send().await.ok()?;
+    if !response.status().is_success() {
+        return None;
     }
-    None
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 16384 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    offer(peers, compact(&bytes)?).then_some(())
 }
 
 #[test]

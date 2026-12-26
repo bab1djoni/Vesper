@@ -8,7 +8,7 @@ use sha1::{Digest, Sha1};
 use std::{
     collections::HashSet,
     io::{self, ErrorKind::InvalidData},
-    sync::Arc,
+    sync::{atomic::Ordering::Relaxed, Arc},
     time::Duration,
 };
 use tokio::{
@@ -16,105 +16,314 @@ use tokio::{
     net::TcpStream,
     sync::{mpsc, Semaphore},
     task::JoinSet,
-    time::{timeout, Instant},
+    time::{sleep, sleep_until, timeout, Instant},
 };
 
 const PIPELINE: usize = 24;
 const MAX_METADATA: usize = 8 << 20;
 const WAIT: Duration = Duration::from_secs(5);
 
-pub async fn run(shared: Arc<Shared>, hash: Hash, id: Hash, local_port: u16) {
-    let (send, mut receive) = mpsc::channel(160);
-    let (trackers, mut candidates) = mpsc::channel(160);
-    let local = local_port != 0;
-    let local_addr = Address::new(std::net::Ipv4Addr::LOCALHOST, local_port);
-    if local {
-        let _ = send.try_send(local_addr);
-    } else {
-        let known = crate::swarm_cache::addresses(Some(&hash));
-        for &peer in &known {
-            let _ = send.try_send(peer);
-        }
-        let fallback = trackers.clone();
-        let stats = shared.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(750)).await;
-            if stats.connected.load(std::sync::atomic::Ordering::Relaxed) == 0 {
-                crate::trackers::https(id, hash, &fallback).await;
-            }
-        });
-        let tracker_peers = trackers;
-        let state = shared.clone();
-        tokio::spawn(async move {
-            if !known.is_empty() {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                if state.received.load(std::sync::atomic::Ordering::Relaxed) > 0 {
-                    return;
-                }
-            }
-            crate::trackers::discover(id, hash, tracker_peers).await
-        });
-        tokio::spawn(discovery::discover(id, hash, send.clone()));
+async fn needs_tracker(state: &Shared, delay: Duration) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    sleep(delay).await;
+    // A handshake gives the peer time to deliver data, not a permanent veto.
+    if state.connected.load(Relaxed) > 0 && state.received.load(Relaxed) == 0 {
+        sleep_until(deadline).await;
     }
-    // Do not let a large tracker response occupy every TCP slot before
-    // DHT and PEX can offer peers. Keep cached, proven sources first.
-    let dialing = Arc::new(Semaphore::new(16));
-    let mut tasks = JoinSet::new();
-    let mut active = HashSet::new();
-    let mut tracker_active = 0usize;
-    let mut serial = 0u64;
-    loop {
-        let (addr, tracker) = tokio::select! {
-            Some(addr) = receive.recv(), if tasks.len() < 28 => (addr, false),
-            Some(addr) = candidates.recv(), if tracker_active < 6 && tasks.len() < 28 => (addr, true),
-            Some(result) = tasks.join_next(), if !tasks.is_empty() => {
-                let Ok((finished, from_tracker)) = result else { continue };
-                active.remove(&finished);
-                tracker_active -= usize::from(from_tracker);
-                continue;
-            }
-        };
-        let allowed = if local {
-            addr == local_addr
-        } else {
-            discovery::public(addr)
-        };
-        if !allowed || !active.insert(addr) {
-            continue;
-        }
-        tracker_active += usize::from(tracker);
-        serial += 1;
-        let number = serial;
-        let shared = shared.clone();
-        let peers = send.clone();
-        let dialing = dialing.clone();
-        tasks.spawn(async move {
-            let _ = connect(addr, hash, id, number, &shared, &peers, dialing).await;
-            if let Some(window) = shared.window.lock().unwrap().as_mut() {
-                window.release(number)
-            }
-            shared.wake();
-            (addr, tracker)
-        });
+    if state.connected.load(Relaxed) == 0 {
+        return true;
+    }
+    // Only video blocks increment received. A user choosing a file cannot
+    // have any yet and should not trigger another public announce.
+    state.received.load(Relaxed) == 0
+        && (state.metadata.get().is_none() || state.window.lock().unwrap().is_some())
+}
+
+#[cfg(test)]
+fn peer_state(connected: u64) -> Shared {
+    Shared {
+        attempts: Default::default(),
+        connected: connected.into(),
+        received: Default::default(),
+        sources: Default::default(),
+        metadata: Default::default(),
+        metadata_slots: Semaphore::new(2),
+        window: Default::default(),
+        changed: tokio::sync::watch::channel(()).0,
     }
 }
 
+#[tokio::test]
+async fn stale_cache_releases_trackers_early_and_active_transfer_skips_them() {
+    let state = peer_state(0);
+    let stale = needs_tracker(&state, Duration::from_millis(350));
+    assert!(timeout(Duration::from_secs(1), stale).await.unwrap());
+    state.connected.store(1, Relaxed);
+    state.received.store(1, Relaxed);
+    assert!(!needs_tracker(&state, Duration::from_millis(350)).await);
+}
+
+#[tokio::test]
+async fn handshake_without_metadata_or_blocks_needs_backup_unless_choosing_a_file() {
+    let waiting = peer_state(1);
+    let choosing = peer_state(1);
+    choosing.metadata.set(vec![1]).unwrap();
+    let playing = peer_state(1);
+    playing.metadata.set(vec![1]).unwrap();
+    *playing.window.lock().unwrap() =
+        Some(crate::Window::new(BLOCK as u64, BLOCK, &[0; 20]).unwrap());
+    let delay = Duration::from_millis(750);
+    let start = Instant::now();
+    let decisions = tokio::join!(
+        needs_tracker(&waiting, delay),
+        needs_tracker(&choosing, delay),
+        needs_tracker(&playing, delay),
+    );
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    assert_eq!(decisions, (true, false, true));
+}
+
+pub async fn run(shared: Arc<Shared>, hash: Hash, id: Hash, local_port: u16) {
+    let (send, receive) = mpsc::channel(160);
+    // Each transport can return two batches of 50 peers before the first dial finishes.
+    let (udp, udp_peers) = mpsc::channel(100);
+    let (https, https_peers) = mpsc::channel(100);
+    let local = local_port != 0;
+    let local_addr = Address::new(std::net::Ipv4Addr::LOCALHOST, local_port);
+    let known = if local {
+        vec![local_addr]
+    } else {
+        let known = crate::swarm_cache::addresses(Some(&hash));
+        let cold = known.is_empty();
+        let stats = shared.clone();
+        tokio::spawn(async move {
+            if needs_tracker(&stats, Duration::from_millis(750)).await {
+                crate::trackers::https(id, hash, &https).await;
+            }
+        });
+        let state = shared.clone();
+        tokio::spawn(async move {
+            if cold || needs_tracker(&state, Duration::from_millis(350)).await {
+                crate::trackers::discover(id, hash, udp).await
+            }
+        });
+        tokio::spawn(discovery::discover(id, hash, send.clone()));
+        known
+    };
+    let queues = Candidates {
+        known,
+        discovered: receive,
+        udp: udp_peers,
+        https: https_peers,
+    };
+    queues
+        .run(shared, hash, id, send, move |addr| {
+            if local {
+                addr == local_addr
+            } else {
+                discovery::public(addr)
+            }
+        })
+        .await;
+}
+
+struct Candidates {
+    known: Vec<Address>,
+    discovered: mpsc::Receiver<Address>,
+    udp: mpsc::Receiver<Address>,
+    https: mpsc::Receiver<Address>,
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Cache,
+    Discovery,
+    Udp,
+    Https,
+}
+
+const MAX_DIALS: usize = 16;
+const MAX_PEERS: usize = 28;
+const MAX_DIRECT: usize = 20;
+const PER_TRACKER_TRANSPORT: usize = 6;
+
+struct DialSlots {
+    all: Semaphore,
+    cached: Semaphore,
+}
+
+impl DialSlots {
+    fn new() -> Self {
+        Self {
+            all: Semaphore::new(MAX_DIALS),
+            cached: Semaphore::new(MAX_DIALS / 2),
+        }
+    }
+
+    async fn acquire(
+        &self,
+        source: Source,
+    ) -> (
+        tokio::sync::SemaphorePermit<'_>,
+        Option<tokio::sync::SemaphorePermit<'_>>,
+    ) {
+        // A waiting cached address must never hold a global slot.
+        let cached = if matches!(source, Source::Cache) {
+            Some(self.cached.acquire().await.unwrap())
+        } else {
+            None
+        };
+        (self.all.acquire().await.unwrap(), cached)
+    }
+}
+
+impl Candidates {
+    async fn run(
+        mut self,
+        shared: Arc<Shared>,
+        hash: Hash,
+        id: Hash,
+        send: Peers,
+        allowed: impl Fn(Address) -> bool,
+    ) {
+        use Source::*;
+        let dialing = Arc::new(DialSlots::new());
+        let mut known = self.known.into_iter();
+        let mut tasks = JoinSet::new();
+        let mut active = HashSet::new();
+        let mut count = [0usize; 4];
+        let mut serial = 0u64;
+        loop {
+            // Bound each backlog separately. UDP and HTTPS must not sit behind
+            // each other's tracker response or a burst of DHT/PEX candidates.
+            let room = tasks.len() < MAX_PEERS;
+            let direct = count[Cache as usize] + count[Discovery as usize];
+            let (addr, source) = tokio::select! {
+                _ = std::future::ready(()), if room && direct < MAX_DIRECT && count[Cache as usize] < MAX_DIALS && known.len() > 0 =>
+                    (known.next().unwrap(), Cache),
+                Some(addr) = self.discovered.recv(), if room && direct < MAX_DIRECT => (addr, Discovery),
+                Some(addr) = self.udp.recv(), if room && count[Udp as usize] < PER_TRACKER_TRANSPORT => (addr, Udp),
+                Some(addr) = self.https.recv(), if room && count[Https as usize] < PER_TRACKER_TRANSPORT => (addr, Https),
+                Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                    let Ok((finished, source)) = result else { continue };
+                    active.remove(&finished);
+                    count[source as usize] -= 1;
+                    continue;
+                }
+                else => return,
+            };
+            if !allowed(addr) || !active.insert(addr) {
+                continue;
+            }
+            count[source as usize] += 1;
+            serial += 1;
+            let number = serial;
+            let shared = shared.clone();
+            let peers = send.clone();
+            let dialing = dialing.clone();
+            tasks.spawn(async move {
+                let permits = dialing.acquire(source).await;
+                shared.attempts.fetch_add(1, Relaxed);
+                let socket = timeout(Duration::from_millis(1800), TcpStream::connect(addr)).await;
+                drop(permits);
+                if let Ok(Ok(stream)) = socket {
+                    let _ = connect(stream, addr, hash, id, number, &shared, &peers).await;
+                }
+                if let Some(window) = shared.window.lock().unwrap().as_mut() {
+                    window.release(number)
+                }
+                shared.wake();
+                (addr, source)
+            });
+        }
+    }
+}
+
+#[tokio::test]
+async fn stalled_cached_dials_leave_slots_for_new_peers() {
+    use futures_util::FutureExt;
+    let slots = DialSlots::new();
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        held.push(slots.acquire(Source::Cache).now_or_never().unwrap());
+    }
+    let next = slots.acquire(Source::Cache);
+    tokio::pin!(next);
+    assert!((&mut next).now_or_never().is_none());
+    for source in [Source::Discovery, Source::Udp, Source::Https]
+        .into_iter()
+        .cycle()
+        .take(8)
+    {
+        held.push(slots.acquire(source).now_or_never().unwrap());
+    }
+    assert!(slots.acquire(Source::Discovery).now_or_never().is_none());
+    drop(held.remove(0));
+    assert!(next.now_or_never().is_some());
+}
+
+#[tokio::test]
+async fn pending_handshakes_allow_other_sources_to_connect_in_parallel() {
+    use tokio::net::TcpListener;
+    let mut listeners = Vec::new();
+    let mut addresses = Vec::new();
+    for _ in 0..36 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let std::net::SocketAddr::V4(addr) = listener.local_addr().unwrap() else {
+            unreachable!()
+        };
+        listeners.push(listener);
+        addresses.push(addr);
+    }
+    let (send, discovered) = mpsc::channel(16);
+    let (from_udp, udp) = mpsc::channel(16);
+    let (from_https, https) = mpsc::channel(16);
+    let queues = Candidates {
+        known: addresses[..24].to_vec(),
+        discovered,
+        udp,
+        https,
+    };
+    let shared = Arc::new(peer_state(0));
+    let task = tokio::spawn(
+        queues.run(shared.clone(), [1; 20], [2; 20], send.clone(), |a| {
+            a.ip().is_loopback()
+        }),
+    );
+    let mut open = Vec::new();
+    // Keep every connection waiting for a handshake. Only the scheduler can
+    // make space for the next source, no peer has finished or timed out.
+    timeout(Duration::from_secs(3), async {
+        for index in (0..16).chain(24..36) {
+            match index {
+                24..=27 => send.try_send(addresses[index]).unwrap(),
+                28..=33 => from_udp.try_send(addresses[index]).unwrap(),
+                34..=35 => from_https.try_send(addresses[index]).unwrap(),
+                _ => {}
+            }
+            let (mut socket, _) = listeners[index].accept().await.unwrap();
+            let mut handshake = [0; 68];
+            socket.read_exact(&mut handshake).await.unwrap();
+            assert_eq!(&handshake[28..48], &[1; 20]);
+            open.push(socket);
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(open.len(), MAX_PEERS);
+    assert_eq!(shared.attempts.load(Relaxed), MAX_PEERS as u64);
+    task.abort();
+}
+
 async fn connect(
+    mut stream: TcpStream,
     addr: Address,
     hash: Hash,
     id: Hash,
     number: u64,
     shared: &Shared,
     peers: &Peers,
-    dialing: Arc<Semaphore>,
 ) -> io::Result<()> {
-    let permit = dialing.acquire().await.unwrap();
-    shared
-        .attempts
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Allow one TCP retransmission, then let the next candidate try.
-    let mut stream = timeout(Duration::from_millis(1800), TcpStream::connect(addr)).await??;
-    drop(permit);
     stream.set_nodelay(true)?;
     let mut handshake = [0; 68];
     handshake[..20].copy_from_slice(b"\x13BitTorrent protocol");

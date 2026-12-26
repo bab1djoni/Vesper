@@ -55,7 +55,9 @@ async fn detail(s: &Session, row: &Value) -> Result<Value, ()> {
     film["id"] = json!(format!("zona{path}"));
     film["year"] = row["year"].clone();
     film["series"] = row["series"].clone();
-    if !s.catalog_image(text(&film["backdrop"])).await {
+    // The client decodes the background and can retry mirrors. A separate
+    // HEAD for every card delays the listing and can reject a working GET.
+    if !vesper_torrent::image_url::gallery(text(&film["backdrop"])) {
         film["backdrop"] = json!("")
     }
     Ok(card(film))
@@ -110,10 +112,47 @@ pub async fn listing(
         Some((title, year)) => (endpoints::zona(false, title, "", 1), year),
         None => (section_url(s, series, page, f).await, 0),
     };
-    let Ok(html) = s.get(&url, Listing).await else {
-        return mobile::listing(s, series, page, query, deadline).await;
+    enum Source {
+        Web(Value),
+        Mobile(Page),
+    }
+    let web = async {
+        let html = s.get(&url, Listing).await?;
+        let rows = dispatch(&json!({"op":"zona.list","html":&*html,"page":page,"year":year}))?;
+        if page == 1
+            && query.is_none()
+            && !url.contains("/filter/")
+            && array(&rows["cards"]).is_empty()
+        {
+            return Err(());
+        }
+        Ok(Source::Web(rows))
     };
-    let rows = dispatch(&json!({"op":"zona.list","html":&*html,"page":page,"year":year}))?;
+    let backup = async {
+        mobile::listing(s, series, page, query, deadline)
+            .await
+            .map(Source::Mobile)
+    };
+    // The mobile API uses different filters and pagination. Only race it
+    // on the first unfiltered page or a title search.
+    let source = if page == 1 && !url.contains("/filter/") {
+        mobile::first_listing(
+            web,
+            backup,
+            |s| matches!(s, Source::Mobile(p) if !p.items.is_empty()),
+            mobile::BACKUP_DELAY,
+        )
+        .await?
+    } else {
+        match web.await {
+            Ok(rows) => rows,
+            Err(()) => backup.await?,
+        }
+    };
+    let rows = match source {
+        Source::Mobile(page) => return Ok(page),
+        Source::Web(rows) => rows,
+    };
     let jobs = array(&rows["cards"]).iter().map(|row| async move {
         let item = detail(s, row).await?;
         ready(&item)?;

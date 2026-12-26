@@ -60,6 +60,40 @@ pub fn resolve(url: &str) -> Option<String> {
         .then(|| url.to_owned())
 }
 
+// Keep the original URL as the cache key. Only the transport may change hosts.
+pub fn sources(url: &str) -> Vec<String> {
+    let Some(target) = resolve(url) else {
+        return vec![];
+    };
+    let mut urls = vec![target];
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|s| s.split_once('/')) else {
+        return urls;
+    };
+    if !host.ends_with(".zonapic.com") && !host.ends_with(".imgzona.video") {
+        return urls;
+    }
+    let mut add = |mirror: &str| {
+        if mirror != host {
+            let candidate = format!("https://{mirror}/{path}");
+            if resolve(&candidate).is_some() {
+                urls.push(candidate);
+            }
+        }
+    };
+    for mirror in [
+        "img1.zonapic.com",
+        "img2.zonapic.com",
+        "img3.zonapic.com",
+        "img4.zonapic.com",
+    ] {
+        add(mirror);
+    }
+    if !path.starts_with("images/") {
+        add("img-vibio.imgzona.video");
+    }
+    urls
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

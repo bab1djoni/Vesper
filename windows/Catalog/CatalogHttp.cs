@@ -63,7 +63,7 @@ internal static class CatalogHttp
             MaxConnectionsPerServer = 16
         };
         HttpClient client = new(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.6 Windows");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.7 Windows");
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "*/*");
         return client;
     }

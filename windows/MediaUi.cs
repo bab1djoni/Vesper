@@ -15,10 +15,9 @@ using System.Windows.Threading;
 
 namespace Vesper;
 
-/// <summary>Загрузка и кэширование постеров и кадров. Поддерживаются только HTTP/HTTPS.</summary>
+/// <summary>Загрузка и кэширование постеров и кадров. Поддерживаются только разрешённые HTTPS-адреса.</summary>
 internal static class PosterImageLoader
 {
-    private static readonly long MaxImageBytes = PlaybackCore.Call(new { op = "poster.policy" }).GetProperty("maxBytes").GetInt64();
     private static readonly HttpClient Http = CreateHttpClient();
     private static readonly SemaphoreSlim Gate = new(4, 4);
     private static readonly SharedRequests<BitmapImage?> Small = new("poster.small", image => image != null);
@@ -37,17 +36,17 @@ internal static class PosterImageLoader
         };
         var client = new HttpClient(handler)
         {
-            Timeout = TimeSpan.FromSeconds(25),
+            Timeout = Timeout.InfiniteTimeSpan,
         };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Vesper", "2.5.6"));
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("image/*"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Vesper", "2.5.7"));
+        client.DefaultRequestHeaders.Accept.ParseAdd("image/jpeg, image/png, image/*;q=0.8");
         client.DefaultRequestHeaders.Accept.ParseAdd("*/*;q=0.5");
         return client;
     }
 
     public static async Task<BitmapImage?> LoadAsync(string url, int decodeWidth, CancellationToken ct)
     {
-        if (!TryGetHttpUri(url, out var uri))
+        if (!TryGetHttpUri(url, out _))
             return null;
 
         ct.ThrowIfCancellationRequested();
@@ -55,10 +54,10 @@ internal static class PosterImageLoader
         var key = url + "\n" + decodeWidth;
         var requests = decodeWidth > 600 ? Large : Small;
         return await requests.ResolveAsync(key, ct, token =>
-            Task.Run(() => FetchAsync(uri, url, decodeWidth, token), token)).ConfigureAwait(false);
+            Task.Run(() => FetchAsync(url, decodeWidth, token), token)).ConfigureAwait(false);
     }
 
-    private static async Task<BitmapImage?> FetchAsync(Uri uri, string url, int width, CancellationToken ct)
+    private static async Task<BitmapImage?> FetchAsync(string url, int width, CancellationToken ct)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url))).ToLowerInvariant();
         var request = new { op = "poster.lookup", directory = System.IO.Path.GetFullPath(StateStore.CacheDirectory), hash };
@@ -77,14 +76,18 @@ internal static class PosterImageLoader
             }
         }
 
-        byte[] downloaded;
+        (byte[] Bytes, BitmapImage Image)? result;
         await Gate.WaitAsync(ct).ConfigureAwait(false);
-        try { downloaded = await DownloadAsync(uri, ct).ConfigureAwait(false); }
+        try
+        {
+            result = await ArtworkDownload.LoadAsync(Http, url,
+                (bytes, token) => TryDecodeAsync(bytes, width, token), ct).ConfigureAwait(false);
+        }
         finally { Gate.Release(); }
 
-        var image = await TryDecodeAsync(downloaded, width, ct).ConfigureAwait(false);
-        if (image != null) PlaybackCore.StorePoster(request, downloaded);
-        return image;
+        if (result is not { } found) return null;
+        PlaybackCore.StorePoster(request, found.Bytes);
+        return found.Image;
     }
 
     public static bool TryGetHttpUri(string? value, out Uri uri)
@@ -94,35 +97,6 @@ internal static class PosterImageLoader
             return false;
         uri = parsed;
         return true;
-    }
-
-    private static async Task<byte[]> DownloadAsync(Uri uri, CancellationToken ct)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-
-        if (response.Content.Headers.ContentLength is long length && length > MaxImageBytes)
-            throw new InvalidDataException("Изображение слишком большое.");
-
-        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[64 * 1024];
-        long total = 0;
-        while (true)
-        {
-            var read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
-            if (read <= 0)
-                break;
-            total += read;
-            if (total > MaxImageBytes)
-                throw new InvalidDataException("Изображение слишком большое.");
-            buffer.Write(chunk, 0, read);
-        }
-
-        if (buffer.Length == 0)
-            throw new InvalidDataException("Пустой ответ сервера.");
-        return buffer.ToArray();
     }
 
     private static async Task<BitmapImage?> TryDecodeAsync(byte[] bytes, int decodeWidth, CancellationToken ct)
@@ -262,6 +236,9 @@ public sealed class VesperPoster : Grid
         };
     }
 
+    internal event Action<BitmapSource?>? ImageResolved;
+    internal BitmapSource? Bitmap => _image.Source as BitmapSource;
+
     public string SourceUrl
     {
         get => (string)GetValue(SourceUrlProperty);
@@ -393,24 +370,24 @@ public sealed class VesperPoster : Grid
 
     private async Task LoadAsync(string url, int width, int generation, CancellationToken ct)
     {
+        BitmapImage? bitmap;
         try
         {
-            var bitmap = await PosterImageLoader.LoadAsync(url, width, ct);
-            if (ct.IsCancellationRequested || generation != _generation || bitmap is null)
-                return;
-
+            bitmap = await PosterImageLoader.LoadAsync(url, width, ct);
+        }
+        catch
+        {
+            bitmap = null;
+        }
+        if (ct.IsCancellationRequested || generation != _generation)
+            return;
+        if (bitmap != null)
+        {
             _image.Source = bitmap;
             _image.Visibility = Visibility.Visible;
             Motion.RevealPoster(_image);
         }
-        catch (OperationCanceledException)
-        {
-            // Картинка больше не нужна.
-        }
-        catch
-        {
-            // Остаётся заполнитель с названием.
-        }
+        ImageResolved?.Invoke(bitmap);
     }
 }
 

@@ -46,16 +46,21 @@ struct ActionStyle: ButtonStyle {
 
 enum Pictures {
     private static let requests = RequestPool<CGImage?>()
-    static let session:URLSession = {
+    private static let artworkCache: URLCache = {
         let path=AppPaths.current.cache.appendingPathComponent("artwork")
+        return URLCache(memoryCapacity:2<<20,diskCapacity:32<<20,directory:path)
+    }()
+    private static func session(timeout: TimeInterval) -> URLSession {
         let config=URLSessionConfiguration.ephemeral
-        config.urlCache=URLCache(memoryCapacity:2<<20,diskCapacity:32<<20,directory:path)
+        config.urlCache=artworkCache
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpShouldSetCookies=false
         config.httpMaximumConnectionsPerHost=4
-        config.timeoutIntervalForResource=18
+        config.timeoutIntervalForResource=timeout
         return URLSession(configuration:config)
-    }()
+    }
+    private static let standard = session(timeout:18)
+    private static let mirrored = session(timeout:2.2)
     static let cache: NSCache<NSString, CGImage> = {
         let c = NSCache<NSString, CGImage>()
         c.totalCostLimit = 36 << 20
@@ -66,7 +71,11 @@ enum Pictures {
         if let hit=cache.object(forKey:key as NSString) {return hit}
         return try? await requests.load(key) {
             if let hit=cache.object(forKey:key as NSString) {return hit}
-            return try await decode(url,limit:limit,key:key)
+            guard let image = try await load(url, limit:limit, cache:artworkCache, download:{ target, mirrors in
+                try await (mirrors ? mirrored : standard).data(from:target)
+            }) else { return nil }
+            cache.setObject(image, forKey:key as NSString, cost:image.bytesPerRow * image.height)
+            return image
         }
     }
     static func prefetch(_ urls:[URL]) async {
@@ -78,16 +87,45 @@ enum Pictures {
             }
         }
     }
-    fileprivate static func decode(_ url:URL,limit:Int,key:String) async throws -> CGImage? {
-        guard let target = Catalog.artworkURL(url) else { return nil }
-        let data: Data, response: URLResponse
-        if target != url, let cached = session.configuration.urlCache?.cachedResponse(for: URLRequest(url:url)),
-           (cached.response as? HTTPURLResponse)?.statusCode == 200 {
-            (data, response) = (cached.data, cached.response)
-        } else {
-            (data, response) = try await session.data(from:target)
-        }
+    static func load(_ url: URL, limit: Int, cache: URLCache,
+                     download: (URL, Bool) async throws -> (Data, URLResponse)) async throws -> CGImage? {
         try Task.checkCancellation()
+        guard Catalog.artworkURL(url) != nil else { return nil }
+        let original = URLRequest(url:url)
+        if let hit = cache.cachedResponse(for:original) {
+            if let image = decode(hit.data, hit.response, limit:limit) { return image }
+            cache.removeCachedResponse(for:original)
+        }
+        let addresses = PlaybackCore.call("poster.sources", ["url":url.absoluteString])["urls"] as? [String] ?? []
+        let sources = addresses.compactMap(URL.init(string:))
+        let mirrors = sources.count > 1
+        // URLCache keys responses by their actual origin. Search every cached
+        // mirror before opening a connection, even if the preferred host changed.
+        for target in sources where target != url {
+            try Task.checkCancellation()
+            let request = URLRequest(url:target)
+            if let hit = cache.cachedResponse(for:request) {
+                if let image = decode(hit.data, hit.response, limit:limit) { return image }
+                cache.removeCachedResponse(for:request)
+            }
+        }
+        for target in sources {
+            try Task.checkCancellation()
+            let start = DispatchTime.now().uptimeNanoseconds
+            let result = try? await download(target, mirrors)
+            let elapsed = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            try Task.checkCancellation()
+            let image = result.flatMap { decode($0.0, $0.1, limit:limit) }
+            if mirrors {
+                _ = PlaybackCore.call("poster.report", ["url":target.absoluteString, "elapsedMs":elapsed, "ok":image != nil])
+            }
+            if let image { return image }
+            if result != nil { cache.removeCachedResponse(for:URLRequest(url:target)) }
+        }
+        return nil
+    }
+
+    private static func decode(_ data: Data, _ response: URLResponse, limit: Int) -> CGImage? {
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 10<<20,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -96,7 +134,6 @@ enum Pictures {
                 kCGImageSourceThumbnailMaxPixelSize: limit,
                 kCGImageSourceCreateThumbnailWithTransform: true
               ] as CFDictionary) else { return nil }
-        cache.setObject(image, forKey:key as NSString, cost:image.bytesPerRow * image.height)
         return image
     }
 }

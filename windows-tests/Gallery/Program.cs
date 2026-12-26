@@ -146,6 +146,11 @@ internal static class Program
                 Assert(filtered.Count == 7 && !filtered.Contains(expected[1]) && filtered.SequenceEqual(expected.Where((_, i) => i != 1)),
                     "broken frame was not removed: " + string.Join(",", filtered));
                 Assert(networkCalls == 1, "raw response was fetched again: " + networkCalls);
+
+                CatalogHttp.ImageCheckOverride = (url, _) => Task.FromResult(
+                    !url.Contains("img-vibio.imgzona.video", StringComparison.Ordinal));
+                var mirrored = await GalleryService.LoadAsync(film, CancellationToken.None);
+                Assert(mirrored.SequenceEqual(expected), "a missing primary host hid mirrored frames");
             });
         });
 

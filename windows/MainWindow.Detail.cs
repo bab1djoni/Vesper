@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
@@ -32,8 +31,6 @@ public partial class MainWindow
     private string? _detailGalleryWideFrameUrl;
     private bool _detailPreviewBackdropDecided = true;
     private bool _detailPreviewBackdropWide;
-    private Image? _detailBackdropProbeImage;
-    private DependencyPropertyDescriptor? _detailBackdropProbeDescriptor;
 
     private void ApplyDetailLayout()
     {
@@ -409,53 +406,22 @@ public partial class MainWindow
         DetailBackdropAmbient.Visibility = validBackdropUrl ? Visibility.Visible : Visibility.Collapsed;
 
         if (!_detailPreviewBackdropDecided)
-            HookDetailBackdropProbe();
+        {
+            DetailBackdrop.ImageResolved += InspectDetailBackdropBitmap;
+            if (DetailBackdrop.Bitmap is { } existing)
+                InspectDetailBackdropBitmap(existing);
+        }
     }
 
-    private void HookDetailBackdropProbe()
-    {
-        UnhookDetailBackdropProbe();
-        var image = FindVisualChild<Image>(DetailBackdrop);
-        if (image is null)
-            return;
-        var descriptor = DependencyPropertyDescriptor.FromProperty(Image.SourceProperty, typeof(Image));
-        if (descriptor is null)
-            return;
-        _detailBackdropProbeImage = image;
-        _detailBackdropProbeDescriptor = descriptor;
-        descriptor.AddValueChanged(image, DetailBackdropProbe_SourceChanged);
-        if (image.Source is BitmapSource existing)
-            InspectDetailBackdropBitmap(existing);
-    }
-
-    private void UnhookDetailBackdropProbe()
-    {
-        if (_detailBackdropProbeDescriptor is not null && _detailBackdropProbeImage is not null)
-            _detailBackdropProbeDescriptor.RemoveValueChanged(_detailBackdropProbeImage, DetailBackdropProbe_SourceChanged);
-        _detailBackdropProbeDescriptor = null;
-        _detailBackdropProbeImage = null;
-    }
-
-    private void DetailBackdropProbe_SourceChanged(object? sender, EventArgs e)
-    {
-        if (sender is Image { Source: BitmapSource bitmap })
-            InspectDetailBackdropBitmap(bitmap);
-    }
-
-    private void InspectDetailBackdropBitmap(BitmapSource bitmap)
+    private void InspectDetailBackdropBitmap(BitmapSource? bitmap)
     {
         if (_detailPreviewBackdropDecided || _detailClosing || _isClosing || _detailFilm is null)
             return;
         if (!string.Equals(DetailBackdrop.SourceUrl, _detailPreviewBackdropUrl, StringComparison.Ordinal))
             return;
-        var width = bitmap.PixelWidth;
-        var height = bitmap.PixelHeight;
-        if (width <= 0 || height <= 0)
-            return;
-
-        UnhookDetailBackdropProbe();
+        DetailBackdrop.ImageResolved -= InspectDetailBackdropBitmap;
         _detailPreviewBackdropDecided = true;
-        _detailPreviewBackdropWide = IsDetailWideBitmap(width, height);
+        _detailPreviewBackdropWide = bitmap != null && IsDetailWideBitmap(bitmap.PixelWidth, bitmap.PixelHeight);
         if (_detailPreviewBackdropWide)
             return;
 
@@ -463,6 +429,8 @@ public partial class MainWindow
         DetailBackdropAmbient.Visibility = Visibility.Collapsed;
         if (_detailGalleryWideFrameUrl is { Length: > 0 } fallbackUrl)
             ApplyDetailGalleryWideFrame(_detailFilm, _detailPreviewGeneration, fallbackUrl);
+        else if (bitmap == null)
+            DetailBackdrop.SourceUrl = UiText.Poster(_detailFilm);
     }
 
     private static bool IsDetailWideBitmap(double width, double height) =>
@@ -511,7 +479,7 @@ public partial class MainWindow
     private void ResetDetailWideArtProbe()
     {
         _detailPreviewGeneration++;
-        UnhookDetailBackdropProbe();
+        DetailBackdrop.ImageResolved -= InspectDetailBackdropBitmap;
         _detailPreviewBackdropUrl = string.Empty;
         _detailGalleryWideFrameUrl = null;
         _detailPreviewBackdropDecided = true;

@@ -1151,6 +1151,58 @@ await Check("search combines providers, removes duplicates and honors the query 
     }
 });
 
+const string artworkUrl = "https://img1.zonapic.com/images/film_240/5512/5512084.jpg";
+static Task<string?> DecodeArtwork(byte[] bytes, CancellationToken ct) =>
+    Task.FromResult(bytes is [1, 2, 3] ? "decoded" : null);
+
+await Check("artwork retries a stalled body, a bad image and an HTTP error, then remembers the working host", async () =>
+{
+    var handler = new ArtworkDownloads(attempt => attempt switch
+    {
+        1 => new() { Content = new StreamContent(new StalledImageStream()) },
+        2 => new() { Content = new ByteArrayContent([9]) },
+        3 => new(System.Net.HttpStatusCode.NotFound),
+        _ => new() { Content = new ByteArrayContent([1, 2, 3]) },
+    });
+    using var client = new HttpClient(handler);
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+    var result = await ArtworkDownload.LoadAsync(client, artworkUrl, DecodeArtwork, deadline.Token);
+    Assert(result is { Image: "decoded", Bytes: [1, 2, 3] }, "bad image returned for the poster cache");
+    Assert(handler.Requests.Select(uri => uri.Host).Distinct().Count() == 4, "did not switch hosts");
+    Assert(handler.Requests.All(uri => uri.AbsolutePath == new Uri(artworkUrl).AbsolutePath), "different image requested");
+
+    await ArtworkDownload.LoadAsync(client, artworkUrl, DecodeArtwork, deadline.Token);
+    Assert(handler.Requests.Count == 5 && handler.Requests[4] == handler.Requests[3], "working mirror not preferred");
+});
+
+await Check("artwork stops on caller cancellation without trying a mirror", async () =>
+{
+    var handler = new ArtworkDownloads(_ => new() { Content = new StreamContent(new StalledImageStream()) });
+    using var client = new HttpClient(handler);
+    using var cancellation = new CancellationTokenSource();
+    var pending = ArtworkDownload.LoadAsync(client, artworkUrl, DecodeArtwork, cancellation.Token);
+    cancellation.Cancel();
+    try
+    {
+        await pending;
+        throw new Exception("caller cancellation was swallowed");
+    }
+    catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    Assert(handler.Requests.Count == 1, "caller cancellation triggered another request");
+});
+
+await Check("artwork skips forbidden URLs and isolates a single-source failure", async () =>
+{
+    var handler = new ArtworkDownloads(_ => throw new TaskCanceledException("request timed out"));
+    using var client = new HttpClient(handler);
+    var blocked = await ArtworkDownload.LoadAsync(client, "https://example.org/bad.jpg", DecodeArtwork, default);
+    Assert(blocked == null && handler.Requests.Count == 0, "unknown host requested");
+    var failed = await ArtworkDownload.LoadAsync(client, "https://aniliberty.top/storage/releases/posters/7/test.jpg",
+        DecodeArtwork, default);
+    Assert(failed == null && handler.Requests.Count == 1 && handler.Requests[0].Host == "api.anilibria.app",
+        "single-source timeout was not isolated");
+});
+
 await Check("artwork probe checks a ranged GET when HEAD is inconclusive", async () =>
 {
     foreach (int status in new[] { 200, 400, 403, 405 })
@@ -2047,5 +2099,25 @@ sealed class ArtworkHandler(int headStatus, int getStatus, int size = 4096, int 
         response.Content.Headers.ContentLength = !get ? headLength : status == 206 ? 1 : size;
         if (status == 206) response.Content.Headers.ContentRange = new(0, 0, size);
         return Task.FromResult(response);
+    }
+}
+
+sealed class ArtworkDownloads(Func<int, HttpResponseMessage> respond) : HttpMessageHandler
+{
+    internal List<Uri> Requests { get; } = [];
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Requests.Add(request.RequestUri!);
+        return Task.FromResult(respond(Requests.Count));
+    }
+}
+
+sealed class StalledImageStream : MemoryStream
+{
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        return 0;
     }
 }

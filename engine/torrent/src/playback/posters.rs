@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+mod mirrors;
+
 const TV_MAX: u64 = 2 << 20;
 const WINDOWS_MAX: u64 = 14 << 20;
 fn hash(s: &str) -> bool {
@@ -63,6 +65,15 @@ impl Cover {
 
 pub(super) fn handle(input: &Value) -> Option<Value> {
     match input["op"].as_str()? {
+        "poster.sources" => Some(json!({"urls":mirrors::ordered(input["url"].as_str()?)})),
+        "poster.report" => {
+            mirrors::report(
+                input["url"].as_str()?,
+                input["ok"].as_bool()?,
+                input["elapsedMs"].as_u64()?,
+            );
+            Some(json!({}))
+        }
         "poster.resolve" => Some(json!({"url":resolve(input["url"].as_str()?)})),
         "poster.public" => {
             let url = input["url"].as_str()?;
@@ -211,6 +222,43 @@ pub unsafe extern "C" fn vesper_store_poster(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_sources_only_rebase_verified_zona_paths() {
+        let sources =
+            |url: &str| handle(&json!({"op":"poster.sources","url":url})).unwrap()["urls"].clone();
+        for (path, count) in [
+            ("images/film_240/5512/5512084.jpg", 4),
+            ("images/backdrop_1280/83/83927.jpg", 4),
+            ("3096/3096150/bigthumb0.jpg", 5),
+            ("2790/2790709/frame00001.jpg", 5),
+        ] {
+            let url = format!("https://img2.zonapic.com/{path}");
+            let rows = sources(&url);
+            let urls = rows.as_array().unwrap();
+            assert_eq!(urls.len(), count);
+            assert!(urls.contains(&json!(url)));
+            for entry in urls {
+                let target = entry.as_str().unwrap();
+                assert!(target.ends_with(path));
+                assert_eq!(resolve(target).as_deref(), Some(target));
+            }
+        }
+        assert_eq!(
+            sources("https://img1.zonapic.com/images/film_240/1/1.jpg?key=x"),
+            json!([])
+        );
+        assert_eq!(
+            sources("https://img1.zonapic.com.evil/1/1/frame1.jpg"),
+            json!([])
+        );
+        let other = "https://pic.rtbcdn.ru/1/1/frame1.jpg";
+        assert_eq!(sources(other), json!([other]));
+        assert_eq!(
+            sources("https://aniliberty.top/storage/releases/posters/7/test.jpg"),
+            json!(["https://api.anilibria.app/storage/releases/posters/7/test.jpg"])
+        );
+    }
     #[test]
     fn liberty_posters_accept_current_and_saved_addresses_only() {
         for host in ["api.anilibria.app", "aniliberty.top"] {
