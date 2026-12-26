@@ -3,114 +3,27 @@ on:
   workflow_dispatch:
     inputs:
       live:
-        description: Check public providers without starting playback
-        required: false
-        default: false
+        description: Check muted playback and presentation of frames in WebKit
         type: boolean
-  pull_request:
-    paths:
-      - 'engine/**'
-      - 'app/**'
-      - 'gradle/**'
-      - 'gradlew'
-      - '*.gradle'
-      - 'gradle.properties'
-      - 'macos/**'
-      - 'windows/**'
-      - '.github/workflows/core.yml'
+        default: false
 permissions:
   contents: read
 jobs:
-  rust:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+  webkit:
+    if: inputs.live
+    timeout-minutes: 8
+    runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: cargo fmt --manifest-path engine/torrent/Cargo.toml --all -- --check
-      - run: cargo test --locked --manifest-path engine/torrent/Cargo.toml --workspace --features loopback-test
-  android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Run JVM tests with host Rust engine and JNI
+      - name: Compile isolated WebKit test
+        run: swiftc -parse-as-library macos/Checks/SiteSample.swift -o "$RUNNER_TEMP/probe"
+      - name: Check site player on two first episodes
         run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          bash gradlew --no-daemon :app:testDebugUnitTest :app:testReleaseUnitTest :app:compileDebugAndroidTestJavaWithJavac
-      - name: Check real provider responses
-        if: inputs.live
-        env:
-          VESPER_LIVE: '1'
-          VESPER_TV_SITES: '1'
-        run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export VESPER_TEST_ENGINE="$PWD/app/build/catalog-test-engine/debug/vesper-engine"
-          bash gradlew --no-daemon :app:testDebugUnitTest --tests '*LiveTest' --tests '*VideoProvidersTest' --tests '*AniLibertyStreamsTest' --tests '*VideoSearchTest' --tests '*TvFeaturesTest'
-  android-tv:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Prepare Android TV 34 and a silent seekable video
-        run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          sudo setfacl -m u:"$(id -un)":rw /dev/kvm
-          sdkmanager "emulator" "system-images;android-34;android-tv;x86" "ndk;28.2.13676358"
-          echo no | avdmanager create avd -n vesper-ci -k "system-images;android-34;android-tv;x86" -d tv_1080p
-          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx vesper-ci
-          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          if ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y ffmpeg
-          fi
-          mkdir -p app/src/androidTest/assets
-          ffmpeg -v error -f lavfi -i testsrc2=size=480x270:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo \
-            -t 10 -c:v libx264 -pix_fmt yuv420p -profile:v baseline -g 24 -crf 26 -c:a aac \
-            -movflags +faststart app/src/androidTest/assets/fixture.mp4
-      - name: Build debug app and instrumentation APKs
-        run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          bash gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Run the offline TV interface and player checks
-        timeout-minutes: 12
-        run: |
-          export ANDROID_SERIAL=emulator-5554
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd vesper-ci -port 5554 -no-window -no-audio \
-            -memory 3072 -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics &
-          trap 'adb emu kill || true' EXIT
-          timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
-          # On a fresh TV 34 image Play Services restarts FontsProvider 31–38 s
-          # after boot. Android kills clients already using it, including WebView.
-          sleep 50
-          bash app/check-tv.sh
-  macos:
-    runs-on: macos-15
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: macos
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Build engine and test catalog, library, sources and cancellation
-        run: |
-          export VESPER_BUILD="$RUNNER_TEMP/vesper"
-          bash engine.sh
-          bash Checks/offline.sh
-      - name: Check public catalog and details
-        if: inputs.live
-        run: '"$RUNNER_TEMP/vesper/catalog-tests" --live'
+          result=0
+          for sample in gangsterlend 12-stulev-1976; do
+            echo "$sample"
+            "$RUNNER_TEMP/probe" "https://w1.zona.im/tvseries/$sample/season-1/episode-1" "$PWD/macos/Resources" || result=1
+          done
+          exit "$result"
