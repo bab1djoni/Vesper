@@ -41,6 +41,7 @@ internal sealed class OfflineOptionsFixture
     public int Episode { get; }
     public bool IncludeEpisodeLink { get; }
     public bool DeferPreload { get; set; }
+    public bool RequireStartButton { get; set; }
     public IReadOnlyList<OfflineExpectedOption> ExpectedOptions { get; }
 
     public int MainPageRequests { get { lock (_gate) return _mainPageRequests; } }
@@ -207,7 +208,9 @@ internal sealed class OfflineOptionsFixture
             string.Equals(path, PlayerPath, StringComparison.Ordinal))
         {
             lock (_gate) _playerDocumentRequests++;
-            string html = _playerHtml.Replace("__PRELOAD__", DeferPreload ? "none" : "auto", StringComparison.Ordinal);
+            string html = _playerHtml
+                .Replace("__PRELOAD__", DeferPreload ? "none" : "auto", StringComparison.Ordinal)
+                .Replace("__START_BUTTON__", RequireStartButton ? "true" : "false", StringComparison.Ordinal);
             e.Response = CreateResponse(environment, 200, "OK", "text/html; charset=utf-8", html);
             return true;
         }
@@ -275,7 +278,10 @@ internal sealed class OfflineOptionsFixture
           var Q_BY_ID = {};
           QUALITIES.forEach(function(q){ Q_BY_ID[q.id] = q; });
           var video = document.getElementById('player_html5_api');
+          var requireStartButton = __START_BUTTON__;
           var state = {
+            startClicks: 0,
+            playing: false,
             qualityId: CFG.initialQualityId,
             audioId: CFG.initialAudioId,
             audioOrder: Q_BY_ID[CFG.initialQualityId].baseAudioOrder.slice(),
@@ -295,16 +301,20 @@ internal sealed class OfflineOptionsFixture
             get: function(){ return state.currentSrc; },
             set: function(v){ state.currentSrc = String(v || ''); }
           });
-          Object.defineProperty(video, 'readyState', { configurable: true, get: function(){ return video.preload==='none' ? 0 : 4; } });
-          Object.defineProperty(video, 'duration', { configurable: true, get: function(){ return CFG.durationMs / 1000; } });
-          Object.defineProperty(video, 'videoWidth', { configurable: true, get: function(){ return state.width; } });
-          Object.defineProperty(video, 'videoHeight', { configurable: true, get: function(){ return state.height; } });
+          Object.defineProperty(video, 'readyState', { configurable: true, get: function(){ return !state.currentSrc || video.preload==='none' ? 0 : 4; } });
+          Object.defineProperty(video, 'duration', { configurable: true, get: function(){ return state.currentSrc ? CFG.durationMs / 1000 : NaN; } });
+          Object.defineProperty(video, 'videoWidth', { configurable: true, get: function(){ return state.currentSrc ? state.width : 0; } });
+          Object.defineProperty(video, 'videoHeight', { configurable: true, get: function(){ return state.currentSrc ? state.height : 0; } });
           Object.defineProperty(video, 'error', { configurable: true, get: function(){ return null; } });
-          Object.defineProperty(video, 'paused', { configurable: true, get: function(){ return video.preload==='none'; } });
+          Object.defineProperty(video, 'paused', { configurable: true, get: function(){ return requireStartButton ? !state.playing : video.preload==='none'; } });
           Object.defineProperty(video, 'ended', { configurable: true, get: function(){ return false; } });
           Object.defineProperty(video, 'seeking', { configurable: true, get: function(){ return !!state.seeking; } });
           Object.defineProperty(video, 'mediaKeys', { configurable: true, get: function(){ return null; } });
           video.play = function(){
+            if(requireStartButton && state.currentSrc && !state.playing){
+              state.playing = true;
+              setTimeout(function(){ video.currentTime = 1; }, 350);
+            }
             if(CFG.resumeDelayMs && video.currentTime>0 && !state.resumed){
               state.resumed = true;
               state.seeking = true;
@@ -439,7 +449,18 @@ internal sealed class OfflineOptionsFixture
             renderPopup();
           });
 
-          applyCurrentNow();
+          if(requireStartButton){
+            var start = makeButton('custom-big-play-button', 'Смотреть');
+            start.addEventListener('click', function(){
+              state.startClicks++;
+              state.startedEmpty = !video.currentSrc && video.readyState===0 && video.paused;
+              start.hidden = true;
+              applyCurrentNow();
+            });
+            video.parentNode.appendChild(start);
+          } else {
+            applyCurrentNow();
+          }
         })();
         </script>
         </body></html>

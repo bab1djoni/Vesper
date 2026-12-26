@@ -37,7 +37,7 @@ function fixture(browser={}) {
     const root=element(), popup=element(), show=element(), player=element(), close=element();
     player.classList.contains=key=>key==='vjs-content-not-ready' && browser.loading;
     const tabs=[element('1080'),element('720',true)], rows=[element('Дубляж'),element('Дубляж',true)];
-    const video=Object.assign(element(),{paused:true, currentTime:50, readyState:4,
+    const video=Object.assign(element(),{paused:true, currentTime:50, readyState:4,querySelector:()=>null,
         videoWidth:1280,videoHeight:720,ended:false,seeking:false,duration:900,buffered:{length:0}},browser.media);
     show.click=()=>{video.paused=!video.paused;};
     let time=video.currentTime;
@@ -52,7 +52,7 @@ function fixture(browser={}) {
     popup.querySelectorAll = s => s.includes('quality-option') ? tabs : rows;
     player.querySelector = s => s==='video' ? video : buttons[s] || null;
     const document = {documentElement:root, createElement:()=>element(),head:{appendChild(){}},
-        querySelector:s=>s==='.video-js' ? player : s.includes('settings-popup') ? popup : null};
+        querySelector:s=>s==='.video-js' ? player : s.includes('settings-popup') ? popup : buttons[s] || null};
     const port={postMessage:s=>messages.push(s.startsWith('{')?JSON.parse(s):s)};
     const window=Object.assign(element(),{parent,vesperControls:port,removeEventListener(){}});
     vm.runInNewContext(script+'("",'+!!browser.preferDash+')',{...browser,document,window,top:parent,parent,
@@ -65,7 +65,7 @@ function fixture(browser={}) {
         }
     });
     listeners.message({origin:'https://w1.z\u006fna.im',source:parent,data:'vesper:controls'});
-    return {root,video,document,popup,tabs,rows,active:()=>active,messages,change:()=>observer(),advance,writes,
+    return {root,video,document,popup,tabs,rows,buttons,active:()=>active,messages,change:()=>observer(),advance,writes,
         loaded(){browser.loading=false;loadingObserver?.();},
         setTime(t){time=t;}, leave(){listeners.pagehide();},
         send:data=>port.onmessage({data}), media(type){listeners[type]({type});if(frame){frame();frame=null;}}};
@@ -283,6 +283,65 @@ test('recovery cannot start another movie, a new navigation or a hidden frame',(
         const next=fixture(browser);
         assert.equal(next.video.paused,true);
         assert.deepEqual(next.writes,[]);
+    }
+});
+
+function firstScreen(media={}) {
+    const f=fixture({media:{paused:true,currentTime:0,readyState:0,duration:NaN,currentSrc:'',src:'',...media}});
+    const clicks=[];
+    const button=name=>({...f.buttons['.vjs-play-control'],getClientRects:()=>[{}],click:()=>clicks.push(name)});
+    f.buttons['.custom-big-play-button']=button('start');
+    f.buttons['.vjs-play-control']=button('bar');
+    return {...f,clicks,button};
+}
+
+test('an episode without a source needs one explicit first-screen click, even on repeated OK',()=>{
+    for(const key of ['play','toggle']){
+        const f=firstScreen();
+        f.send('wake'); f.send('pause'); f.advance(30000);
+        assert.deepEqual(f.clicks,[]);
+        f.send(key); f.send(key); f.advance(21000);
+        assert.deepEqual(f.clicks,['start']);
+        f.send(key);
+        assert.deepEqual(f.clicks,['start','start']);
+    }
+    const f=firstScreen();
+    f.send('toggle');
+    f.video.paused=false; f.media('play');
+    f.send('toggle');
+    assert.deepEqual(f.clicks,['start']);
+    f.send('pause');
+    assert.deepEqual(f.clicks,['start','bar']);
+});
+
+test('first-screen play preserves continue, restart, and normal controls for an attached source',()=>{
+    for(const [key,expected] of [['toggle','continue'],['restart','restart']]){
+        const f=firstScreen();
+        for(const action of ['continue','restart'])f.buttons['.vjs-first-screen-'+action+'-button']=f.button(action);
+        f.send(key);
+        assert.deepEqual(f.clicks,[expected]);
+    }
+    for(const media of [{src:'movie.mp4'},{currentSrc:'blob:film'},{srcObject:{}},
+        {querySelector:s=>s==='source[src]'?{}:null},{readyState:1},{currentTime:42},{seeking:true}]){
+        const f=firstScreen(media);
+        f.send('play');
+        assert.deepEqual(f.clicks,['bar']);
+    }
+    const f=firstScreen({paused:false});
+    f.media('playing');f.send('pause');f.video.paused=true;f.media('pause');f.send('play');
+    assert.deepEqual(f.clicks,['bar','bar']);
+});
+
+test('a missing source never starts an ad or an errored player',()=>{
+    for(const marker of ['vjs-ad-playing','vast-ad-playing','vjs-error','error']){
+        const f=firstScreen();
+        if(marker==='error')f.video.error={code:4};
+        else {
+            const query=f.document.querySelector;
+            f.document.querySelector=selector=>selector.includes('.'+marker)?{}:query(selector);
+        }
+        f.send('play');
+        assert.deepEqual(f.clicks,[],marker);
     }
 });
 

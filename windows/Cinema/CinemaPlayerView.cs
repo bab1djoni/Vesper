@@ -65,10 +65,23 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 var inPlayer=!!(v.closest&&v.closest('.video-js'))||v.classList.contains('vjs-tech')||v.id==='player_html5_api';
                 if(!inPlayer)continue;
                 var s=v.currentSrc||v.src||(v.querySelector('source[src]')||{}).src||'';
-                // The controller needs a frame before it can call play(). Do not start audio here.
-                if(location.origin===__ORIGIN__ && s && v.preload==='none' && v.readyState===0 &&
-                   v.paused && !v.error && !v.mediaKeys && !v.webkitKeys)
-                    v.preload='auto';
+                if(location.origin===__ORIGIN__ && v.readyState===0 && v.paused &&
+                   !v.error && !v.mediaKeys && !v.webkitKeys){
+                    if(s && v.preload==='none')v.preload='auto';
+                    // Some embeds attach the source only on the initial play button.
+                    // This probe runs after episode verification, while WebView2 is muted.
+                    if(!s && !v.dataset.vesperStart && !v.closest('.vjs-error,.vjs-has-started')){
+                        var root=v.closest('.video-js');
+                        var play=root?.querySelector('.custom-big-play-button') ||
+                            (videos.length===1 && document.querySelector('.custom-big-play-button'));
+                        if(play && !play.disabled && play.getClientRects().length &&
+                           getComputedStyle(play).visibility==='visible' && !play.closest('.vjs-ad-playing,.vast-ad-playing,.vjs-error')){
+                            v.dataset.vesperStart='1';
+                            play.click();
+                            continue;
+                        }
+                    }
+                }
                 var d=(typeof v.duration==='number'&&isFinite(v.duration)&&v.duration>0)?Math.round(v.duration*1000):0;
                 out.push({
                     src:s,

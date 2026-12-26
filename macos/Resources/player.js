@@ -26,6 +26,7 @@
         document.addEventListener('DOMContentLoaded',()=>document.head.append(style));
         let resumed = false, started = false, menu = false, buttons = [], volume = initialVolume;
         let requestedVideo;
+        let siteStartRequested = false, userPaused = false;
         let restore = typeof savedTrack === 'undefined' ? null : savedTrack;
         let timedOut = false;
         let change = null, voice = '', quality = '';
@@ -141,6 +142,7 @@
         }
         window.vesper = (action,value) => {
             const v = one('video');
+            if (action === 'play' || action === 'pause') userPaused = action === 'pause';
             if (action === 'sound') {
                 volume = value;
                 if (v) syncSound(v);
@@ -166,20 +168,32 @@
         setInterval(() => {
             const v = one('video');
             if (!v) return;
-            // preload=none can leave readyState at HAVE_NOTHING until the first play().
-            if (!started && v.readyState === 0 && v.paused && !v.error &&
-                requestedVideo !== v && (v.currentSrc || v.src || v.querySelector?.('source[src]'))) {
-                requestedVideo = v;
-                syncSound(v);
-                v.play().catch(()=>{});
+            if (!started && !directVideo && one('.vjs-ad-playing,.vast-ad-playing,.vjs-error')) return;
+            const starting = !started && v.readyState >= 1;
+            const canStart = !started && !userPaused && !change && v.paused && !v.error &&
+                !v.seeking && !v.ended;
+            if (canStart && v.readyState === 0 && requestedVideo !== v) {
+                if (v.currentSrc || v.src || v.srcObject || v.querySelector?.('source[src]')) {
+                    // preload=none can leave readyState at HAVE_NOTHING until the first play().
+                    requestedVideo = v;
+                    syncSound(v);
+                    v.play().catch(()=>{});
+                } else if (!directVideo && !siteStartRequested && !v.currentTime) {
+                    // The site may attach the source only when its start button is clicked.
+                    const button = one('.custom-big-play-button');
+                    if (button && !button.disabled && !button.hidden && button.getAttribute?.('aria-disabled') !== 'true') {
+                        siteStartRequested = true;
+                        syncSound(v);
+                        button.click();
+                    }
+                }
             }
             settle(v);
             restoreTrack(v);
             if (v.readyState >= 1) syncSound(v);
-            const starting = !started && v.readyState >= 1;
             if (starting) {
                 started = true;
-                if (v.paused) {
+                if (canStart && v.paused) {
                     const play = one('.vjs-play-control');
                     if (play) play.click(); else v.play().catch(()=>{});
                 }

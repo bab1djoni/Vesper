@@ -555,9 +555,11 @@
         return true;
     }
     let errorObserver;
-    function playButton(restart=false) {
+    function playButton(key) {
+        if (startTimer !== null && key === 'toggle' && !video.readyState) return;
         if (video.paused && !started) {
-            if (startTimer !== null) return;
+            if (startTimer !== null || !video.isConnected || video.error ||
+                one('.vjs-ad-playing,.vast-ad-playing,.vjs-error')) return;
             startExpired = false;
             startTimer = setTimeout(() => {
                 startTimer = null;
@@ -566,10 +568,19 @@
                 report();
             },20000);
         }
-        if (restart) { press(one('.vjs-first-screen-restart-button',player)); return; }
+        if (key === 'restart') { press(one('.vjs-first-screen-restart-button',player)); return; }
         const resume = one('.vjs-first-screen-continue-button',player);
-        if (resume && resume.getClientRects().length) press(resume);
-        else press(one('.vjs-play-control',player));
+        if (resume && resume.getClientRects().length) { press(resume); return; }
+        // Some episodes attach their source only when the viewer presses the site's large button.
+        if ((key === 'play' || key === 'toggle') && !started && video.paused && !video.ended && !video.seeking && !video.currentTime &&
+            video.readyState === 0 && !video.currentSrc && !video.src && !video.srcObject && !one('source[src]',video)) {
+            const start = one('.custom-big-play-button',player.closest('.player-wrapper') || document);
+            if (present(start) && !start.hidden && start.getAttribute('aria-disabled') !== 'true' && start.getClientRects().length) {
+                press(start);
+                return;
+            }
+        }
+        press(one('.vjs-play-control',player));
     }
     function command(key) {
         if (!bound) return;
@@ -604,9 +615,8 @@
         if (key === 'quality') { openMenu(); }
         if (key === 'crop') root.toggleAttribute('data-v-crop');
         if (key === 'backward' || key === 'forward') jump(key);
-        if (key === 'restart') playButton(true);
-        if (key === 'toggle' || key === 'play' && video.paused || key === 'pause' && !video.paused) {
-            playButton();
+        if (key === 'restart' || key === 'toggle' || key === 'play' && video.paused || key === 'pause' && !video.paused) {
+            playButton(key);
         }
         if (bound) report();
     }
