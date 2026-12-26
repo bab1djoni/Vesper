@@ -7,6 +7,7 @@ import android.graphics.drawable.BitmapDrawable;
 import java.util.ArrayList;
 import java.io.ByteArrayOutputStream;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import android.widget.TextView;
 import java.util.Collections;
 
@@ -27,6 +28,35 @@ final class HomeCheck {
     }
     private String focused(Main m){
         return m.getCurrentFocus() instanceof TextView text?text.getText().toString():"";
+    }
+    private void arrow(Main m,int key){
+        m.getCurrentFocus().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,key));
+    }
+    private Main.Panel openSources(Main m,String player){
+        m.getCurrentFocus().performClick();
+        Main.Panel p=m.panels.get(m.panels.size()-1);
+        String[] labels={player,"Провайдеры","Торренты"};
+        if(!"Как смотреть?".contentEquals(p.headline.getText())||p.list.getChildCount()!=labels.length)
+            throw new AssertionError("Expected three sources, got "+p.headline.getText());
+        for(int i=0;i<labels.length;i++){
+            String text=((TextView)p.list.getChildAt(i)).getText().toString();
+            if(!text.startsWith(labels[i]+"\n"))throw new AssertionError("Wrong source "+i+": "+text);
+        }
+        return p;
+    }
+    private void episodeSources(Main m)throws Exception{
+        Film anime=new Film("{'id':'anime-77','name':'Series','type':'series','season':1,'episodes':2}");
+        Main.Panel detail=m.panel(anime.name,"");
+        m.detailActions(detail,anime);
+        if(!"Выбрать серию".equals(focused(m)))throw new AssertionError("Expected episode picker");
+        m.getCurrentFocus().performClick();
+        arrow(m,KeyEvent.KEYCODE_DPAD_DOWN);
+        Main.Panel choice=openSources(m,"Плеер сайта");
+        if(!choice.subtitle.getText().toString().endsWith("Сезон 1, серия 2")||!choice.list.getChildAt(0).hasFocus())
+            throw new AssertionError("Wrong episode or focus");
+        m.onBackPressed();
+        if(!"Серия 2".equals(focused(m)))throw new AssertionError("Lost episode selection");
+        m.pop();m.pop();
     }
     private void controls(Main m,Luch app,Film sample){
         String[] fail={null};
@@ -52,19 +82,17 @@ final class HomeCheck {
                 if(!"Смотреть".equals(m.primaryCaption(sample)))throw new AssertionError("End");
                 Film movie=new Film("{'id':'web-example','name':'Example','web':'https://w1."+CatalogContract.WEB+".im/movies/example'}");
                 Main.Panel detail=m.panel(movie.name,"");
-                m.detailActions(detail,movie);
-                if(!focused(m).startsWith("Смотреть онлайн")||
-                    !"Плеер сайта".contentEquals(((TextView)detail.list.getChildAt(1)).getText())||
-                    !"Торренты".contentEquals(((TextView)detail.list.getChildAt(2)).getText()))
-                    throw new AssertionError("Missing card sources");
-                // The home banner and episode picker still use the compact source menu.
-                m.streams.choose(StreamTarget.of(movie,movie.id),null);
-                Main.Panel choice=m.panels.get(m.panels.size()-1);
-                if(choice.list.getChildCount()!=3||!focused(m).startsWith("Провайдеры\n")||
-                    !((TextView)choice.list.getChildAt(1)).getText().toString().startsWith("Плеер сайта\n")||
-                    !((TextView)choice.list.getChildAt(2)).getText().toString().startsWith("Торренты\n"))
-                    throw new AssertionError("Wrong source menu "+focused(m));
-                choice.list.getChildAt(0).performClick();
+                detail.reload=()->m.detailActions(detail,movie);
+                detail.reload.run();
+                if(!"Смотреть".equals(focused(m))||detail.list.getChildCount()!=2)
+                    throw new AssertionError("Expected watch and bookmark on the card");
+                Main.Panel choice=openSources(m,"Плеер сайта");
+                if(!choice.list.getChildAt(0).hasFocus())throw new AssertionError("Site player not selected");
+                arrow(m,KeyEvent.KEYCODE_DPAD_DOWN);
+                arrow(m,KeyEvent.KEYCODE_DPAD_DOWN);
+                if(!focused(m).startsWith("Торренты\n"))throw new AssertionError("Cannot reach torrents");
+                arrow(m,KeyEvent.KEYCODE_DPAD_UP);
+                m.getCurrentFocus().performClick();
                 Main.Panel providers=m.panels.get(m.panels.size()-1);
                 if(!"Обновить список".equals(focused(m)))throw new AssertionError("Empty provider menu");
                 app.video.pending=1;
@@ -91,8 +119,8 @@ final class HomeCheck {
                 m.pop();
                 m.pop();
                 if(!focused(m).startsWith("Провайдеры"))throw new AssertionError("Lost focus after providers");
-                m.pop();
-                if(!focused(m).startsWith("Смотреть онлайн"))throw new AssertionError("Lost focus after source menu");
+                m.onBackPressed();
+                if(!"Смотреть".equals(focused(m)))throw new AssertionError("Lost focus after source menu");
                 app.remember(movie);
                 app.webPlayed(movie.id,36000L,600000L,false);
                 String pick="abcdefghijklmnopqrstuv";
@@ -110,15 +138,36 @@ final class HomeCheck {
                 if(!"remote".equals(app.route(movie))||app.resumePos(movie)!=85000L||app.streamPos(movie.id,pick+"2")!=0||
                     !((TextView)detail.list.getChildAt(0)).getText().toString().startsWith("Продолжить"))
                     throw new AssertionError("Wrong remote position or action");
+                arrow(m,KeyEvent.KEYCODE_DPAD_DOWN);
+                if(!"Сменить источник".equals(focused(m)))throw new AssertionError("No way to change source");
+                choice=openSources(m,"Плеер сайта");
+                arrow(m,KeyEvent.KEYCODE_DPAD_DOWN);
+                arrow(m,KeyEvent.KEYCODE_DPAD_DOWN);
+                m.panel("Торренты",movie.name);
+                m.onActivityResult(15,Main.RESULT_OK,new Intent().putExtra("film",movie.id).putExtra("key",movie.id));
+                if(!choice.list.getChildAt(2).hasFocus())throw new AssertionError("Duplicate source menu");
+                m.onBackPressed();
+                if(!"Сменить источник".equals(focused(m)))throw new AssertionError("Lost source action");
                 app.webPlayed(movie.id,40000L,600000L,false);
                 if(!app.fromSite(movie)||app.resumePos(movie)!=40000L||app.streamPos(movie.id,pick)!=85000L)
                     throw new AssertionError("Lost history switching back to Кино");
+                openSources(m,"Плеер сайта");
+                app.webPlayed(movie.id,600000L,600000L,true);
+                m.refreshInputs();
+                m.onBackPressed();
+                if(!"Смотреть".equals(focused(m)))throw new AssertionError("Focus moved to bookmark after playback");
                 app.resetHistory(movie);
                 if(app.streamPos(movie.id,pick)!=0||app.streamsHistory.contains("torrentFile:"+version)
                     ||app.streamsHistory.contains("track:"+version)||app.streamsHistory.contains("studio:"+version))
                     throw new AssertionError("Remote progress survived reset");
                 app.byId.remove(movie.id);
                 m.pop();
+                episodeSources(m);
+                Main.Panel local=m.panel(sample.name,"");
+                m.detailActions(local,sample);
+                openSources(m,"Плеер");
+                if(!focused(m).startsWith("Провайдеры\n"))throw new AssertionError("Selected an unconfigured link");
+                m.pop();m.pop();
             }catch(Throwable e){fail[0]=e.toString();}
             finally{app.resetHistory(sample);app.byId.remove(sample.id);}
         });

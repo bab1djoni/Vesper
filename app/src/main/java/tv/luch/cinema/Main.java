@@ -317,11 +317,7 @@ public final class Main extends Stage {
     void shelf(String name,List<Film> list){if(!list.isEmpty()){shelves.add(list);shelfNames.add(name);}}
     String primaryCaption(Film f){
         if(app.resumePos(f)>0)return "Продолжить";
-        if(app.fromSite(f))return "Смотреть";
-        if(f.series&&AnimeCatalog.owns(f))return "Выбрать серию";
-        if(f.series&&!f.web.isEmpty())return "Серии";
-        if(!f.web.isEmpty())return "Смотреть";
-        return f.series?"Серии":"Смотреть";
+        return f.series?"Выбрать серию":"Смотреть";
     }
     private void metadata(Film film,Luch.Answer<Film> done){
         if(AnimeCatalog.owns(film)){
@@ -1299,11 +1295,14 @@ public final class Main extends Stage {
         boolean active(){return !gone()&&panels.contains(this);}
         void reloadHere(){
             if(reload==null||!active())return;
-            int at=list.indexOfChild(list.getFocusedChild());
+            View selected=list.getFocusedChild();
+            Object tag=selected==null?null:selected.getTag();
+            int at=list.indexOfChild(selected);
             boolean isBack=back.hasFocus();
             reload.run();dirty=false;
             if(panels.get(panels.size()-1)!=this)return;
             if(isBack)focus(back);
+            else if(tag!=null)focus(list.findViewWithTag(tag));
             else if(at>=0&&list.getChildCount()>0)focus(list.getChildAt(Math.min(at,list.getChildCount()-1)));
         }
         void clear(){list.removeAllViews();}
@@ -1509,6 +1508,11 @@ public final class Main extends Stage {
         if(!f.series||app.resumePos(f)>0)streams.preload(p,preload);
         if(!f.series&&!AnimeCatalog.owns(f)&&app.prefs.getBoolean("prefetchVideo",true))
             streams.prepare(p,StreamTarget.of(f,f.id),false);
+        // Keep the home controls hidden while the preview is loading or unavailable.
+        p.layer.setBackgroundColor(INK);
+        ImageView star=put(p.layer,new ImageView(this),222,122,42,42);
+        star.setImageResource(R.drawable.dusk);
+        star.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         p.preview=put(p.layer,new ImageView(this),0,0,486,317);
         p.preview.setCropToPadding(true);p.showPreview(f);
         FrameLayout info=put(p.layer,frame(),0,0,486,540);
@@ -1528,7 +1532,7 @@ public final class Main extends Stage {
             p.showPreview(item);
             gallery.load(item);
             p.reload=()->detailActions(p,item);
-            if(panels.get(panels.size()-1)==p)p.reload.run();else p.dirty=true;
+            if(panels.get(panels.size()-1)==p)p.reloadHere();else p.dirty=true;
         });
     }
     String directorLine(Film f){
@@ -1551,24 +1555,16 @@ public final class Main extends Stage {
         });
     }
     void detailActions(Panel p,Film f){
-        int selected=p.list.indexOfChild(p.list.getFocusedChild());
-        boolean atBack=p.back.hasFocus()&&p.list.getChildCount()>0;
         p.clear();
         long at=app.resumePos(f);
-        boolean resume=at>0&&!app.fromSite(f);
-        String time=resume?"\u2003"+Luch.time(at):"";
+        if(at>0){
+            p.item("Продолжить\u2003"+Luch.time(at),PLAY,()->play(f));
+            streams.changeAction(p,f);
+        }
+        if(f.series)p.item("Выбрать серию",RIGHT,()->choosePlayback(f)).setTag("episodes");
+        else if(at<=0)p.item("Смотреть",RIGHT,()->choosePlayback(f));
         if(!f.web.isEmpty()){
-            if(at>0)p.item("Продолжить  "+Luch.time(at),PLAY,()->play(f));
-            if(f.series){
-                if(at>0)streams.changeAction(p,f);
-                p.item("Выбрать серию",RIGHT,()->webPlayer(f));
-            }else{
-                StreamTarget target=StreamTarget.of(f,f.id);
-                p.item("Смотреть онлайн · Провайдеры",RIGHT,()->streams.providers(target));
-                p.item("Плеер сайта",PLAY,()->launchCinema(target));
-                p.item("Торренты",RIGHT,()->streams.search(target));
-            }
-            String note=!app.streamItem(f).isEmpty()?"Торренты · русская озвучка":app.fromSite(f)?"Позицию хранит сайт Кино":"";
+            String note=app.fromSite(f)?"Позицию хранит сайт Кино":"";
             if(note.isEmpty())p.subtitle.setText(f.facts());
             else{
                 CharSequence facts=TextUtils.ellipsize(f.facts(),p.subtitle.getPaint(),u(399),TextUtils.TruncateAt.END);
@@ -1580,26 +1576,18 @@ public final class Main extends Stage {
                 String info=total>0&&f.series?"   Серий "+total:"";
                 p.subtitle.setText(f.facts()+info);
             }
-            boolean needsLink=!AnimeCatalog.owns(f)&&!f.series&&!app.available(f)&&app.provider().isEmpty();
-            if(needsLink)p.subtitle.setText(f.facts()+"\nВыберите источник при запуске");
-            p.item((needsLink&&!resume?"Смотреть":primaryCaption(f))+time,PLAY,()->play(f));
-            if(resume)streams.changeAction(p,f);
-            if(f.series&&resume)p.item("Все серии",RIGHT,()->episodes(f));
-            if(!AnimeCatalog.owns(f)&&!f.series&&resume&&app.streamItem(f).isEmpty()&&!"direct".equals(app.route(f)))p.item("С начала",AGAIN,()->sources(f,f.id,f.name,false,true,null));
+            if(!AnimeCatalog.owns(f)&&!f.series&&at>0&&!app.fromSite(f)&&app.streamItem(f).isEmpty()&&!"direct".equals(app.route(f)))
+                p.item("С начала",AGAIN,()->sources(f,f.id,f.name,false,true,null));
             if(!f.series&&f.media.isEmpty()&&app.available(f))p.item("Изменить ссылку",LINK,()->attach(f,f.id,f.name));
         }
         p.item(app.fav(f)?"Убрать из избранного":"В избранное",SAVE,()->{
-            app.toggle(f);version=app.libraryVersion;p.reload.run();
+            app.toggle(f);version=app.libraryVersion;p.reloadHere();
             p.list.announceForAccessibility(app.fav(f)?"Фильм добавлен в избранное":"Фильм убран из избранного");
         });
         if(!f.desc.isEmpty()||f.author.contains(", "))p.item("Полное описание",INFO,
             ()->readText(f.name,(f.author.isEmpty()?"":f.author+"\n\n")+f.desc));
         historyActions(p,f);
         if(p.gallery!=null)p.gallery.addAction();
-        if(panels.get(panels.size()-1)==p){
-            if(atBack)focus(p.back);
-            else if(selected>0)focus(p.list.getChildAt(Math.min(selected,p.list.getChildCount()-1)));
-        }
     }
     String matchedService(Film f,String key){
         if(app.provider().isEmpty())return "";
@@ -1614,7 +1602,7 @@ public final class Main extends Stage {
                 StreamTarget target=StreamTarget.of(f,app.episode(f));
                 if(target!=null){streams.playAnime(target,app.prefs.getInt("animeHeight:"+target.key,app.prefs.getInt("animeQuality",app.quality())),route);return;}
             }
-            if(f.series)episodes(f);else streams.choose(StreamTarget.of(f,f.id),null);
+            choosePlayback(f);
             return;
         }
         if(app.fromSite(f)&&!f.web.isEmpty()&&app.resumePos(f)>0){webPlayer(f);return;}
@@ -1653,13 +1641,14 @@ public final class Main extends Stage {
                 webPlayer(f);
                 return;
             }
+            if(!f.series&&f.web.isEmpty()){sources(f,f.id,f.name,false,false,null);return;}
         }
-        playOther(f);
+        choosePlayback(f);
     }
-    void playOther(Film f){
-        if(f.series){if(f.web.isEmpty())episodes(f);else webPlayer(f);return;}
-        if(app.resumePos(f)>0&&f.web.isEmpty()){sources(f,f.id,f.name,false,false,null);return;}
-        streams.choose(StreamTarget.of(f,f.id),null);
+    void choosePlayback(Film f){
+        if(!f.series)streams.choose(StreamTarget.of(f,f.id),null);
+        else if(AnimeCatalog.owns(f)||f.web.isEmpty())episodes(f);
+        else webPlayer(f);
     }
     void serviceStreams(Film f,String key,String title,String imdb){
         String serviceKey=CinemaWeb.serviceId(imdb,f.id,key,f.series);
@@ -1807,7 +1796,7 @@ public final class Main extends Stage {
             });
         }
         update.run();
-        p.item("Выбрать источник",RIGHT,()->streams.choose(StreamTarget.of(f,f.id+":"+number[0]+":"+number[1]),null));
+        p.item("Смотреть",RIGHT,()->streams.choose(StreamTarget.of(f,f.id+":"+number[0]+":"+number[1]),null));
     }
     void attach(Film f,String id,String name){
         String current=app.prefs.getString("link:"+id,"");
@@ -1858,7 +1847,7 @@ public final class Main extends Stage {
         p.reload.run();
     }
     void launch(String film,String id,String title,Source src,boolean start,ArrayList<String> queue){
-        if(src.torrent()){message("Выберите «Торренты» в карточке фильма");return;}
+        if(src.torrent()){message("Нажмите «Смотреть» и выберите «Торренты»");return;}
         String base=LocalStream.itemBase(id);
         String route=src.uri.startsWith("content:")?"file":src.uri.startsWith(PublishedVideo.PREFIX)?"published":
             src.uri.startsWith(CinemaWebMedia.PREFIX)?"legacy":src.uri.equals(app.prefs.getString("link:"+base,""))?"link":
@@ -1933,15 +1922,15 @@ public final class Main extends Stage {
     void help(){
         Panel p=panel("Как пользоваться","");
         p.item("Пульт и закладки",RIGHT,()->readText("Пульт и закладки",
-            "ОК на обложке открывает карточку. Удерживайте ОК, чтобы сохранить фильм в «Моё» или убрать из избранного.\n\nНа главной стрелки вверх и вниз меняют подборку. Нажмите «Назад» на обложке, чтобы перейти к действиям фильма. В каталоге «Назад» вернёт к фильтрам, а стрелка вниз к выбранному фильму."));
+            "Нажмите «ОК» на обложке, затем «Смотреть». Для сериала сначала выберите серию. В меню «Как смотреть?» выберите вариант стрелками вверх и вниз. Нажмите «ОК». Кнопка «Назад» вернёт на предыдущий экран.\n\nЕсли вы уже начали просмотр, нажмите «Продолжить» или «Сменить источник». Чтобы добавить фильм в избранное или убрать его, удерживайте «ОК» на обложке.\n\nНа главной стрелки вверх и вниз меняют подборку. Нажмите «Назад» на обложке, чтобы перейти к действиям фильма. В каталоге «Назад» вернёт к фильтрам, а стрелка вниз к выбранному фильму."));
         p.item("Провайдеры",RIGHT,()->readText("Провайдеры",
             "Нажмите «Смотреть» или выберите серию, затем откройте «Провайдеры». Список пополняется по мере поиска. Вверху можно выбрать один источник. В плеере нажмите вниз и выберите «Источник», чтобы сменить качество или озвучку с сохранением позиции. У разных версий фильма монтаж может отличаться.\n\nВ поиске участвует RUTUBE. При открытии карточки фильма или выборе серии запросы с названием и данными выпуска получают RUTUBE, ОК и мобильный каталог. Для фильмов также проверяются «Мосфильм», Internet Archive и Wikimedia Commons. Фоновый поиск при открытии фильма можно отключить в настройках."));
         p.item("Плеер и озвучка",RIGHT,()->readText("Плеер и озвучка",
             "ОК запускает видео или ставит его на паузу. При просмотре стрелки влево и вправо перематывают на 10 секунд.\n\nНажмите вниз, чтобы перейти к настройкам плеера. Стрелками выберите озвучку или качество. ОК подтверждает выбор, «Назад» закрывает меню.\n\nЕсли кнопки сайта недоступны, включите «Указатель». Чтобы вернуться к кнопкам Vesper, нажмите «Назад»."));
         p.item("Источники и история",RIGHT,()->readText("Источники и история",
-            "В «Фильмах» и «Сериалах» обе ленты объединены. Для перехода к аниме нажмите название раздела в панели фильтров. В поиске выберите «Кино и сериалы» или «Аниме». В «Сериалах» выберите подборку «Новые серии» для свежих выпусков с озвучкой AniLiberty. В поиске аниме кнопка «С видео» оставляет выпуски, для которых AniLiberty указала русскую озвучку и видеопоток. Нажмите повторно для поиска по всему каталогу. Для старого фильма добавьте год к названию. Для поиска раздач выберите «Торренты».\n\nЧтобы открыть встроенный плеер Кино, нажмите «Смотреть» и выберите «Плеер сайта». На сайте возможна реклама. Позицию хранит сайт. В старых версиях WebView в истории виден только факт просмотра.\n\nЧтобы посмотреть файл с устройства, откройте «Настройки» и выберите «Открыть видео с устройства»."));
+            "В «Фильмах» и «Сериалах» обе ленты объединены. Для перехода к аниме нажмите название раздела в панели фильтров. В поиске выберите «Кино и сериалы» или «Аниме». В «Сериалах» выберите подборку «Новые серии» для свежих выпусков с озвучкой AniLiberty. В поиске аниме кнопка «С видео» оставляет выпуски, для которых AniLiberty указала русскую озвучку и видеопоток. Нажмите повторно для поиска по всему каталогу. Для старого фильма добавьте год к названию. Чтобы найти раздачи, откройте «Торренты» в меню «Как смотреть?».\n\nЧтобы открыть встроенный плеер Кино, нажмите «Смотреть» и выберите «Плеер сайта». На сайте возможна реклама. Позицию хранит сайт. В старых версиях WebView в истории виден только факт просмотра.\n\nЧтобы посмотреть файл с устройства, откройте «Настройки» и выберите «Открыть видео с устройства»."));
         p.item("Приватность и торренты",RIGHT,()->readText("Приватность и торренты",
-            "В «Аниме» поиск и карточки загружаются из Shikimori и AnimeGO. «Плеер сайта» получает видео из AniBoom. Anime365 получает идентификаторы тайтлов для проверки русской озвучки и служит резервным каталогом. В режиме «С видео» и за новыми сериями Vesper обращается к AniLiberty. При открытии списка озвучек Vesper параллельно проверяет доступные студии. Среди них AniLiberty, SameBand, AnimeVost, AniMedia, AniDUB или Студия МИР (TSM). Эти сервисы видят запросы и ваш IP.\n\nVesper запрашивает названия у приложения релизов и загружает его списки с releases.yourok.ru. Обложки и описания поступают из TMDB и Кино. Если постер TMDB не загрузился, кеш wsrv.nl получит открытый адрес картинки и увидит ваш IP. История и избранное хранятся на телевизоре. Скрытие из истории сохраняет позицию. Сброс прогресса удаляет её в Vesper.\n\nВо встроенном режиме запрос получают JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяются AniLiberty и SENU. Если указать свой каталог, запросы пойдут только в него, без обращения к публичным сайтам. Встроенный режим включается только по вашему выбору. Сайты поиска и участники раздачи видят ваш IP. Для приватного просмотра можно подключить собственный удалённый сервер. При обрыве связи Vesper не меняет режим автоматически. Для торрентов воспроизводятся только дорожки с пометкой русского языка."));
+            "В «Аниме» поиск и карточки загружаются из Shikimori и AnimeGO. «Плеер сайта» получает видео из AniBoom. Anime365 получает идентификаторы тайтлов для проверки русской озвучки и служит резервным каталогом. В режиме «С видео» и за новыми сериями Vesper обращается к AniLiberty. Когда вы выбираете «Провайдеры», Vesper параллельно проверяет доступные студии. Среди них AniLiberty, SameBand, AnimeVost, AniMedia, AniDUB или Студия МИР (TSM). Эти сервисы видят запросы и ваш IP.\n\nVesper запрашивает названия у приложения релизов и загружает его списки с releases.yourok.ru. Обложки и описания поступают из TMDB и Кино. Если постер TMDB не загрузился, кеш wsrv.nl получит открытый адрес картинки и увидит ваш IP. История и избранное хранятся на телевизоре. Скрытие из истории сохраняет позицию. Сброс прогресса удаляет её в Vesper.\n\nВо встроенном режиме запрос получают JacRed, RuTor, MegaPeer и The Pirate Bay. Для аниме дополнительно проверяются AniLiberty и SENU. Если указать свой каталог, запросы пойдут только в него, без обращения к публичным сайтам. Встроенный режим включается только по вашему выбору. Сайты поиска и участники раздачи видят ваш IP. Для приватного просмотра можно подключить собственный удалённый сервер. При обрыве связи Vesper не меняет режим автоматически. Для торрентов воспроизводятся только дорожки с пометкой русского языка."));
     }
     void readText(String heading,String body){
         Panel p=panel(heading,"");
