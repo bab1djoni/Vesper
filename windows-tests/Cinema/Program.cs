@@ -1495,6 +1495,7 @@ internal static class Program
                 label + "-cleans-hidden-webview",
                 $"root_children={_ownerRoot.Children.Count} active_view={CinemaPlayback.ActiveView is not null} " +
                 $"host={PlaybackHost.IsActive(_owner)} windows={Application.Current.Windows.OfType<Window>().Count()}");
+            fixture.DeferPreload = film.Series;
             await CheckSiteMenuAsync(film, season, episode, label, fixture);
         }
         finally

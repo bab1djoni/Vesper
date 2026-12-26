@@ -65,6 +65,10 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 var inPlayer=!!(v.closest&&v.closest('.video-js'))||v.classList.contains('vjs-tech')||v.id==='player_html5_api';
                 if(!inPlayer)continue;
                 var s=v.currentSrc||v.src||(v.querySelector('source[src]')||{}).src||'';
+                // The controller needs a frame before it can call play(). Do not start audio here.
+                if(location.origin===__ORIGIN__ && s && v.preload==='none' && v.readyState===0 &&
+                   v.paused && !v.error && !v.mediaKeys && !v.webkitKeys)
+                    v.preload='auto';
                 var d=(typeof v.duration==='number'&&isFinite(v.duration)&&v.duration>0)?Math.round(v.duration*1000):0;
                 out.push({
                     src:s,
@@ -1053,13 +1057,14 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private async Task DiscoverAndResolveAsync()
     {
+        string probe = ProbeVideosScript.Replace("__ORIGIN__", JsonSerializer.Serialize(_iframeOrigin), StringComparison.Ordinal);
         foreach (CoreWebView2Frame frame in _frames.ToList())
         {
             if (_deadFrames.Contains(frame.FrameId)) continue;
             string? raw;
             try
             {
-                raw = await frame.ExecuteScriptAsync(ProbeVideosScript);
+                raw = await frame.ExecuteScriptAsync(probe);
             }
             catch (Exception)
             {
