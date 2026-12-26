@@ -130,69 +130,12 @@ internal static class Program
         return exitCode;
     }
 
-    private static async Task CheckFrameAsync(CinemaPlayerView view, string slug, bool tryPlay)
-    {
-        var frames = ReadField<List<CoreWebView2Frame>>(view, "_frames").ToArray();
-        var origin = ReadField<string>(view, "_iframeOrigin");
-        var expected = ReadField<CinemaPlayback.CinemaPreparation>(view, "_preparation");
-        Log($"FRAME {slug} count={frames.Length} expectedMs={expected?.DurationMs}");
-        foreach (var frame in frames)
-        {
-            const string probe = """
-                (()=>{
-                   const sel = s => document.querySelector(s);
-                   const text = (document.body?.innerText || '').slice(0,500);
-                   const trusted = location.origin===__ORIGIN__;
-                   const v = sel('video');
-                   const onScreen = n => n && n.getClientRects().length && getComputedStyle(n).visibility!=='hidden' && getComputedStyle(n).display!=='none';
-                   const controls = ['.vjs-first-screen-restart-button','.vjs-first-screen-continue-button','.custom-big-play-button','.vjs-big-play-button','.vjs-play-control'];
-                   const visible = controls.filter(x=>onScreen(sel(x)));
-                   const play = visible.length ? sel(visible[0]) : null;
-                   const message = trusted && /^[а-яА-ЯёЁa-zA-Z ,.!?()«»…–—-]{3,100}$/.test(text.trim().replace(/\s+/g,' ')) ? text.trim().replace(/\s+/g,' ') : '';
-                   const captions = text.replace(/[^а-яА-ЯёЁ ]+/g,' ').replace(/\s+/g,' ').slice(0,90);
-                   const denied = /доступ ограничен|недоступн|заблокирован|access denied|blocked|forbidden|captcha|требовани[юя] правообладателя/i.test(text);
-                   const data = {
-                     expectedOrigin:trusted, complete:document.readyState==='complete',
-                     about:location.protocol==='about:', visible:!document.hidden, denied,
-                     tlsError:location.protocol==='chrome-error:', bodyChars:text.length, message, captions: trusted ? captions : '', visibleButtons:visible,
-                     hasAuthPrompt:/войдите|авторизуйтесь|регистрац/i.test(text),
-                     frameHasPlayer:!!sel('.vjs-first-screen'),
-                     count:document.querySelectorAll('video').length,child:!!sel('iframe'),
-                     videojs:!!sel('.video-js'), ad:!!sel('.vjs-ad-playing,.vast-ad-playing'),
-                     errorUi:!!sel('.vjs-error'), button:!!play,
-                     hasTrack:!!sel('.vjs-quality-button'),
-                     source:!!(v?.src||v?.currentSrc||v?.querySelector('source[src]')),
-                     ready:v?.readyState, paused:v?.paused, width:v?.videoWidth, seconds:v?.currentTime,
-                     duration:v?.duration, error:v?.error?.code, network:v?.networkState,
-                     pick:/выберите|перевод|озвучк/i.test(text)
-                   };
-                   if (__TRY_PLAY__ && trusted && !denied && !data.hasAuthPrompt && !data.ad && !data.errorUi &&
-                       v?.paused && !v.mediaKeys && !v.error && play && !play.disabled &&
-                       !v.closest('.vjs-ad-playing,.vast-ad-playing')) {
-                       play.click();
-                       data.clicked=true;
-                   }
-                   return data;
-                })()
-                """;
-            try
-            {
-                var js = probe.Replace("__ORIGIN__",JsonSerializer.Serialize(origin))
-                    .Replace("__TRY_PLAY__",tryPlay ? "true" : "false");
-                string raw = await frame.ExecuteScriptAsync(js).WaitAsync(TimeSpan.FromSeconds(2));
-                Log($"FRAME {slug} {raw}");
-            }
-            catch (Exception e) { Log($"FRAME {slug} {e.GetType().Name}"); }
-        }
-    }
-
-
     private static async Task RunPublicEpisodesAsync()
     {
         CinemaPlayback.StartMuted = true;
         CinemaPlayback.ForceBrowserSession = true;
         CinemaPlayback.ReadyTimeout = TimeSpan.FromSeconds(25);
-        string[] slugs = { "gangsterlend", "12-stulev-1976" };
+        string[] slugs = { "gangsterlend", "12-stulev-1976", "chernobyl-2019", "sherlok" };
         foreach(var slug in slugs)
         {
             var film = new Film("zona/tvseries/"+slug,slug,"",2020,true,false,"","","",0);
@@ -200,17 +143,12 @@ internal static class Program
             using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(90));
             Log($"BEGIN {slug} S01E01");
             var t=CinemaPlayback.PlayAsync(_owner,film,1,1,0,(p,d)=>Log($"PROGRESS {slug} position={p} duration={d}"),cts.Token);
-            long p0=-1, frames0=-1; bool ok=false; int rounds = 0;
+            long p0=-1, frames0=-1; bool ok=false;
             try {
                 while (!cts.IsCancellationRequested && !t.IsCompleted) {
                     await Task.Delay(1000);
                     var v=CinemaPlayback.ActiveView;
                     if(v==null || t.IsCompleted) break;
-                    if (v.SelectionVerified && !v.BrowserMode && v.BrowserMuted) {
-                        rounds++;
-                        if (rounds is 2 or 6 or 11 or 17)
-                            await CheckFrameAsync(v, slug, rounds == 6);
-                    }
                     long frames=-1;
                     if(v.BrowserMode && v.VideoReady && v.VideoFrame is not null) {
                         var raw=await v.VideoFrame.ExecuteScriptAsync("(()=>{const v=[...document.querySelectorAll('video')].find(v=>v.style.position==='fixed'&&v.style.zIndex==='2'&&!v.error);if(!v)return -1;const q=v.getVideoPlaybackQuality();return q.totalVideoFrames-q.droppedVideoFrames;})()").WaitAsync(TimeSpan.FromSeconds(4));
