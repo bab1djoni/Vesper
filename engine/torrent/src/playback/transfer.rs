@@ -153,9 +153,9 @@ pub(crate) async fn run(
         .dns_resolver(Arc::new(PublicDns))
         .connect_timeout(Duration::from_secs(10))
         .user_agent(if op == "save" {
-            "Vesper/2.5.9 Windows"
+            "Vesper/2.5.10 Windows"
         } else {
-            "Vesper/2.5.9"
+            "Vesper/2.5.10"
         })
         .build()
         .map_err(|_| "local")?;
