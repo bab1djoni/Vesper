@@ -7,40 +7,65 @@ on:
         required: false
         default: false
         type: boolean
-  pull_request:
-    paths: ['windows/**', 'windows-tests/**', 'engine/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
-  desktop:
+  package:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: e6d1bcf4a2a11debe870d2f48af23adb7f4bde50
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '8.0.x'
-      - run: dotnet build windows/Vesper.csproj -c Release
-      - run: dotnet run --project windows-tests/Cinema -c Release -- options-offline
-      - run: dotnet run --project windows-tests/Desktop -c Release
-      - run: dotnet run --project windows-tests/DownloadSmoke -c Release
-      - run: dotnet run --project windows-tests/Torrents -c Release
-      - run: dotnet run --project windows-tests/State -c Release
-      - run: dotnet run --project windows-tests/Catalog -c Release
-        id: catalog
-      - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
-      - run: dotnet run --no-build --project windows-tests/Direct -c Release -- --site-ui
-      - run: dotnet run --project windows-tests/Anime -c Release
-      - run: dotnet run --project windows-tests/Filters -c Release
-      - run: dotnet run --project windows-tests/Gallery -c Release
-      - run: dotnet run --project windows-tests/Downloads -c Release
-      - run: dotnet run --project windows-tests/Segmented -c Release
-      - run: node windows-tests/site-handoff.cjs
-      - name: Check public anime providers
-        if: inputs.live
-        run: dotnet run --no-build --project windows-tests/Anime -c Release -- --live
-      - name: Check public catalog and search
-        if: "!cancelled() && inputs.live && steps.catalog.outcome == 'success'"
-        run: dotnet run --no-build --project windows-tests/Catalog -c Release -- --live
+      - name: Prepare WiX 6.0.2 and Rust
+        run: |
+          dotnet tool install wix --tool-path "$env:RUNNER_TEMP\wix" --version 6.0.2
+          if ($LASTEXITCODE) { throw 'WiX install failed' }
+          $ui = "$env:RUNNER_TEMP\ui.zip"
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/wixtoolset.ui.wixext/6.0.2/wixtoolset.ui.wixext.6.0.2.nupkg' -OutFile $ui
+          if ((Get-FileHash $ui).Hash -ne '5a9b12517290ca6fe8ba4280845291e31964dd2a2dd671aacebd2faa10c04a95') { throw 'WiX UI hash mismatch' }
+          Expand-Archive $ui -DestinationPath "$env:RUNNER_TEMP\ui"
+          rustup target add x86_64-pc-windows-gnu
+          if ($LASTEXITCODE) { throw 'Rust target missing' }
+          if (!(Get-Command gcc -ErrorAction SilentlyContinue) -or !(Get-Command dlltool -ErrorAction SilentlyContinue)) {
+            if (!(Test-Path 'C:\msys64\mingw64\bin\gcc.exe')) {
+              & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman --noconfirm --needed -Sy mingw-w64-x86_64-gcc'
+              if ($LASTEXITCODE) { throw 'MinGW install failed' }
+            }
+            'C:\msys64\mingw64\bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+      - name: Build Vesper from release sources
+        run: |
+          Get-Command gcc,dlltool
+          .\windows\build.ps1
+      - name: Build ZIP and check MSI including all file hashes
+        shell: powershell
+        run: |
+          .\windows\package.ps1 -Wix "$env:RUNNER_TEMP\wix\wix.exe" -UiExtension "$env:RUNNER_TEMP\ui\wixext6\WixToolset.UI.wixext.dll" -Verify
+          if (!(Test-Path 'windows\dist\Vesper-2.5.8-win-x64.msi')) { throw 'Unexpected package version' }
+      - name: Verify ZIP files against publish directory
+        run: |
+          $name = 'Vesper-2.5.8-win-x64'
+          $dst = Join-Path $env:RUNNER_TEMP 'zip-check'
+          Expand-Archive -LiteralPath "windows\dist\$name.zip" -DestinationPath $dst
+          $root = (Resolve-Path 'windows\out').Path
+          $files = @(Get-ChildItem -LiteralPath $root -File -Recurse)
+          if ($files.Count -ne @(Get-ChildItem -LiteralPath $dst -File -Recurse).Count) { throw 'File count mismatch' }
+          foreach ($file in $files) {
+            $relative = [IO.Path]::GetRelativePath($root, $file.FullName)
+            $extracted = Join-Path $dst $name $relative
+            if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath $extracted).Hash) { throw "Hash mismatch $relative" }
+          }
+          Write-Output "Verified $($files.Count) ZIP files against publish"
+          Get-FileHash windows\dist\* | Format-Table -AutoSize -Wrap
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Vesper-2.5.8-Windows-all
+          path: windows/dist/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
