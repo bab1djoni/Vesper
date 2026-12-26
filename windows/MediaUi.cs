@@ -38,7 +38,7 @@ internal static class PosterImageLoader
         {
             Timeout = Timeout.InfiniteTimeSpan,
         };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Vesper", "2.5.8"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Vesper", "2.5.9"));
         client.DefaultRequestHeaders.Accept.ParseAdd("image/jpeg, image/png, image/*;q=0.8");
         client.DefaultRequestHeaders.Accept.ParseAdd("*/*;q=0.5");
         return client;

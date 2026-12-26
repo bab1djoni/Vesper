@@ -162,7 +162,7 @@ impl Session {
         let client = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent("Vesper/2.5.8 Windows")
+            .user_agent("Vesper/2.5.9 Windows")
             .connect_timeout(Duration::from_secs(rules::CONNECT_SECONDS))
             .build()
             .map_err(|_| ())?;

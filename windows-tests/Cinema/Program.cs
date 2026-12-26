@@ -1495,7 +1495,6 @@ internal static class Program
                 label + "-cleans-hidden-webview",
                 $"root_children={_ownerRoot.Children.Count} active_view={CinemaPlayback.ActiveView is not null} " +
                 $"host={PlaybackHost.IsActive(_owner)} windows={Application.Current.Windows.OfType<Window>().Count()}");
-            fixture.DeferPreload = film.Series;
             await CheckSiteMenuAsync(film, season, episode, label, fixture);
         }
         finally
@@ -1824,6 +1823,8 @@ internal static class Program
         CinemaPlayback.ForceBrowserSession = true;
         var oldTimeout = CinemaPlayback.ReadyTimeout;
         long startMs = film.Series ? 1_800_000 : 0;
+        fixture.DeferPreload = film.Series;
+        fixture.RequireStartButton = !film.Series;
         if (film.Series) CinemaPlayback.ReadyTimeout = TimeSpan.FromSeconds(5);
         Task playback = Task.CompletedTask;
         try
@@ -1835,6 +1836,12 @@ internal static class Program
             if (film.Series)
                 Check(view.PositionMs == startMs && await FrameBoolAsync(view, "__qaState.resumed && !__qaState.seeking"),
                     label + "-slow-resume", $"resumed at {view.PositionMs} ms after a seek longer than the startup timeout");
+            else
+                Check(await WaitUntilAsync(() => view.IsPlaying && view.PositionMs >= 1000, 4000, label + "-playing")
+                    && await FrameBoolAsync(view, """
+                        __qaState.startClicks===1 && __qaState.startedEmpty && __qaState.playing &&
+                        __qaState.currentSrc.endsWith('/720/A.mp4')
+                        """), label + "-site-start-button", "one click before source, then playback advances");
             const string open = "document.querySelector('#vesper-options').click()";
             Check(await FrameBoolAsync(view, """
                 (()=>{
@@ -1890,6 +1897,8 @@ internal static class Program
         {
             CinemaPlayback.ReadyTimeout = oldTimeout;
             CinemaPlayback.ForceBrowserSession = false;
+            fixture.RequireStartButton = false;
+            fixture.DeferPreload = false;
             cts.Cancel();
             try { await playback.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { }
         }
