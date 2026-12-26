@@ -135,7 +135,7 @@ def check(binary, driver):
                     assert ready["height"] == height and ready["master"] == row["master"], results
             logged = calls.read_text().splitlines()
             assert [s.split()[0] for s in logged] == ["1080", "720"], logged
-            assert logged[1].endswith("Vesper/2.5.4 Windows"), logged
+            assert logged[1].endswith("Vesper/2.5.5 Windows"), logged
             print("PASS selected only", failed)
 
 
