@@ -92,7 +92,10 @@ internal static class Program
         {
             try
             {
-                await RunAllAsync();
+                if (args.Length == 1 && args[0] == "--episode-playback")
+                    await RunPublicEpisodesAsync();
+                else
+                    await RunAllAsync();
             }
             catch (Exception ex)
             {
@@ -125,6 +128,53 @@ internal static class Program
         int exitCode = _failures == 0 ? 0 : 1;
         Environment.Exit(exitCode);
         return exitCode;
+    }
+
+    private static async Task RunPublicEpisodesAsync()
+    {
+        CinemaPlayback.StartMuted = true;
+        CinemaPlayback.ForceBrowserSession = true;
+        CinemaPlayback.ReadyTimeout = TimeSpan.FromSeconds(25);
+        string[] slugs = { "gangsterlend", "12-stulev-1976", "chernobyl-2019", "sherlok" };
+        foreach(var slug in slugs)
+        {
+            var film = new Film("zona/tvseries/"+slug,slug,"",2020,true,false,"","","",0);
+            var watch=Stopwatch.StartNew();
+            using var cts=new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            Log($"BEGIN {slug} S01E01");
+            var t=CinemaPlayback.PlayAsync(_owner,film,1,1,0,(p,d)=>Log($"PROGRESS {slug} position={p} duration={d}"),cts.Token);
+            long p0=-1, frames0=-1; bool ok=false;
+            try {
+                while (!cts.IsCancellationRequested && !t.IsCompleted) {
+                    await Task.Delay(1000);
+                    var v=CinemaPlayback.ActiveView;
+                    if(v==null || t.IsCompleted) break;
+                    long frames=-1;
+                    if(v.BrowserMode && v.VideoReady && v.VideoFrame is not null) {
+                        var raw=await v.VideoFrame.ExecuteScriptAsync("(()=>{const v=[...document.querySelectorAll('video')].find(v=>v.style.position==='fixed'&&v.style.zIndex==='2'&&!v.error);if(!v)return -1;const q=v.getVideoPlaybackQuality();return q.totalVideoFrames-q.droppedVideoFrames;})()").WaitAsync(TimeSpan.FromSeconds(4));
+                        if (!long.TryParse(raw,out frames)) frames=-1;
+                    }
+                    Log($"SAMPLE {slug} ms={watch.ElapsedMilliseconds} selection={v.SelectionVerified} browser={v.BrowserMode} ready={v.VideoReady} muted={v.BrowserMuted} playing={v.IsPlaying} video={v.VideoWidth}x{v.VideoHeight} position={v.PositionMs} frames={frames}");
+                    if(v.BrowserMode && !v.BrowserMuted) throw new InvalidOperationException("mute");
+                    if(v.SelectionVerified && v.IsPlaying && v.BrowserMuted && frames>=0) {
+                        if(p0<0){p0=v.PositionMs;frames0=frames;}
+                        if(v.PositionMs>=p0+2500 && frames>frames0+1){ok=true;break;}
+                    }
+                    if(v.BrowserMode && watch.Elapsed.TotalSeconds>60) break;
+                }
+                if(t.IsCompleted) await t;
+                Check(ok,slug,$"elapsed={watch.ElapsedMilliseconds} first_position={p0} first_frames={frames0}");
+            } catch(Exception e) {
+                string reason=e.Message;
+                if(!System.Text.RegularExpressions.Regex.IsMatch(reason,@"^[\p{IsCyrillic} .,!?«»0-9–-]{1,190}$")) reason="other";
+                Fail(slug,$"{e.GetType().Name} {reason} elapsed={watch.ElapsedMilliseconds}");
+            } finally {
+                cts.Cancel();
+                try{await t.WaitAsync(TimeSpan.FromSeconds(5));}catch{}
+                TryStopOwnerPlayback();
+                await Task.Delay(200);
+            }
+        }
     }
 
     private static async Task RunAllAsync()

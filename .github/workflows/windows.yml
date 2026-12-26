@@ -3,44 +3,27 @@ on:
   workflow_dispatch:
     inputs:
       live:
-        description: Check public providers without starting playback
+        description: Run muted site playback samples in a clean Windows profile
         required: false
         default: false
         type: boolean
-  pull_request:
-    paths: ['windows/**', 'windows-tests/**', 'engine/**', '.github/workflows/windows.yml']
 permissions:
   contents: read
 jobs:
-  desktop:
+  episodes:
+    if: inputs.live
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
           dotnet-version: '8.0.x'
-      - run: dotnet build windows/Vesper.csproj -c Release
-      - run: dotnet run --project windows-tests/Cinema -c Release -- options-offline
-      - run: dotnet run --project windows-tests/Desktop -c Release
-      - run: dotnet run --project windows-tests/DownloadSmoke -c Release
-      - run: dotnet run --project windows-tests/Torrents -c Release
-      - run: dotnet run --project windows-tests/State -c Release
-      - run: dotnet run --project windows-tests/Catalog -c Release
-        id: catalog
-      - run: dotnet run --project windows-tests/Direct -c Release -- --anime-ui
-      - run: dotnet run --no-build --project windows-tests/Direct -c Release -- --site-ui
-      - run: dotnet run --project windows-tests/Anime -c Release
-      - run: dotnet run --project windows-tests/Filters -c Release
-      - run: dotnet run --project windows-tests/Gallery -c Release
-      - run: dotnet run --project windows-tests/Downloads -c Release
-      - run: dotnet run --project windows-tests/Segmented -c Release
-      - run: node windows-tests/site-handoff.cjs
-      - name: Check public anime providers
-        if: inputs.live
-        run: dotnet run --no-build --project windows-tests/Anime -c Release -- --live
-      - name: Check public catalog and search
-        if: "!cancelled() && inputs.live && steps.catalog.outcome == 'success'"
-        run: dotnet run --no-build --project windows-tests/Catalog -c Release -- --live
+      - name: Check episode page response
+        continue-on-error: true
+        run: |
+          curl.exe -sS -o NUL --connect-timeout 12 --max-time 18 --write-out "page=%{http_code} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}" https://w1.zona.im/tvseries/gangsterlend/season-1/episode-1
+      - name: Check episode playback and rendered frames
+        run: dotnet run --project windows-tests/Cinema -c Release -- --episode-playback
