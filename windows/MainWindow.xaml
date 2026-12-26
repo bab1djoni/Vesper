@@ -1105,14 +1105,8 @@
                                                 <TextBlock Text="Плеер сайта" Style="{StaticResource LabelStyle}" />
                                                 <TextBlock Text="Во время просмотра нажмите «Качество и озвучка» внизу справа. Доступные варианты зависят от фильма или серии."
                                                            Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,6,0,14" />
-                                                <WrapPanel>
-                                                    <Button x:Name="SiteWatchButton" Style="{StaticResource SecondaryButton}" Height="40" Padding="16,0"
-                                                            Margin="0,0,18,0" Content="Открыть плеер" Click="DetailWatch_Click" />
-                                                    <CheckBox x:Name="SiteShareAudio" IsChecked="True" Content="Звук для трансляции в Discord"
-                                                              Style="{StaticResource FilterCheckBoxStyle}" VerticalAlignment="Center"
-                                                              IsEnabled="{Binding IsEnabled, ElementName=SiteWatchButton}"
-                                                              ToolTip="По умолчанию звук работает в процессе браузера, чтобы зрители слышали фильм. Снимите флажок до запуска плеера, чтобы вернуть аудиослужбу в отдельный процесс. Выбор действует до закрытия Vesper." />
-                                                </WrapPanel>
+                                                <Button x:Name="SiteWatchButton" Style="{StaticResource SecondaryButton}" Height="40" Padding="16,0"
+                                                        HorizontalAlignment="Left" Content="Открыть плеер" Click="DetailWatch_Click" />
                                                 <TextBlock x:Name="SiteError" Visibility="Collapsed" Style="{StaticResource CaptionStyle}"
                                                            TextWrapping="Wrap" Margin="0,10,0,0" />
                                                 <Button x:Name="SiteOtherButton" Style="{StaticResource SecondaryButton}" Height="40" Margin="0,10,0,0"

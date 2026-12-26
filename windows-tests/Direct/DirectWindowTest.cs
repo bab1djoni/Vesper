@@ -87,23 +87,8 @@ internal static class DirectWindowTest
                             throw new Exception("Site tab must wait for an explicit click");
                         if (siteOnly)
                         {
-                            var share = (CheckBox)window.FindName("SiteShareAudio");
-                            var selection = (ISiteSelection)window;
-                            if (!share.IsVisible || !share.IsEnabled || !selection.ShareAudio)
-                                throw new Exception("Site audio sharing must be enabled before the first launch");
-                            var shared = CinemaPlayerView.BrowserConfiguration(selection);
-                            const string audioFlag = "--disable-features=AudioServiceOutOfProcess";
-                            if (!shared.Arguments.Contains(audioFlag))
-                                throw new Exception("The default site player must use the capture-compatible browser");
-                            share.IsChecked = false;
-                            var normal = CinemaPlayerView.BrowserConfiguration(selection);
-                            if (shared.Folder == normal.Folder || normal.Arguments.Contains(audioFlag)
-                                || normal != CinemaPlayerView.BrowserConfiguration(null))
-                                throw new Exception("Opting out must restore a separate browser with isolated audio");
-                            share.IsChecked = true;
-                            if (CinemaPlayerView.BrowserConfiguration(selection) != shared)
-                                throw new Exception("Re-enabling audio sharing must restore the default browser");
-                            Console.WriteLine("PASS site audio sharing by default, opt-out and re-enable");
+                            if (window.FindName("SiteShareAudio") != null)
+                                throw new Exception("Site audio capture must not have a switch");
                             for (int i = 0; i < 100 && Volatile.Read(ref discoveries) == 0; i++) await Task.Delay(50);
                             if (button.IsEnabled || discoveries != 1 || CinemaPlayback.PageFetchCount != 1
                                 || CinemaPlayback.PrepareCacheHits == 0)
@@ -153,6 +138,7 @@ internal static class DirectWindowTest
                                     row.Option.Height == 720 ? first!.Url : second!.Url);
                             await CheckSourceSwitchAsync(window, prepared, second!);
                             await CheckSeriesPreparationAsync(window, film, site, providers);
+                            await CheckSiteAudioAsync();
                             await ScrollTests.CatalogAsync(window, film);
                             CheckCatalogNavigation(window);
                             done.TrySetResult(Array.Empty<StreamOption>());
@@ -228,6 +214,26 @@ internal static class DirectWindowTest
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return done.Task.WaitAsync(TimeSpan.FromSeconds(playOk ? 150 : 75));
+    }
+
+    private static async Task CheckSiteAudioAsync()
+    {
+        const string audioFlag = "--disable-features=AudioServiceOutOfProcess";
+        var playback = CinemaPlayerView.PlaybackConfiguration();
+        var discovery = CinemaPlayerView.DiscoveryConfiguration();
+        if (!playback.Arguments.Contains(audioFlag) || discovery.Arguments.Contains(audioFlag)
+            || string.Equals(playback.Folder, discovery.Folder, StringComparison.OrdinalIgnoreCase))
+            throw new Exception("Only the site player must use the capture-compatible WebView2 profile");
+
+        var timeout = TimeSpan.FromSeconds(15);
+        var search = await CinemaPlayerView.GetDiscoveryEnvironmentAsync(timeout, CancellationToken.None);
+        var player = await CinemaPlayerView.GetPlaybackEnvironmentAsync(timeout, CancellationToken.None);
+        var reopened = await CinemaPlayerView.GetPlaybackEnvironmentAsync(timeout, CancellationToken.None);
+        if (!string.Equals(search.UserDataFolder, discovery.Folder, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(player.UserDataFolder, playback.Folder, StringComparison.OrdinalIgnoreCase)
+            || !ReferenceEquals(player, reopened))
+            throw new Exception("Opening and reopening the player must reuse the playback profile");
+        Console.WriteLine("PASS site audio capture without a switch, separate discovery and reused playback profile");
     }
 
     private static void CheckCatalogNavigation(MainWindow window)
