@@ -21,10 +21,25 @@ struct VideoFile: Decodable, Identifiable {
     var id: Int { index }
     let name: String
 }
-private struct Reply: Decodable {
+struct TorrentReply: Decodable {
     let results: [Release]?
     let files: [VideoFile]?
     let url: URL?
+    private let error: String?
+
+    var openFailure: String? {
+        // The engine also sends "episode" when it offers a choice of files.
+        if let files, !files.isEmpty { return nil }
+        switch error {
+        case "metadata": return "Не удалось прочитать список файлов раздачи. Сиды из каталога могут быть недоступны. Попробуйте другую раздачу."
+        case "episode": return "Не удалось выбрать видеофайл. Откройте раздачу ещё раз или выберите другую."
+        case "unavailable": return "Раздача недоступна. Обновите список и выберите другую."
+        case "network": return "Не удалось связаться с каталогом раздач. Проверьте подключение и повторите попытку."
+        case "storage": return "Не удалось создать кэш видео. Проверьте свободное место на диске."
+        case "local": return "Не удалось запустить локальный видеопоток. Повторите попытку."
+        default: return nil
+        }
+    }
 }
 final class EngineProcess {
     let process = Process()
@@ -130,7 +145,7 @@ final class EngineProcess {
         let data:Data
         let matches:[Release]
         init(_ data:Data) throws {
-            guard let matches=try JSONDecoder().decode(Reply.self,from:data).results else {
+            guard let matches=try JSONDecoder().decode(TorrentReply.self,from:data).results else {
                 throw URLError(.badServerResponse)
             }
             self.data=data
@@ -228,7 +243,12 @@ final class EngineProcess {
                 for try await line in p.output.fileHandleForReading.bytes.lines {
                     try Task.checkCancellation()
                     let data = Data(line.utf8)
-                    let result = try JSONDecoder().decode(Reply.self,from:data)
+                    let result = try JSONDecoder().decode(TorrentReply.self,from:data)
+                    if let message = result.openFailure {
+                        files = []
+                        status = message
+                        return
+                    }
                     if let options = result.files {
                         if !download, selectedIndex == nil, let resumeFile, options.contains(where: { $0.index == resumeFile }) {
                             choose(resumeFile)
