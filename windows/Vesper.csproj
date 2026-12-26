@@ -13,7 +13,7 @@
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Vesper.ico</ApplicationIcon>
-    <Version>2.5.4</Version>
+    <Version>2.5.5</Version>
     <Product>Vesper</Product>
     <AssemblyTitle>Vesper</AssemblyTitle>
     <Company>Vesper</Company>

@@ -734,7 +734,7 @@ internal static class CinemaPlayback
             MaxConnectionsPerServer = 8
         };
         HttpClient client = new(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.4 Windows");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Vesper/2.5.5 Windows");
         return client;
     }
 
