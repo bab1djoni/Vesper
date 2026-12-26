@@ -183,9 +183,28 @@ impl Video {
         }
         let mut data = vec![0; (len as u64).min(self.length - at) as usize];
         let offset = self.start + at;
-        // A stream may have concurrent Range requests, but the piece scheduler
-        // tracks one active window. Release it between blocks and on cancellation.
-        let _turn = self.reading.lock().await;
+        let cached = |out: &mut [u8]| {
+            self.shared
+                .window
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .read(offset, out)
+        };
+        // Only one Range can steer prefetch. A concurrent cache hit may finish
+        // immediately without redirecting the window away from a pending miss.
+        let _turn = match self.reading.try_lock() {
+            Ok(turn) => turn,
+            Err(_) => {
+                let n = cached(&mut data)?;
+                if n > 0 {
+                    data.truncate(n);
+                    return Ok(data);
+                }
+                self.reading.lock().await
+            }
+        };
         let mut changed = self.shared.changed.subscribe();
         if self
             .shared
@@ -199,14 +218,7 @@ impl Video {
             self.shared.wake();
         }
         loop {
-            let n = self
-                .shared
-                .window
-                .lock()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .read(offset, &mut data)?;
+            let n = cached(&mut data)?;
             if n > 0 {
                 data.truncate(n);
                 return Ok(data);
@@ -214,4 +226,73 @@ impl Video {
             changed.changed().await.map_err(|_| ErrorKind::BrokenPipe)?;
         }
     }
+}
+
+#[tokio::test]
+async fn cached_range_does_not_wait_for_or_redirect_a_missing_piece() {
+    use futures_util::FutureExt;
+    use sha1::{Digest, Sha1};
+    use window::BLOCK;
+
+    let piece = vec![7; BLOCK];
+    let length = 4 * BLOCK as u64;
+    let mut window = Window::new(length, BLOCK, &Sha1::digest(&piece).repeat(4)).unwrap();
+    window.start(0..length, 0);
+    let first = window.claim(1, |i| i == 0).unwrap();
+    assert!(window.accept(1, first, &piece).unwrap());
+    let video = Video {
+        shared: Arc::new(Shared {
+            attempts: Default::default(),
+            connected: Default::default(),
+            received: Default::default(),
+            sources: Default::default(),
+            metadata: Default::default(),
+            metadata_slots: Semaphore::new(2),
+            window: Mutex::new(Some(window)),
+            changed: watch::channel(()).0,
+        }),
+        start: 0,
+        length,
+        extension: ".mkv",
+        reading: Default::default(),
+    };
+    let coverage = || {
+        video
+            .shared
+            .window
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .coverage()
+            .0
+    };
+    let missing = video.read(BLOCK as u64, 2);
+    tokio::pin!(missing);
+    assert!(futures_util::poll!(&mut missing).is_pending());
+    assert_eq!(coverage(), 0);
+
+    // A second miss must still queue. A hit stops exactly at the next piece.
+    assert!(video.read(2 * BLOCK as u64, 1).now_or_never().is_none());
+    let cached = video.read(BLOCK as u64 - 1, 2).now_or_never();
+    assert_eq!(
+        cached.expect("cached Range blocked by a miss").unwrap(),
+        [7]
+    );
+    assert_eq!(coverage(), 0);
+
+    {
+        let mut guard = video.shared.window.lock().unwrap();
+        let window = guard.as_mut().unwrap();
+        let next = window.claim(1, |_| true).unwrap();
+        assert_eq!(next.piece, 1);
+        assert!(window.accept(1, next, &piece).unwrap());
+    }
+    video.shared.wake();
+    assert_eq!(missing.now_or_never().unwrap().unwrap(), [7, 7]);
+    // Uncontended reads must still move the normal prefetch window on cache hits.
+    assert!(video.read(2 * BLOCK as u64, 1).now_or_never().is_none());
+    assert_eq!(coverage(), 0);
+    assert_eq!(video.read(0, 1).await.unwrap(), [7]);
+    assert_eq!(coverage(), 2 * BLOCK as u64);
 }
