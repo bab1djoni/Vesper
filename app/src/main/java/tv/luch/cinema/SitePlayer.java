@@ -30,9 +30,10 @@ public final class SitePlayer extends Stage {
     private boolean waitForFrame;
     private TextView loadingText;
     private long openedAt,seekAt,basicStartDeadline;
-    private int delay,resourceErrors;
-    private boolean opening,requested,hasMetadata,playing,buffering;
-    private final Runnable timeout=this::slowOpening;
+    private int resourceErrors;
+    private boolean requested,hasMetadata,playing,buffering;
+    private final PlayerState.Opening opening=new PlayerState.Opening();
+    private final Runnable timeout=this::startOpening;
     private boolean recovering;
     private final Runnable recoveryTimeout=()->{if(page!=null&&recovering&&!gone())failed();};
 
@@ -43,22 +44,22 @@ public final class SitePlayer extends Stage {
                 (SystemClock.elapsedRealtime()-openedAt)+" resourceErrors="+resourceErrors);
     }
     private void startOpening(){
+        if(page==null||gone())return;
         root.removeCallbacks(timeout);
-        opening=true;delay=0;
-        root.postDelayed(timeout,8000);
+        int previous=opening.delay;
+        long next=opening.update(SystemClock.elapsedRealtime());
+        if(next>0)root.postDelayed(timeout,next);
+        if(previous==opening.delay)return;
+        if(controls!=null&&!manual)controls.delay(opening.delay);
+        if(loading!=null)showDelay();
     }
     private void endOpening(){
         root.removeCallbacks(timeout);
-        opening=false;delay=0;
+        opening.end();
     }
-    private void slowOpening(){
-        if(!opening||page==null||gone())return;
-        delay++;
-        if(delay==1)root.postDelayed(timeout,12000);
-        if(controls!=null&&!manual)controls.delay(delay);
-        if(loading==null)return;
+    private void showDelay(){
         loadingText.setText("Ждём ответ источника…");
-        if(delay==2){
+        if(opening.delay==2){
             TextView back=btn(loading,"Назад",BACK,null,48,330,140,this::finish);
             TextView again=btn(loading,"Повторить",AGAIN,null,200,330,170,this::retryOpening);
             TextView more=btn(loading,"Другие источники",TUNE,null,382,330,225,this::providers);
@@ -173,9 +174,10 @@ public final class SitePlayer extends Stage {
         if(state.started)basicStartDeadline=0;
         boolean starting=state.starting||!state.started&&state.playing;
         if(state.opening()){
-            if(!opening||starting&&!requested)startOpening();
-            if(state.retry){root.removeCallbacks(timeout);delay=2;}
-        }else if(opening)endOpening();
+            if(state.starting&&!requested&&opening.delay==2)endOpening();
+            if(!opening.active())startOpening();
+            if(state.retry){root.removeCallbacks(timeout);opening.delay=2;}
+        }else if(opening.active())endOpening();
         if(starting&&!requested)mark("start");
         requested=starting;
         if(state.seeking&&seekAt==0)seekAt=SystemClock.elapsedRealtime();
@@ -193,7 +195,7 @@ public final class SitePlayer extends Stage {
         }
         history.observe(state,basic);
         saveHistory(false);
-        if(!manual)controls.update(state,delay);
+        if(!manual)controls.update(state,opening.delay);
     }
     private void saveHistory(boolean leaving){
         if(filmId==null||filmId.isEmpty())return;
@@ -262,6 +264,7 @@ public final class SitePlayer extends Stage {
             if(now<basicStartDeadline)return;
             basicStartDeadline=now+20000;
             mark("basicStart");
+            endOpening();
             startOpening();
             controls.delay(0);
         }
@@ -421,6 +424,7 @@ public final class SitePlayer extends Stage {
         logo(loading,44,21);
         label(loading,title,46,194,868,65,28,PAPER,2);
         loadingText=label(loading,message,48,267,860,44,17,FOCUS_COLOR,1);
+        if(opening.delay>0)showDelay();
     }
     private void confirmPlayer(){
         if(ready||page==null)return;
@@ -437,7 +441,7 @@ public final class SitePlayer extends Stage {
         dropControls();
         pointer.hide();
         manual=basicEnded=basicStarted=basicPlaying=basicMenu=false;
-        if(recovering)showLoading("Возобновляем после перемотки…");
+        showLoading(recovering?"Возобновляем после перемотки…":"Открываем плеер Кино…");
         tab=0;
         if(!recovering)startOpening();
         if(replaced)fit(generation);
@@ -458,15 +462,15 @@ public final class SitePlayer extends Stage {
         btn(root,"Назад",BACK,null,230,330,135,this::finish);
     }
     void retryOpening(){
-        if(opening&&delay>=2&&!playing)open();
+        if(opening.delay>=2)open();
     }
     private void resetPlayback(){
-        endOpening();
         playing=buffering=requested=hasMetadata=false;
         playbackScreen(false,false);
         seekAt=basicStartDeadline=0;
     }
     private void release(){
+        endOpening();
         resetPlayback();
         recovering=false;
         loading=null;
@@ -474,7 +478,6 @@ public final class SitePlayer extends Stage {
         root.removeCallbacks(recoveryTimeout);
         saveHistory(true);history=new PlayerState.History();
         generation++;ready=false;
-        root.removeCallbacks(timeout);
         dropControls();
         if(pointer!=null){pointer.hide();pointer=null;}
         if(page!=null){
@@ -507,7 +510,7 @@ public final class SitePlayer extends Stage {
 
     @Override public boolean dispatchKeyEvent(KeyEvent event){
         int key=event.getKeyCode();
-        if(!ready&&page!=null&&loading!=null&&delay<2&&(key==23||key==66||key==160))return true;
+        if(!ready&&page!=null&&loading!=null&&opening.delay<2&&(key==23||key==66||key==160))return true;
         if(!ready||page==null||paused||gone())return super.dispatchKeyEvent(event);
         if(manual&&key==KeyEvent.KEYCODE_BACK){
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)exitPointer();

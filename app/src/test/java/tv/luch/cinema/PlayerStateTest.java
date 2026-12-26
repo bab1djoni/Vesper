@@ -4,6 +4,21 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class PlayerStateTest {
+    @Test public void replacingFramesCannotPostponeTheOpeningActions(){
+        PlayerState.Opening opening=new PlayerState.Opening();
+        assertEquals(8000,opening.update(1000));
+        assertEquals(1000,opening.update(8000));
+        assertEquals(12000,opening.update(9000));
+        assertEquals(1,opening.delay);
+        assertEquals(1,opening.update(20999));
+        assertEquals(0,opening.update(21000));
+        assertEquals(2,opening.delay);
+        assertEquals(0,opening.update(34000));
+        opening.end();
+        assertEquals(0,opening.delay);
+        assertEquals(8000,opening.update(35000));
+    }
+
     @Test public void delayedStartsDoNotTreatTheResumePromptAsAStall(){
         assertTrue(PlayerState.parse(PAUSED).opening());
         assertTrue(PlayerState.basic(false,false,false,false).opening());
@@ -16,6 +31,19 @@ public class PlayerStateTest {
         assertTrue(PlayerState.parse("""
             {"version":1,"playing":true,"duration":600000,"waiting":true}
             """).opening());
+    }
+    @Test public void retryBeforeTheFirstFrameDoesNotPauseAStuckVideo(){
+        PlayerState stuck=PlayerState.parse("""
+            {"version":1,"playing":true,"waiting":true,"retry":true}
+            """);
+        assertFalse(stuck.reloadOnRetry(1));
+        assertTrue(stuck.reloadOnRetry(2));
+        assertFalse(PlayerState.parse("""
+            {"version":1,"playing":false,"retry":true}
+            """).reloadOnRetry(2));
+        assertFalse(PlayerState.parse("""
+            {"version":1,"playing":true,"started":true,"waiting":true}
+            """).reloadOnRetry(2));
     }
     @Test public void pauseDuringSeekDoesNotOverwriteLastConfirmedFrame(){
         PlayerState.History h=new PlayerState.History();
