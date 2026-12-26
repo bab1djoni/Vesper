@@ -1505,9 +1505,7 @@ public final class Main extends Stage {
         Film f=cached==null?app.feed.known(seed):cached;
         Panel p=panel(f.name,f.facts().isEmpty()?"Карточка фильма":f.facts());
         app.remember(f);
-        String lastEpisode=app.streamItem(f);
-        if(lastEpisode.isEmpty())lastEpisode=LocalStream.itemBase(app.episode(f));
-        StreamTarget preload=StreamTarget.of(f,f.series?lastEpisode:f.id);
+        StreamTarget preload=StreamTarget.of(f,f.series?lastEpisode(f):f.id);
         if(!f.series||app.resumePos(f)>0)streams.preload(p,preload);
         if(!f.series&&!AnimeCatalog.owns(f)&&app.prefs.getBoolean("prefetchVideo",true))
             streams.prepare(p,StreamTarget.of(f,f.id),false);
@@ -1693,20 +1691,21 @@ public final class Main extends Stage {
             .putExtra("card",f.web).putExtra("film",f.id).putExtra("name",target.title())
             .putExtra("season",target.season).putExtra("episode",target.episode),13);
     }
-    void cinemaSeason(Film f,String url){
+    void cinemaSeason(Film f,String url,boolean selected){
+        String season=url.substring(url.lastIndexOf('-')+1);
         Panel p=panel(f.name,"Получаем список серий…");
         app.cinema.episodes(url,map->{
             if(!p.active())return;
-            p.subtitle.setText(map.isEmpty()?"Список серий недоступен":"Сезон "+url.substring(url.lastIndexOf('-')+1));
+            p.subtitle.setText(map.isEmpty()?"Список серий недоступен":"Сезон "+season);
             if(map.isEmpty()){
-                p.item("Указать сезон и серию",RIGHT,()->episodes(f));
-                p.item("Повторить",AGAIN,()->{pop();cinemaSeason(f,url);});
+                p.item("Указать сезон и серию",RIGHT,()->pickEpisode(f,selected?season:""));
+                p.item("Повторить",AGAIN,()->{pop();cinemaSeason(f,url,selected);});
             }
             else {
                 p.reload=()->{
                     p.clear();
                     for(int ep:map.keySet()){
-                        String key=f.id+":"+url.substring(url.lastIndexOf('-')+1)+":"+ep;
+                        String key=f.id+":"+season+":"+ep;
                         long pos=app.mediaPos(key);
                         p.item(map.get(ep)+(pos>0?"\u2003"+Luch.time(pos):""),app.episodeDone(key)?CHECK:RIGHT,()->streams.choose(StreamTarget.of(f,key),null));
                     }
@@ -1722,7 +1721,7 @@ public final class Main extends Stage {
                 Panel p=panel("Сезоны","Выберите сезон и серию для просмотра в Vesper.");
                 for(int i=0;i<list.length();i++){
                     String url=list.optString(i);
-                    if(CinemaWeb.allowed(url))p.item("Сезон "+url.substring(url.lastIndexOf('-')+1),PLAY,()->cinemaSeason(f,url));
+                    if(CinemaWeb.allowed(url))p.item("Сезон "+url.substring(url.lastIndexOf('-')+1),PLAY,()->cinemaSeason(f,url,true));
                 }
                 p.item("Указать сезон и серию",RIGHT,()->episodes(f));
                 return;
@@ -1730,7 +1729,7 @@ public final class Main extends Stage {
         }catch(JSONException ignored){}
         if(f.series){
             String base=f.web.replaceFirst("/season-[0-9]+$","");
-            cinemaSeason(f,base+"/season-1");
+            cinemaSeason(f,base+"/season-1",false);
         }else launchCinema(StreamTarget.of(f,f.id));
     }
     // Release feeds do not always have a matching season guide. Never invent episode counts.
@@ -1748,23 +1747,46 @@ public final class Main extends Stage {
             return;
         }
         int first=start==0?1:start,last=start==0?count:Math.min(count,start+24);
+        String previous=lastEpisode(f);
         for(int i=first;i<=last;i++){
             int n=latest&&start==0?count-i+1:i;
             String key=f.id+":"+season+":"+n;
             long time=app.mediaPos(key);
             TextView item=p.item("Серия "+n+(time>0?"      "+Luch.time(time):""),app.episodeDone(key)?CHECK:RIGHT,
                 ()->streams.choose(StreamTarget.of(f,key),null));
-            if(key.equals(app.episode(f))||key.equals(app.streamItem(f)))focus(item);
+            if(key.equals(previous))focus(item);
         }
+    }
+    static String lastEpisode(String local,String streamed){
+        return streamed.isEmpty()?LocalStream.itemBase(local):streamed;
+    }
+    private String lastEpisode(Film f){
+        return lastEpisode(app.episode(f),app.streamItem(f));
+    }
+    static int[] episodeSelection(StreamTarget previous,String selectedSeason){
+        if(selectedSeason.matches("[1-9][0-9]{0,2}")){
+            int season=Integer.parseInt(selectedSeason);
+            if(previous==null||previous.season!=season)return new int[]{season,1};
+        }
+        return new int[]{previous==null?1:previous.season,previous==null?1:previous.episode};
+    }
+    static void adjustEpisode(int[] number,int n,int key){
+        int next=number[n]+(key==KeyEvent.KEYCODE_DPAD_RIGHT?1:-1);
+        if(next<1||next>(n==0?999:99999))return;
+        number[n]=next;
+        if(n==0)number[1]=1;
     }
     void episodes(Film f){
         if(AnimeCatalog.owns(f)){
             int count=AnimeCatalog.value(f,"episodes");
             if(count>0){animeEpisodes(f,count,0);return;}
         }
+        pickEpisode(f,"");
+    }
+    void pickEpisode(Film f,String selectedSeason){
         Panel p=panel(f.name,"Выберите сезон и серию стрелками влево и вправо.");
-        StreamTarget previous=StreamTarget.of(f,LocalStream.itemBase(app.episode(f)));
-        int[] number={previous==null?1:previous.season,previous==null?1:previous.episode};
+        StreamTarget previous=StreamTarget.of(f,lastEpisode(f));
+        int[] number=episodeSelection(previous,selectedSeason);
         TextView[] fields=new TextView[2];
         Runnable update=()->{
             fields[0].setText("Сезон    ‹  "+number[0]+"  ›");
@@ -1778,8 +1800,7 @@ public final class Main extends Stage {
                 if(k==19)focus(n==0?p.back:fields[0]);
                 else if(k==20)focus(p.list.getChildAt(n+1));
                 else{
-                    number[n]=Math.max(1,Math.min(n==0?999:99999,number[n]+(k==22?1:-1)));
-                    if(n==0)number[1]=1;
+                    adjustEpisode(number,n,k);
                     update.run();
                 }
                 return true;

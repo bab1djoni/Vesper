@@ -1151,6 +1151,46 @@ await Check("search combines providers, removes duplicates and honors the query 
     }
 });
 
+await Check("artwork probe checks a ranged GET when HEAD is inconclusive", async () =>
+{
+    foreach (int status in new[] { 200, 400, 403, 405 })
+    {
+        var handler = new ArtworkHandler(status, 206);
+        using var client = new HttpClient(handler);
+        bool? valid = await CatalogHttp.ProbeAsync(client, "https://example.org/frame.jpg", default);
+        Assert(valid == true && handler.Range == "bytes=0-0", $"HEAD {status} hid a valid image");
+    }
+    foreach (int status in new[] { 200, 404, 410 })
+    {
+        var handler = new ArtworkHandler(status, 206, headLength: 4096);
+        using var client = new HttpClient(handler);
+        bool? valid = await CatalogHttp.ProbeAsync(client, "https://example.org/frame.jpg", default);
+        Assert(valid == (status == 200) && handler.Range == null, $"retried a definitive HEAD {status}");
+    }
+});
+
+await Check("a rejected range request does not mark artwork as missing", async () =>
+{
+    foreach (int head in new[] { 405, 400, 403 })
+    foreach (int get in new[] { 400, 403 })
+    {
+        var handler = new ArtworkHandler(head, get);
+        using var client = new HttpClient(handler);
+        bool? valid = await CatalogHttp.ProbeAsync(client, "https://example.org/frame.jpg", default);
+        Assert(valid == null && handler.Range == "bytes=0-0", $"cached HEAD {head} and ranged GET {get} as missing");
+    }
+});
+
+await Check("artwork probe rejects empty GET responses and accepts small images", async () =>
+{
+    foreach (var (status, size) in new[] { (200, 0), (200, 100), (206, 100) })
+    {
+        using var client = new HttpClient(new ArtworkHandler(405, status, size));
+        bool? valid = await CatalogHttp.ProbeAsync(client, "https://example.org/frame.jpg", default);
+        Assert(valid == (size > 0), $"incorrect GET {status} verdict for an image of {size} bytes");
+    }
+});
+
 await Check("catalog pager shares keys across pages and stops repeated pages", () =>
 {
     var pager = new CatalogPager();
@@ -1992,3 +2032,20 @@ if (live)
 }
 
 return failures == 0 ? 0 : 1;
+
+sealed class ArtworkHandler(int headStatus, int getStatus, int size = 4096, int headLength = 0) : HttpMessageHandler
+{
+    public string? Range { get; private set; }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        bool get = request.Method == HttpMethod.Get;
+        if (get) Range = request.Headers.Range?.ToString();
+        int status = get ? getStatus : headStatus;
+        var response = new HttpResponseMessage((System.Net.HttpStatusCode)status);
+        response.Content.Headers.ContentType = new("image/jpeg");
+        response.Content.Headers.ContentLength = !get ? headLength : status == 206 ? 1 : size;
+        if (status == 206) response.Content.Headers.ContentRange = new(0, 0, size);
+        return Task.FromResult(response);
+    }
+}
