@@ -612,6 +612,24 @@ mod tests {
     }
 
     #[test]
+    fn resolution_after_a_dash_does_not_hide_the_episode() {
+        let q = anime(1, 3);
+        let pack = row([1, 1, 1, 28]);
+        check(
+            &q,
+            &pack,
+            &["Frieren.S01E03-1080p.mkv", "Frieren.S01E04-1080p.mkv"],
+            Some(0),
+            &[0],
+        );
+        check(&q, &pack, &["Frieren S01E03 - 720P.mkv"], Some(0), &[0]);
+        check(&q, &pack, &["Frieren.S01E03-04-1080p.mkv"], None, &[]);
+        let exact = row([1, 1, 3, 3]);
+        check(&q, &exact, &["Frieren.S01E04-1080p.mkv"], None, &[]);
+        check(&q, &exact, &["Frieren.S01E04-1080i.mkv"], None, &[]);
+    }
+
+    #[test]
     fn long_series_and_resolution_numbers() {
         let series = row([1, 1, 1, 1100]);
         let mut q = query("Ван-Пис", "One Piece", 1999, 1, 1071, true);

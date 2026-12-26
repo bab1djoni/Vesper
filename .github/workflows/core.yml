@@ -89,7 +89,7 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb start-server
           "$ANDROID_HOME/emulator/emulator" -avd vesper-ci -port 5554 -no-window -no-audio \
-            -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics &
+            -memory 3072 -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics &
           trap 'adb emu kill || true' EXIT
           timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
           bash app/check-tv.sh

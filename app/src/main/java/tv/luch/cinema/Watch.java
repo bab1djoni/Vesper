@@ -350,7 +350,12 @@ public final class Watch extends Stage {
         if(!source.uri.startsWith(CinemaWebMedia.PREFIX)){
             surface=put(root,new PlayerView(this),0,0,960,540);
             surface.setUseController(false);surface.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
-            surface.setFocusable(true);surface.setFocusableInTouchMode(true);focus(surface);
+            // A tap should toggle the panel even when its play button has focus.
+            surface.setFocusable(true);surface.setFocusableInTouchMode(false);focus(surface);
+            surface.setOnClickListener(v->{
+                if(controls==null||overlay.getVisibility()!=View.GONE||controls.menu!=null)return;
+                if(controls.visible())controls.hide();else controls.show();
+            });
         }
         overlay=put(root,frame(),0,0,960,540);
         wash(overlay,960,540,true,alpha(INK,236),INK);

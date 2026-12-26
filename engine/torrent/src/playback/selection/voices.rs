@@ -288,7 +288,9 @@ fn audio(input: &Value) -> Option<usize> {
         }
         let exact = input["subtitle"] != true
             && !display(studio).is_empty()
-            && (same_studio(studio, label) || same_studio(studio, text(&row["name"])));
+            && (same_studio(studio, text(&row["title"]))
+                || same_studio(studio, label)
+                || same_studio(studio, text(&row["name"])));
         let score = if exact {
             4
         } else {
@@ -387,6 +389,19 @@ mod tests {
         let input = json!({"studio":"SENU",
             "rows":[{"label":"SENU 2","language":"ru"},{"label":"SENU","language":"ru"}]});
         assert_eq!(audio(&input), Some(1));
+    }
+
+    #[test]
+    fn vlc_track_title_matches_before_number_and_language_are_added() {
+        let mut input = json!({"studio":"SENU", "rows":[
+            {"id":1,"title":"SENU 2","label":"Track 1 - [Russian] SENU 2",
+             "name":"SENU 2 · Русский","language":"rus"},
+            {"id":2,"title":"SENU","label":"Track 2 - [Russian] SENU",
+             "name":"SENU · Русский","language":"rus"}
+        ]});
+        assert_eq!(audio(&input), Some(1));
+        input["saved"] = json!({"id":1,"label":"SENU 2 · Русский"});
+        assert_eq!(audio(&input), Some(0));
     }
 
     #[test]

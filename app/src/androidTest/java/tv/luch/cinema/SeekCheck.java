@@ -4,7 +4,9 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.media.*;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import androidx.media3.common.Player;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -247,9 +249,28 @@ final class SeekCheck {
             movie.delete();
         }
     }
+    private void tapVideo(boolean expectedVisible){
+        int[] center=new int[2];
+        test.runOnMainSync(()->{
+            watch.surface.getLocationOnScreen(center);
+            center[0]+=watch.surface.getWidth()/2;
+            center[1]+=watch.surface.getHeight()/2;
+        });
+        long down=SystemClock.uptimeMillis();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,center[0],center[1],0);
+            try{test.sendPointerSync(event);}finally{event.recycle();}
+        }
+        test.waitForIdleSync();
+        boolean[] ok={false};
+        test.runOnMainSync(()->ok[0]=watch.controls.visible()==expectedVisible&&watch.player.getPlayWhenReady());
+        if(!ok[0])throw new AssertionError("Tap should set controls visible="+expectedVisible+" without pausing");
+    }
     private String playAndSeek(Intent intent)throws Exception{
             watch=(Watch)test.startActivitySync(intent);
             await(80000,true);
+            tapVideo(true);
+            tapVideo(false);
             if(watch.russianAudioOnly()){
                 String[] language={""};
                 test.runOnMainSync(()->language[0]=watch.player.getAudioFormat().language);
