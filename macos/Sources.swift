@@ -1,5 +1,22 @@
 import Foundation
 
+// A duration or a loaded iframe alone does not mean the playback clock is moving.
+struct SitePlaybackWatch {
+    private var lastProgress: ContinuousClock.Instant
+    private var lastPosition: Double?
+
+    init(now: ContinuousClock.Instant = .now) { lastProgress = now }
+
+    mutating func stalled(ready: Bool, waiting: Bool, paused: Bool, position: Double,
+                          now: ContinuousClock.Instant = .now) -> Bool {
+        if ready && !waiting && (paused || position != lastPosition) {
+            lastProgress = now
+        }
+        lastPosition = position
+        return lastProgress.duration(to: now) >= .seconds(12)
+    }
+}
+
 struct Playback: Identifiable {
     let id = UUID()
     let mark: Mark
@@ -114,7 +131,7 @@ struct Lookup: Encodable {
         if op=="prepare" {
             guard let selected,selected.provider=="anidub",let master=selected.master else {throw URLError(.badURL)}
             request=["op":"provider","mode":"refresh","provider":"anidub","master":master,
-                     "height":selected.height,"userAgent":download ? "Vesper/2.5.7 Windows" : "Vesper/2.5.7"]
+                     "height":selected.height,"userAgent":download ? "Vesper/2.5.8 Windows" : "Vesper/2.5.8"]
         } else if op=="sources",let film,!film.anime {
             let video:[String:Any]=["filmId":film.id,"title":film.title,"original":film.original,
                 "year":film.year,"poster":film.poster,"minutes":film.minutes,

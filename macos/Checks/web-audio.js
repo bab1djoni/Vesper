@@ -146,3 +146,27 @@ tick();
 assert.deepEqual(initialLevels, [0.04]);
 assert.equal(video.volume, 1);
 console.log('Web frame volume check passed');
+
+// With preload=none the video cannot report metadata until play() is requested.
+let starts = 0;
+video = stream(true);
+Object.assign(video, {
+    src:'https://example.invalid/episode.mp4', paused:true, readyState:0,
+    currentTime:0, duration:NaN,
+    play(){ starts++; return Promise.resolve(); }
+});
+frame.document.querySelector = selector => selector === 'video' ? video : null;
+frame.webkit.messageHandlers.clock.postMessage = data => message=data;
+frame.initialVolume = 0;
+vm.runInNewContext(script,frame);
+for(let n=0;n<12;n++) tick();
+assert.equal(starts,1);
+assert.equal(video.muted,true);
+video.readyState=4;
+video.duration=500;
+video.paused=false;
+tick();
+video.paused=true;
+tick();
+assert.equal(starts,1,'must respect pause after playback began');
+console.log('Web startup check passed');

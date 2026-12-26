@@ -40,6 +40,7 @@ internal sealed class OfflineOptionsFixture
     public int Season { get; }
     public int Episode { get; }
     public bool IncludeEpisodeLink { get; }
+    public bool DeferPreload { get; set; }
     public IReadOnlyList<OfflineExpectedOption> ExpectedOptions { get; }
 
     public int MainPageRequests { get { lock (_gate) return _mainPageRequests; } }
@@ -58,7 +59,8 @@ internal sealed class OfflineOptionsFixture
         int episode,
         string pageFixtureBody,
         bool includeEpisodeLink = true,
-        int switchDelayMs = 1000)
+        int switchDelayMs = 1000,
+        int resumeDelayMs = 0)
     {
         CaseKey = caseKey;
         MainPath = mainPath.TrimEnd('/');
@@ -71,7 +73,7 @@ internal sealed class OfflineOptionsFixture
 
         _playerPath = "/embed/" + Uri.EscapeDataString(caseKey);
         _mainHtml = BuildMainPageHtml();
-        _playerHtml = BuildPlayerHtml(switchDelayMs);
+        _playerHtml = BuildPlayerHtml(switchDelayMs, resumeDelayMs);
         ExpectedOptions = BuildExpectedOptions(caseKey);
         _expectedUrls = new HashSet<string>(ExpectedOptions.Select(o => o.Url), StringComparer.Ordinal);
         _manifestsByPath = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -112,13 +114,14 @@ internal sealed class OfflineOptionsFixture
         return builder.ToString();
     }
 
-    private string BuildPlayerHtml(int switchDelayMs)
+    private string BuildPlayerHtml(int switchDelayMs, int resumeDelayMs)
     {
         var config = new
         {
             durationMs = DurationMs,
             caseKey = CaseKey,
             switchDelayMs = switchDelayMs,
+            resumeDelayMs,
             mediaBase = MediaOrigin + "/" + CaseKey,
             manifestBase = PlayerOrigin + "/hls/" + CaseKey,
             blobBase = "blob:" + PlayerOrigin + "/" + CaseKey + "-",
@@ -204,7 +207,8 @@ internal sealed class OfflineOptionsFixture
             string.Equals(path, PlayerPath, StringComparison.Ordinal))
         {
             lock (_gate) _playerDocumentRequests++;
-            e.Response = CreateResponse(environment, 200, "OK", "text/html; charset=utf-8", _playerHtml);
+            string html = _playerHtml.Replace("__PRELOAD__", DeferPreload ? "none" : "auto", StringComparison.Ordinal);
+            e.Response = CreateResponse(environment, 200, "OK", "text/html; charset=utf-8", html);
             return true;
         }
 
@@ -260,7 +264,7 @@ internal sealed class OfflineOptionsFixture
     private const string PlayerTemplate = """
         <!doctype html><html><head><meta charset="utf-8"><title>QA Player</title></head><body>
         <div class="video-js vjs-paused">
-          <video id="player_html5_api" class="vjs-tech" playsinline muted></video>
+          <video id="player_html5_api" class="vjs-tech" playsinline muted preload="__PRELOAD__"></video>
           <button type="button" class="vjs-quality-button" aria-label="Качество и озвучка">Качество и озвучка</button>
         </div>
         <script>
@@ -291,16 +295,23 @@ internal sealed class OfflineOptionsFixture
             get: function(){ return state.currentSrc; },
             set: function(v){ state.currentSrc = String(v || ''); }
           });
-          Object.defineProperty(video, 'readyState', { configurable: true, get: function(){ return 4; } });
+          Object.defineProperty(video, 'readyState', { configurable: true, get: function(){ return video.preload==='none' ? 0 : 4; } });
           Object.defineProperty(video, 'duration', { configurable: true, get: function(){ return CFG.durationMs / 1000; } });
           Object.defineProperty(video, 'videoWidth', { configurable: true, get: function(){ return state.width; } });
           Object.defineProperty(video, 'videoHeight', { configurable: true, get: function(){ return state.height; } });
           Object.defineProperty(video, 'error', { configurable: true, get: function(){ return null; } });
-          Object.defineProperty(video, 'paused', { configurable: true, get: function(){ return false; } });
+          Object.defineProperty(video, 'paused', { configurable: true, get: function(){ return video.preload==='none'; } });
           Object.defineProperty(video, 'ended', { configurable: true, get: function(){ return false; } });
-          Object.defineProperty(video, 'seeking', { configurable: true, get: function(){ return false; } });
+          Object.defineProperty(video, 'seeking', { configurable: true, get: function(){ return !!state.seeking; } });
           Object.defineProperty(video, 'mediaKeys', { configurable: true, get: function(){ return null; } });
-          video.play = function(){ return Promise.resolve(); };
+          video.play = function(){
+            if(CFG.resumeDelayMs && video.currentTime>0 && !state.resumed){
+              state.resumed = true;
+              state.seeking = true;
+              setTimeout(function(){ state.seeking = false; }, CFG.resumeDelayMs);
+            }
+            return Promise.resolve();
+          };
           video.pause = function(){ return undefined; };
 
           function targetFor(qId, aId) {

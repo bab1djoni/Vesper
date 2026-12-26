@@ -21,6 +21,41 @@ extension Catalog {
 }
 
 @main struct Checks {
+    static func checkSitePlaybackWatch() {
+        let start = ContinuousClock.now
+        var watch = SitePlaybackWatch(now: start)
+        func stalled(_ time: Int, ready: Bool = false, waiting: Bool = true,
+                     paused: Bool = false, position: Double = 0) -> Bool {
+            watch.stalled(ready: ready, waiting: waiting, paused: paused, position: position,
+                          now: start.advanced(by: .seconds(time)))
+        }
+        precondition(!stalled(11))
+        precondition(stalled(12)) // No response from the site.
+        precondition(stalled(13, ready:true)) // Duration is available, still buffering.
+        precondition(!stalled(14, ready:true, waiting:false, position:1))
+        precondition(stalled(26, ready:true, waiting:false, position:1))
+        precondition(!stalled(27, ready:true, waiting:false, paused:true, position:1))
+        precondition(!stalled(50, ready:true, waiting:false, paused:true, position:1))
+        precondition(stalled(62, ready:true, position:1))
+        precondition(!stalled(63, ready:true, waiting:false, position:2))
+    }
+
+    static func checkTorrentReplies() throws {
+        func reply(_ json: String) throws -> TorrentReply {
+            try JSONDecoder().decode(TorrentReply.self, from: Data(json.utf8))
+        }
+        let metadata = try reply(#"{"error":"metadata"}"#)
+        precondition(metadata.openFailure == "Не удалось прочитать список файлов раздачи. Сиды из каталога могут быть недоступны. Попробуйте другую раздачу.")
+        let choose = try reply(#"{"error":"episode","files":[{"index":3,"name":"S01E02.mkv","size":1000}]}"#)
+        precondition(choose.openFailure == nil && choose.files?.first?.index == 3)
+        let missing = try reply(#"{"error":"episode"}"#)
+        precondition(missing.openFailure != nil && missing.openFailure != metadata.openFailure)
+        let stream = try reply(#"{"url":"http://127.0.0.1:1234/test.mkv"}"#)
+        precondition(stream.openFailure == nil && stream.url?.port == 1234)
+        let search = try reply(#"{"results":[{"id":"a","title":"Test","audio":"RU","codec":"H264","height":720,"seeds":11,"bytes":1000}],"sources":[]}"#)
+        precondition(search.openFailure == nil && search.results?.first?.id == "a")
+    }
+
     static func checkMirrors() async throws {
         let poster = URL(string:"https://img1.zonapic.com/images/film_240/1/1000.jpg")!
         let cache = URLCache(memoryCapacity:1<<20, diskCapacity:0)
@@ -42,6 +77,8 @@ extension Catalog {
     }
 
     static func main() async throws {
+        checkSitePlaybackWatch()
+        try checkTorrentReplies()
         let stream=Stream(provider:"animego",voice:"JAM CLUB",key:"animego",height:1080,
                           url:URL(string:"https://test.ya-low1.site/ab/Abc12345678/master.m3u8")!)
         precondition(stream.origin=="Плеер сайта" && stream.studio=="JAM CLUB" && stream.quality=="Авто")

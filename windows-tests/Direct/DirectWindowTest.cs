@@ -108,17 +108,36 @@ internal static class DirectWindowTest
                                 calls++;
                                 return Task.FromResult(new CinemaPlayback.CinemaPageResponse(451, ""));
                             };
+                            var other = (Button)window.FindName("SiteOtherButton");
                             try
                             {
                                 launch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                                 var error = (TextBlock)window.FindName("SiteError");
                                 for (int i = 0; i < 100 && !error.IsVisible; i++) await Task.Delay(50);
                                 if (calls != 1 || !error.IsVisible || error.Text != CinemaPlayback.LegalUnavailableMessage
-                                    || !launch.IsEnabled || CinemaPlayback.ActiveView != null)
+                                    || !launch.IsEnabled || !other.IsVisible || CinemaPlayback.ActiveView != null)
                                     throw new Exception($"Site error handling failed: calls={calls} visible={error.IsVisible}");
+
+                                calls = 0;
+                                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                                CinemaPlayback.PageFetchOverride = async (_, token) =>
+                                {
+                                    calls++;
+                                    await release.Task.WaitAsync(token);
+                                    throw new TaskCanceledException("connection timed out", new TimeoutException());
+                                };
+                                launch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                                for (int i = 0; i < 100 && CinemaPlayback.ActiveView is not { IsLoaded: true }; i++) await Task.Delay(50);
+                                bool canLeave = CinemaPlayback.ActiveView is { LoadingVisible: true } opening
+                                    && Buttons(opening).Any(b => b.IsVisible && Equals(b.Content, "Другие источники"));
+                                release.TrySetResult();
+                                if (!canLeave) throw new Exception("Cannot switch sources while the site is loading");
+                                for (int i = 0; i < 100 && !error.IsVisible; i++) await Task.Delay(50);
+                                if (calls != 2 || !error.IsVisible || !error.Text.Contains(CinemaPlayback.PageTimeoutMessage)
+                                    || !error.Text.Contains("Провайдеры") || !launch.IsEnabled || CinemaPlayback.ActiveView != null)
+                                    throw new Exception($"Site timeout did not offer other sources: calls={calls} error={error.Text}");
                             }
                             finally { CinemaPlayback.PageFetchOverride = null; }
-                            var other = (Button)window.FindName("SiteOtherButton");
                             if (!other.IsVisible) throw new Exception("Missing alternate source action");
                             other.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                             if (providers.IsChecked != true) throw new Exception("Alternate source action did not return to providers");

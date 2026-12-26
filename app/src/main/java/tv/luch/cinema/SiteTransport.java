@@ -152,7 +152,7 @@ final class SiteTransport {
         state.setText(status);
         if(s.looking)paint(play,"Отменить",BACK);
         else if(s.stalled)paint(play,"Восстановить",AGAIN);
-        else if(delay>=2&&!s.playing)paint(play,"Повторить",AGAIN);
+        else if(delay>=2)paint(play,"Повторить",AGAIN);
         else if(s.starting&&!s.playing)paint(play,"Запускаем…",PLAY);
         else paint(play,s.playing?"Пауза":s.ended?"Ещё раз":history||s.started?"Продолжить":s.opening()?"Запустить":"Смотреть",s.playing?Transport.PAUSE:PLAY);
         if(!basic)paint(fit,s.cover?"Вписать":"Заполнить",s.cover?FIT:CROP);
@@ -179,7 +179,7 @@ final class SiteTransport {
     }
     private void primary(){
         if(current.looking){command("back");return;}
-        if(delay>=2&&!current.playing&&!current.retry){a.retryOpening();return;}
+        if(current.reloadOnRetry(delay)){a.retryOpening();return;}
         if(current.stalled && !visible()){show();update(current);a.focus(play);return;}
         command(current.stalled?"restore":"toggle");
     }

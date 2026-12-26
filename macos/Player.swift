@@ -26,6 +26,7 @@ struct Track: Decodable, Identifiable, Equatable {
     var failed = false
     var ready = false
     var webStalled = false
+    var siteSlow = false
     var torrentStatus = ""
     var switching = false
     var siteChoice: WatchSource?
@@ -100,6 +101,7 @@ struct Track: Decodable, Identifiable, Equatable {
         tracks = []
         seekStarted = nil
         webStalled = false
+        siteSlow = false
         switching = false
         hasTracks = false
         audio=[]; captions=[];audioIndex = -1;captionIndex = -1; audioGroup=nil; captionGroup=nil; selectOption=nil
@@ -117,6 +119,7 @@ struct Screen: View {
     var available:[Stream]=[]
     var selected:((Stream)->Void)?
     var interacting=true
+    var otherSources: (() -> Void)?
     let close: () -> Void
     @Environment(Library.self) var library
     @State var control = Transport()
@@ -226,6 +229,31 @@ struct Screen: View {
         wake()
         return nil
     }
+    @ViewBuilder private func siteActions(_ url: URL) -> some View {
+        HStack(spacing:12) {
+            Button("Повторить") { change(url) }.buttonStyle(ActionStyle(primary:true))
+            if let otherSources {
+                Button("Другие источники") { leave(); otherSources() }.buttonStyle(ActionStyle())
+            }
+        }
+    }
+
+    private func monitorPlayback() async {
+        let generation = control.generation
+        if playback.web {
+            var watch = SitePlaybackWatch()
+            while !Task.isCancelled && !control.failed && control.generation == generation {
+                do { try await Task.sleep(for:.seconds(1)) } catch { return }
+                guard !Task.isCancelled, control.generation == generation else { return }
+                control.siteSlow = watch.stalled(ready:control.ready, waiting:control.waiting,
+                                                 paused:control.paused, position:control.seconds)
+            }
+        } else {
+            try? await Task.sleep(for:.seconds(playback.engine == nil ? 38 : 75))
+            if !Task.isCancelled && control.generation == generation && !control.ready { control.failed = true }
+        }
+    }
+
     var body: some View {
         let url = source ?? playback.url
         let start = resume ?? playback.mark.resume
@@ -240,10 +268,10 @@ struct Screen: View {
                     } else if playback.web || Playback.browserVideo(url) { WebMovie(url:url,start:start,control:control,restore:control.siteChoice ?? playback.mark.continuation) }
                     else { CachedMovie(url:url,start:start,control:control) }
                 }.id(control.generation).allowsHitTesting(false)
-                if control.waiting && !control.showMenu && !control.webStalled {
+                if control.waiting && !control.showMenu && !control.webStalled && !control.siteSlow {
                     ProgressView(control.switching ? "Настраиваем дорожку…" : !control.torrentStatus.isEmpty ? control.torrentStatus : control.ready ? "Буферизация…" : "Открываем видео…").tint(.white)
                         .padding(22).background(Color.dusk.opacity(0.82),in:.rect(cornerRadius:18))
-                } else if control.paused && !control.showMenu {
+                } else if control.paused && !control.showMenu && !control.siteSlow {
                     Image(systemName:control.ended ? "arrow.counterclockwise" : "play.fill")
                         .font(.system(size:31,weight:.semibold)).frame(width:84,height:84)
                         .background(Color.dusk.opacity(0.8),in:Circle())
@@ -252,29 +280,33 @@ struct Screen: View {
                     .onTapGesture { if control.showMenu { control.menu(false) } else { control.toggle() }; wake() }
             } else {
                 VStack(spacing:16) {
-                    Text("Видео недоступно").font(.display(20))
-                    Text(playback.engine == nil ? "Проверьте соединение или выберите другой источник." : "Попробуйте другую раздачу или другое качество.")
-                    Button("Повторить") { change(url) }.buttonStyle(ActionStyle(primary:true))
+                    if playback.web {
+                        Text("Не удалось загрузить плеер сайта").font(.display(20))
+                        siteActions(url)
+                    } else {
+                        Text("Видео недоступно").font(.display(20))
+                        Text(playback.engine == nil ? "Проверьте соединение или выберите другой источник." : "Попробуйте другую раздачу или другое качество.")
+                        Button("Повторить") { change(url) }.buttonStyle(ActionStyle(primary:true))
+                    }
                 }
             }
             PlayerControls(control:control,item:withOptions,url:url,change:change,back:leave)
                 .opacity(visible ? 1 : 0).allowsHitTesting(visible)
                 .animation(.easeOut(duration:0.18),value:visible)
-            if control.webStalled && control.hasTracks && !control.showMenu && !control.failed {
+            if (control.siteSlow || control.webStalled && control.hasTracks) && !control.showMenu && !control.failed {
                 VStack(spacing:12) {
-                    Text("Видео остановилось").font(.display(18))
-                    Text("Попробуйте другую озвучку или качество.")
-                    Button("Открыть варианты") { control.menu(true); wake() }
-                        .buttonStyle(ActionStyle(primary:true))
+                    Text(control.ready ? "Видео остановилось" : "Ждём ответа плеера сайта").font(.display(18))
+                    if control.hasTracks {
+                        Button("Выбрать озвучку или качество") { control.menu(true); wake() }
+                            .buttonStyle(ActionStyle())
+                    }
+                    if playback.web { siteActions(url) }
                 }.padding(22).background(Color.dusk.opacity(0.94),in:.rect(cornerRadius:18))
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
         .onContinuousHover { phase in if case .active = phase { wake() } }
         .onChange(of:control.paused) { wake() }
-        .task(id:control.generation) {
-            try? await Task.sleep(for:.seconds(playback.engine == nil ? 38 : 75))
-            if !Task.isCancelled && !control.ready { control.failed = true }
-        }
+        .task(id:control.generation) { await monitorPlayback() }
         .onAppear {
             if playback.engine == nil && control.chosenAudio == nil {
                 control.chosenAudio = playback.mark.providerAudio(for:provider(for:source ?? playback.url))
@@ -417,6 +449,9 @@ struct WebMovie: NSViewRepresentable {
         }
         func webView(_ webView:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error) {
             if (error as NSError).code != NSURLErrorCancelled && generation == owner.control.generation { owner.control.failed = true }
+        }
+        func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error) {
+            self.webView(webView,didFailProvisionalNavigation:navigation,withError:error)
         }
         func webViewWebContentProcessDidTerminate(_ webView:WKWebView) { if generation == owner.control.generation { owner.control.failed = true } }
         func userContentController(_ controller:WKUserContentController,didReceive message:WKScriptMessage) {

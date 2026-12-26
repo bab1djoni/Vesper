@@ -106,7 +106,7 @@ MSI не подписан сертификатом Vesper, поэтому Window
 .\package.ps1
 ```
 
-По умолчанию `package.ps1` читает `windows\out` и пишет в `windows\dist` файлы `Vesper-<версия>-win-x64.msi`, `Vesper-<версия>-win-x64.zip` и `SHA256SUMS.txt`. Версия берётся из `FileVersion` файла `Vesper.exe`, её можно переопределить параметром `-Version 2.5.7`.
+По умолчанию `package.ps1` читает `windows\out` и пишет в `windows\dist` файлы `Vesper-<версия>-win-x64.msi`, `Vesper-<версия>-win-x64.zip` и `SHA256SUMS.txt`. Версия берётся из `FileVersion` файла `Vesper.exe`, её можно переопределить параметром `-Version 2.5.8`.
 
 Перед сборкой MSI скрипт проверяет в publish-каталоге движок `vesper-engine.exe`, VLC и его плагины (`codec`, `demux`, `access`), шрифты `Onest.ttf` и `Unbounded.ttf`, иконку `windows\Vesper.ico` и встроенную иконку в `Vesper.exe`, разрядность x64 у `Vesper.exe`, `vesper-engine.exe`, `vesper_playback.dll` и `libvlc.dll`, лицензии и `THIRD-PARTY-NOTICES.md`. Скрипт не собирает publish заново, не меняет существующие выпуски, не устанавливает Vesper в профиль и не закрывает запущенный Vesper.
 
@@ -121,7 +121,7 @@ MSI не подписан сертификатом Vesper, поэтому Window
 Проверка готового MSI без установки в реальный профиль:
 
 ```powershell
-.\installer\Verify-Msi.ps1 -MsiPath .\dist\Vesper-2.5.7-win-x64.msi -PublishDirectory .\out
+.\installer\Verify-Msi.ps1 -MsiPath .\dist\Vesper-2.5.8-win-x64.msi -PublishDirectory .\out
 ```
 
 `Verify-Msi.ps1` извлекает MSI административным образом через `msiexec /a` во временную папку, сверяет SHA256 всех файлов с publish-каталогом и читает таблицы MSI: путь установки, ярлык меню «Пуск», UpgradeCode и major upgrade, отсутствие ALLUSERS, отсутствие установщика WebView2, диалоги и переходы мастера. Проверка требует, чтобы в MSI не было экрана лицензии, текста Lorem ipsum и переходов к шаблонной лицензии, а переходы «Далее» и «Назад» шли по маршруту «Приветствие», «Конечная папка», «Готовность к установке» и обратно. Скрипт также проверяет, что в реальном профиле не появились запись удаления, ярлык и каталог установки. Временная папка удаляется после проверки; параметр `-KeepExtract` оставляет её, `-ExtractDirectory <путь>` задаёт пустую папку для извлечения.

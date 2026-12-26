@@ -25,6 +25,7 @@
         style.textContent = '.vjs-control-bar,.custom-big-play-button,.vjs-first-screen,.video-shadow,.vjs-settings-popup,.vjs-big-play-button{visibility:hidden!important;pointer-events:none!important}';
         document.addEventListener('DOMContentLoaded',()=>document.head.append(style));
         let resumed = false, started = false, menu = false, buttons = [], volume = initialVolume;
+        let requestedVideo;
         let restore = typeof savedTrack === 'undefined' ? null : savedTrack;
         let timedOut = false;
         let change = null, voice = '', quality = '';
@@ -165,6 +166,13 @@
         setInterval(() => {
             const v = one('video');
             if (!v) return;
+            // preload=none can leave readyState at HAVE_NOTHING until the first play().
+            if (!started && v.readyState === 0 && v.paused && !v.error &&
+                requestedVideo !== v && (v.currentSrc || v.src || v.querySelector?.('source[src]'))) {
+                requestedVideo = v;
+                syncSound(v);
+                v.play().catch(()=>{});
+            }
             settle(v);
             restoreTrack(v);
             if (v.readyState >= 1) syncSound(v);

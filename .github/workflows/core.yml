@@ -92,6 +92,9 @@ jobs:
             -memory 3072 -no-snapshot -no-boot-anim -gpu swiftshader -no-metrics &
           trap 'adb emu kill || true' EXIT
           timeout 300 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          # On a fresh TV 34 image Play Services restarts FontsProvider 31–38 s
+          # after boot. Android kills clients already using it, including WebView.
+          sleep 50
           bash app/check-tv.sh
   macos:
     runs-on: macos-15

@@ -65,6 +65,10 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
                 var inPlayer=!!(v.closest&&v.closest('.video-js'))||v.classList.contains('vjs-tech')||v.id==='player_html5_api';
                 if(!inPlayer)continue;
                 var s=v.currentSrc||v.src||(v.querySelector('source[src]')||{}).src||'';
+                // The controller needs a frame before it can call play(). Do not start audio here.
+                if(location.origin===__ORIGIN__ && s && v.preload==='none' && v.readyState===0 &&
+                   v.paused && !v.error && !v.mediaKeys && !v.webkitKeys)
+                    v.preload='auto';
                 var d=(typeof v.duration==='number'&&isFinite(v.duration)&&v.duration>0)?Math.round(v.duration*1000):0;
                 out.push({
                     src:s,
@@ -378,7 +382,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
     private readonly TaskCompletionSource _finished = new();
 
     private readonly DispatcherTimer _pollTimer;
-    private readonly Stopwatch _sinceNavigate = new();
+    private readonly Stopwatch _opening = new();
     private readonly List<CoreWebView2Frame> _frames = new();
     private readonly HashSet<uint> _deadFrames = new();
     private readonly Canvas _webStage;
@@ -400,7 +404,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
     private Exception? _browserFailure;
     private StreamOption? _nativeSource;
     private bool _loaded;
-    private bool _started;
     private bool _done;
     private bool _polling;
     private bool _resolving;
@@ -548,7 +551,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _otherSources = CreateExitButton();
         _otherSources.Content = "Другие источники";
         _otherSources.MinWidth = 210;
-        _otherSources.Visibility = Visibility.Collapsed;
+        _otherSources.Visibility = owner is IPlaybackShell ? Visibility.Visible : Visibility.Collapsed;
         _otherSources.Click += (_, _) =>
         {
             OtherSourcesRequested = true;
@@ -623,10 +626,12 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (_loaded) return;
+        if (_loaded || _done) return;
         _loaded = true;
         UpdateWebViewSize();
         _exitButton.Focus();
+        _opening.Start();
+        _pollTimer.Start();
         _ = RunAsync();
     }
 
@@ -659,8 +664,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             await InitializeWebViewAsync();
             if (_done || _core is null) return;
             _core.Navigate(preparation.Address);
-            _sinceNavigate.Restart();
-            _pollTimer.Start();
+            _opening.Restart();
         }
         catch (OperationCanceledException) when (_viewCts.IsCancellationRequested)
         {
@@ -950,20 +954,20 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private async void PollTimer_Tick(object? sender, EventArgs e)
     {
-        if (_done || _polling || _core is null) return;
+        if (_done) return;
+        // A pending WebView initialization or script must not suppress the startup timeout.
+        if (_opening.IsRunning && _opening.Elapsed >= _readyTimeout)
+        {
+            Fail(new TimeoutException("Плеер сайта не запустил видео вовремя."));
+            return;
+        }
+        if (_polling || _core is null) return;
         _polling = true;
         try
         {
             if (_browserMode)
             {
                 await PollBrowserAsync();
-                return;
-            }
-
-            if (!_started && _sinceNavigate.Elapsed > _readyTimeout)
-            {
-                Fail(new TimeoutException(
-                    "Страница открылась, но плеер не передал видео вовремя. Повторите попытку позже."));
                 return;
             }
 
@@ -1053,13 +1057,14 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private async Task DiscoverAndResolveAsync()
     {
+        string probe = ProbeVideosScript.Replace("__ORIGIN__", JsonSerializer.Serialize(_iframeOrigin), StringComparison.Ordinal);
         foreach (CoreWebView2Frame frame in _frames.ToList())
         {
             if (_deadFrames.Contains(frame.FrameId)) continue;
             string? raw;
             try
             {
-                raw = await frame.ExecuteScriptAsync(ProbeVideosScript);
+                raw = await frame.ExecuteScriptAsync(probe);
             }
             catch (Exception)
             {
@@ -1203,6 +1208,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
     private async Task EnterBrowserModeAsync(VideoCandidate candidate)
     {
         if (_done || _videoFrame is null || _core is null) return;
+        _opening.Restart();
         _browserMode = true;
         _videoWidth = candidate.Width;
         _videoHeight = candidate.Height;
@@ -1259,8 +1265,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _positionMs = target;
         _userPaused = false;
         _lastProgressReportAt = 0;
-        _started = true;
-        _ready = true;
 
         try
         {
@@ -1312,6 +1316,8 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             found.ValueKind != JsonValueKind.True)
             return;
 
+        // The controller is responding. A resume seek or track change can take longer than startup.
+        _opening.Stop();
         if (GetBool(doc.RootElement, "changing")) return;
         if (_owner is ISiteSelection host)
             host.SiteTracks = (GetString(doc.RootElement, "voice"), GetString(doc.RootElement, "quality"));
@@ -1571,7 +1577,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _progressBar.Visibility = Visibility.Collapsed;
         _exitButton.Content = "Закрыть";
         _loadingPanel.Visibility = Visibility.Visible;
-        if (_owner is IPlaybackShell) _otherSources.Visibility = Visibility.Visible;
         try { (_otherSources.IsVisible ? _otherSources : _exitButton).Focus(); } catch { }
     }
 

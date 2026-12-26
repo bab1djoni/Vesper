@@ -1217,6 +1217,8 @@ internal static class Program
         var movie = new Film("zona/movies/qa-retry", "QA Retry", "", 2026, false, false, "", "", "", 0);
         CinemaPlayback.ResetPrepareCacheForTests();
         int calls = 0;
+        var oldTimeout = CinemaPlayback.ReadyTimeout;
+        var stalled = new TaskCompletionSource<CinemaPlayback.CinemaPageResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             CinemaPlayback.PageFetchOverride = (_, _) =>
@@ -1288,9 +1290,22 @@ internal static class Program
             };
             prepared = await CinemaPlayback.PrepareCoreAsync(movie, 0, 0, CancellationToken.None);
             Check(calls == 2 && prepared.Path == "/movies/qa-retry", "timeout-retry-has-fresh-deadline", $"calls={calls}");
+
+            CinemaPlayback.ResetPrepareCacheForTests();
+            CinemaPlayback.ReadyTimeout = TimeSpan.FromSeconds(2);
+            CinemaPlayback.PageFetchOverride = (_, _) => stalled.Task;
+            using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            failure = null;
+            try { await CinemaPlayback.PlayAsync(_owner, movie, 0, 0, 0, (_, _) => { }, guard.Token); }
+            catch (Exception ex) { failure = ex; }
+            Check(failure is TimeoutException && !guard.IsCancellationRequested && CinemaPlayback.ActiveView is null
+                  && !PlaybackHost.IsActive(_owner) && _ownerRoot.Children.Count == 0,
+                "stalled-site-open-times-out-and-cleans-host", $"error={failure?.GetType().Name}");
         }
         finally
         {
+            stalled.TrySetCanceled();
+            CinemaPlayback.ReadyTimeout = oldTimeout;
             CinemaPlayback.PageFetchOverride = null;
             CinemaPlayback.ResetPrepareCacheForTests();
         }
@@ -1342,7 +1357,7 @@ internal static class Program
             season: 2,
             episode: 2,
             BuildSeriesFixtureHtml(seriesSlug, 2, 2, episodeDurationMs),
-            includeEpisodeLink: true);
+            includeEpisodeLink: true, resumeDelayMs: 6000);
         await RunOfflineOptionsScenarioAsync(
             offlineSeries, seriesFixture, "offline-episode-options", 2, 2,
             "/tvseries/" + seriesSlug + "/season-2/episode-2");
@@ -1480,6 +1495,7 @@ internal static class Program
                 label + "-cleans-hidden-webview",
                 $"root_children={_ownerRoot.Children.Count} active_view={CinemaPlayback.ActiveView is not null} " +
                 $"host={PlaybackHost.IsActive(_owner)} windows={Application.Current.Windows.OfType<Window>().Count()}");
+            fixture.DeferPreload = film.Series;
             await CheckSiteMenuAsync(film, season, episode, label, fixture);
         }
         finally
@@ -1804,13 +1820,21 @@ internal static class Program
     private static async Task CheckSiteMenuAsync(Film film, int season, int episode, string label,
         OfflineOptionsFixture fixture)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         CinemaPlayback.ForceBrowserSession = true;
-        var (view, playback) = await WaitForBrowserReadyAsync(label + "-site", film, season, episode, 0,
-            new ProgressLog(), cts.Token);
+        var oldTimeout = CinemaPlayback.ReadyTimeout;
+        long startMs = film.Series ? 1_800_000 : 0;
+        if (film.Series) CinemaPlayback.ReadyTimeout = TimeSpan.FromSeconds(5);
+        Task playback = Task.CompletedTask;
         try
         {
+            CinemaPlayerView? view;
+            (view, playback) = await WaitForBrowserReadyAsync(label + "-site", film, season, episode, startMs,
+                new ProgressLog(), cts.Token);
             if (view == null) return;
+            if (film.Series)
+                Check(view.PositionMs == startMs && await FrameBoolAsync(view, "__qaState.resumed && !__qaState.seeking"),
+                    label + "-slow-resume", $"resumed at {view.PositionMs} ms after a seek longer than the startup timeout");
             const string open = "document.querySelector('#vesper-options').click()";
             Check(await FrameBoolAsync(view, """
                 (()=>{
@@ -1864,6 +1888,7 @@ internal static class Program
         }
         finally
         {
+            CinemaPlayback.ReadyTimeout = oldTimeout;
             CinemaPlayback.ForceBrowserSession = false;
             cts.Cancel();
             try { await playback.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { }

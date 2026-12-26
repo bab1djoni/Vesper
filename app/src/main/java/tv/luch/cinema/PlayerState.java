@@ -63,6 +63,22 @@ final class PlayerState {
     boolean opening(){
         return !ended&&!started&&!recovering&&(starting||retry||playing||(!metadata&&resume==0&&duration==0));
     }
+    // An unpaused video can still be waiting for its first frame. A toggle would pause it.
+    boolean reloadOnRetry(int delay){return delay>=2&&opening()&&(!retry||playing);}
+    // The site may replace its iframe several times before the first usable player.
+    static final class Opening {
+        private long since=-1;
+        int delay;
+        boolean active(){return since>=0;}
+        void end(){since=-1;delay=0;}
+        long update(long now){
+            if(!active())since=now;
+            long elapsed=now-since;
+            if(delay==2||elapsed>=20000){delay=2;return 0;}
+            if(elapsed>=8000){delay=1;return 20000-elapsed;}
+            return 8000-elapsed;
+        }
+    }
     static String seekLabel(long millis,boolean command){
         if(millis==0)return STEP;
         long seconds=Math.round(Math.abs(millis)/1000d);

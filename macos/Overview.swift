@@ -284,7 +284,10 @@ struct Overview:View {
                 Screen(playback:playback,available:playback.streams.isEmpty ? [] : streams,selected:{ row in
                     updateStream(row)
                     if film.anime {origin=row.origin;height=0}
-                },interacting:selectedImage==nil){self.playback=nil;full=false;scrollRequest="sources"}.id(playback.id)
+                },interacting:selectedImage==nil,otherSources:{
+                    switchSource(0)
+                    scrollRequest="sources"
+                }){self.playback=nil;full=false;scrollRequest="sources"}.id(playback.id)
             } else {
                 Artwork(url:film.backdrop ?? detail.image ?? images.first,wide:true,fallback:film.poster)
                 Color.black.opacity(0.52)

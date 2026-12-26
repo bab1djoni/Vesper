@@ -1270,7 +1270,7 @@ namespace Vesper.DesktopSmoke
                 && newRequests[0].Method == "GET"
                 && string.Equals(newRequests[0].Url, VariantChosenHttps, StringComparison.Ordinal)
                 && newRequests[0].Accept.Contains("video/mp4", StringComparison.OrdinalIgnoreCase)
-                && newRequests[0].UserAgent.Contains("Vesper/2.5.7", StringComparison.Ordinal)
+                && newRequests[0].UserAgent.Contains("Vesper/2.5.8", StringComparison.Ordinal)
                 && newRequests.All(r => !string.Equals(r.Url, VariantFirstHttps, StringComparison.Ordinal));
             Check("variant-download-https-transport-chosen-only", exactlyChosen,
                 $"new_requests=[{string.Join("; ", newRequests.Select(r => r.Method + " " + r.Url + " accept=\"" + r.Accept + "\" ua=\"" + r.UserAgent + "\""))}]");
