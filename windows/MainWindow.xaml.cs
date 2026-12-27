@@ -3408,6 +3408,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private void CancelTorrentSearch()
     {
+        StopTorrentProbe();
         _torrentSearchGeneration++;
         var cts = _torrentSearchCts;
         _torrentSearchCts = null;
@@ -3424,6 +3425,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private void ClearTorrentResults()
     {
+        StopTorrentProbe();
+        _torrentMatches = null;
         _torrentResults.Clear();
         _torrentRows.Clear();
         TorrentCountText.Text = string.Empty;
@@ -3433,6 +3436,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
     private void ApplyTorrentFilter()
     {
+        StopTorrentProbe();
         var visible = new List<TorrentRowVm>(_torrentResults.Count);
         foreach (var row in _torrentResults)
         {
@@ -3447,6 +3451,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         foreach (var row in visible)
             _torrentRows.Add(row);
 
+        ProbeTorrentButton.Content = "Проверить раздачи";
+        ProbeTorrentButton.Visibility = _torrentMatches != null && visible.Any(row => _torrentMatches.Rows.ContainsKey(row.Choice.Id))
+            ? Visibility.Visible : Visibility.Collapsed;
+        ShowUnverifiedButton.Visibility = Visibility.Collapsed;
         var total = _torrentResults.Count;
         TorrentCountText.Text = visible.Count == total
             ? $"Найдено: {total}"
@@ -3533,21 +3541,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
         try
         {
-            var choices = await TorrentService.SearchAsync(film, season, episode, cts.Token);
+            var matches = await TorrentService.SearchResultsAsync(film, season, episode, cts.Token);
             if (_isClosing || cts.IsCancellationRequested || generation != _torrentSearchGeneration)
                 return;
             if (!IsCurrentSelection(film, season, episode) || !_torrentsEngaged || _currentSourceTab != "torrents")
                 return;
 
+            _torrentMatches = matches;
             _torrentResults.Clear();
-            if (choices is not null)
-            {
-                foreach (var choice in choices)
-                {
-                    if (choice is not null)
-                        _torrentResults.Add(new TorrentRowVm(choice));
-                }
-            }
+            foreach (var choice in matches.Choices)
+                _torrentResults.Add(new TorrentRowVm(choice));
 
             if (_torrentResults.Count > 0)
             {
@@ -3642,6 +3645,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         if (seasonBefore != _selectedSeason || episodeBefore != _selectedEpisode)
             return;
 
+        if (!_torrentRows.Contains(row)) return;
         await OpenTorrentChoiceAsync(row.Choice);
     }
 
@@ -3667,9 +3671,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         var episode = film.Series ? _selectedEpisode : 0;
         if (!IsCurrentSelection(film, season, episode))
             return;
-        if (!_torrentResults.Contains(row))
+        if (!_torrentRows.Contains(row))
             return;
 
+        StopTorrentProbe();
         _downloadManager.StartTorrent(film, season, episode, row.Choice);
     }
 

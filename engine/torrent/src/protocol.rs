@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     io::{self, BufRead, Read, Write},
-    sync::Arc,
+    sync::{atomic::Ordering::Relaxed, Arc},
     time::Duration,
 };
 use tokio::{
@@ -106,7 +106,7 @@ async fn dispatch() -> Reply {
                     .map_err(|_| "network")?;
             return send(json!({"results":results,"sources":sources}));
         }
-        "play" | "movie" | "rewind" | "save" => {}
+        "play" | "probe" | "movie" | "rewind" | "save" => {}
         _ => return Err("generic"),
     }
     // A native reader can block on stdin without keeping the Tokio runtime
@@ -130,16 +130,27 @@ async fn dispatch() -> Reply {
             if cmd.op=="movie" {
                 return stream::serve(stream::Source::movie(&cmd.origin)?).await;
             }
-            let video=open(cmd,&mut lines).await?;
-            match video {
-                Output::Http(video)=>{
-                    let shared=video.shared.clone();
-                    tokio::select!{
-                        result=stream::serve(stream::Source::Torrent(video))=>result,
-                        _=async{while let Some(line)=lines.recv().await{if let Ok(ms)=line.trim().parse(){shared.duration(ms)}}}=>Ok(())
-                    }
-                },
-                Output::Pipe(video)=>serve_blocks(video,lines).await,
+            if cmd.op == "probe" {
+                let verified = matches!(
+                    timeout(Duration::from_secs(9), probe(cmd, &mut lines)).await,
+                    Ok(Ok(()))
+                );
+                return send(json!({"verified":verified}));
+            }
+            let video = open(&cmd, &mut lines).await?;
+            if cmd.stream {
+                let shared = video.shared.clone();
+                tokio::select!{
+                    result=stream::serve(stream::Source::Torrent(video))=>result,
+                    _=async{while let Some(line)=lines.recv().await{if let Ok(ms)=line.trim().parse(){shared.duration(ms)}}}=>Ok(())
+                }
+            } else {
+                if cmd.allow_file_choice {
+                    send(json!({"length":video.length,"extension":video.extension}))?
+                } else {
+                    send(json!({"length":video.length}))?
+                }
+                serve_blocks(video,lines).await
             }
         }=>result,
         _=closed=>Ok(()),
@@ -155,6 +166,10 @@ async fn release(cmd: &Command) -> Reply<Release> {
             return Ok(row.clone());
         }
     }
+    // A check must only contact the exact swarm returned by this search.
+    if cmd.op == "probe" {
+        return Err("unavailable");
+    }
     catalog::search(&cmd.origin, &cmd.query)
         .await
         .map_err(|_| "network")?
@@ -164,29 +179,64 @@ async fn release(cmd: &Command) -> Reply<Release> {
         .ok_or("unavailable")
 }
 
-enum Output {
-    Http(Video),
-    Pipe(Video),
+// The file list and a handshake alone cannot prove playback is possible.
+// The window releases the first byte only after validating its whole piece.
+async fn probe(mut cmd: Command, lines: &mut Lines) -> Reply {
+    if !cmd.query.valid() {
+        return Err("unavailable");
+    }
+    cmd.allow_file_choice = false;
+    let video = open(&cmd, lines).await?;
+    match video.read(0, 1).await {
+        Ok(data) if !data.is_empty() => Ok(()),
+        _ => Err("unavailable"),
+    }
 }
 
 async fn wait_metadata(shared: &Shared) -> Reply<&[u8]> {
-    let mut changed = shared.changed.subscribe();
-    timeout(Duration::from_secs(47), async {
-        loop {
-            if let Some(meta) = shared.metadata.get() {
-                return Some(meta.as_slice());
-            }
-            changed.changed().await.ok()?;
-        }
-    })
-    .await
-    .ok()
-    .flatten()
-    .ok_or("metadata")
+    wait_for_info(shared, Duration::from_secs(1)).await
 }
 
-async fn open(cmd: Command, lines: &mut Lines) -> Reply<Output> {
-    let row = release(&cmd).await?;
+async fn wait_for_info(shared: &Shared, second: Duration) -> Reply<&[u8]> {
+    let mut changed = shared.changed.subscribe();
+    let ready = async {
+        loop {
+            if let Some(meta) = shared.metadata.get() {
+                return Ok(meta.as_slice());
+            }
+            changed.changed().await.map_err(|_| "metadata")?;
+        }
+    };
+    tokio::pin!(ready);
+    // Allow time for both tracker transports and DHT. Only actual metadata
+    // transfer should extend the wait beyond a stalled connection.
+    if let Ok(result) = timeout(second * 12, &mut ready).await {
+        return result;
+    }
+    if shared.attempts.load(Relaxed) == 0 {
+        return Err("noPeers");
+    }
+    if let Ok(result) = timeout(second * 6, &mut ready).await {
+        return result;
+    }
+    let mut previous = 0;
+    // Keep the 47 s ceiling for a slow but progressing list. A single block
+    // followed by silence must not buy the entire remaining 29 seconds.
+    for seconds in [6, 6, 6, 6, 5] {
+        let blocks = shared.metadata_blocks.load(Relaxed);
+        if blocks == previous {
+            return Err("metadata");
+        }
+        previous = blocks;
+        if let Ok(result) = timeout(second * seconds, &mut ready).await {
+            return result;
+        }
+    }
+    Err("metadata")
+}
+
+async fn open(cmd: &Command, lines: &mut Lines) -> Reply<Video> {
+    let row = release(cmd).await?;
     let hash = data_encoding::HEXLOWER
         .decode(row.key.to_ascii_lowercase().as_bytes())
         .map_err(|_| "unavailable")?;
@@ -205,30 +255,27 @@ async fn open(cmd: Command, lines: &mut Lines) -> Reply<Output> {
     if !cached && port == 0 {
         crate::swarm_cache::remember_info(raw);
     }
-    let index = choose(&cmd, &row, &meta, lines).await?;
+    let index = choose(cmd, &row, &meta, lines).await?;
     let extension = catalog::select::video_extension(&meta.paths[index]).ok_or("episode")?;
     let start = meta.sizes[..index].iter().sum::<i64>() as u64;
-    let length = meta.sizes[index] as u64;
+    // Keep probes to one piece. Do not fetch the container tail or prefetch
+    // neighbouring video, even if the caller supplied a large cache budget.
+    let length = if cmd.op == "probe" {
+        1
+    } else {
+        meta.sizes[index] as u64
+    };
     let mut window = Window::new(meta.size, meta.stride, meta.hashes).map_err(|_| "storage")?;
     window.start(start..start + length, cmd.budget);
     *shared.window.lock().unwrap() = Some(window);
     shared.wake();
-    let video = Video {
+    Ok(Video {
         shared,
         start,
         length,
         extension,
         reading: Arc::default(),
-    };
-    if cmd.stream {
-        return Ok(Output::Http(video));
-    }
-    if cmd.allow_file_choice {
-        send(json!({"length":length,"extension":extension}))?
-    } else {
-        send(json!({"length":length}))?
-    }
-    Ok(Output::Pipe(video))
+    })
 }
 
 #[derive(Deserialize)]
@@ -321,6 +368,36 @@ async fn serve_blocks(video: Video, mut lines: Lines) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn discovery_deadlines_distinguish_silence_from_a_slow_file_list() {
+        let state = crate::peer::peer_state(0);
+        let tick = Duration::from_millis(2);
+        assert_eq!(wait_for_info(&state, tick).await, Err("noPeers"));
+        state.attempts.store(10, Relaxed);
+        assert_eq!(wait_for_info(&state, tick).await, Err("metadata"));
+        state.metadata_blocks.store(1, Relaxed);
+        let (res, ()) = tokio::join!(wait_for_info(&state, tick), async {
+            tokio::time::sleep(tick * 20).await;
+            state.metadata.set(vec![1, 2, 3]).unwrap();
+            state.wake();
+        });
+        assert_eq!(res.unwrap(), &[1, 2, 3]);
+    }
+
+    #[tokio::test]
+    async fn probe_never_repeats_a_search_for_a_stale_or_missing_selection() {
+        let mut cmd = Command {
+            op: "probe".into(),
+            ..Command::default()
+        };
+        assert_eq!(release(&cmd).await, Err("unavailable"));
+        cmd.selection = Some(Release {
+            key: "a".repeat(40),
+            ..Release::default()
+        });
+        assert_eq!(release(&cmd).await, Err("unavailable"));
+    }
+
     #[test]
     fn only_a_single_integer_pick_is_allowed() {
         for value in [

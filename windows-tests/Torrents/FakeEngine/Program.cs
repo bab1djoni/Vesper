@@ -196,7 +196,7 @@ internal static class Program
         {
             try
             {
-                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read | FileShare.Delete);
                 stream.Write(bytes, 0, bytes.Length);
                 stream.Flush();
                 return;
@@ -368,6 +368,16 @@ internal static class Program
                 string? error = ErrorCode(title);
                 if (error is not null) { WriteError(error); return 0; }
                 WriteJson(RichSearch(title)!);
+                return 0;
+            }
+            if (op == "probe")
+            {
+                if (title == "__probe_hang__") { Thread.Sleep(60000); return 0; }
+                if (id == Id('A')) WriteJson(new { verified = true });
+                else if (id == Id('B')) WriteJson(new { verified = false });
+                else if (id == Id('C')) WriteJson(new { verified = "true" });
+                else if (id == Id('D')) WriteError("metadata");
+                else if (id == Id('E')) WriteJson(new { length = 1000 });
                 return 0;
             }
             if (op == "play")

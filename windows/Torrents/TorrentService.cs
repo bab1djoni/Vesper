@@ -104,13 +104,13 @@ internal sealed class TorrentQuery
         return stream.ToArray();
     }
 
-    public byte[] BuildPlayRequest(string origin, string id, string selectionJson, bool allowFileChoice = false, int budget = 0)
+    public byte[] BuildReleaseRequest(string operation, string origin, string id, string selectionJson, bool allowFileChoice = false, int budget = 0)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            writer.WriteString("op", "play");
+            writer.WriteString("op", operation);
             if (budget > 0) writer.WriteNumber("budget", budget);
             writer.WriteString("origin", origin);
             writer.WritePropertyName("query");
@@ -183,7 +183,45 @@ public static class TorrentService
     // Only the QA harness overrides the Rust cache defaults.
     internal static TimeSpan? SearchCacheTtl;
     internal static int? SearchCacheCapacity;
-    private sealed record SearchResult(IReadOnlyList<TorrentChoice> Choices, Dictionary<string,string> Rows);
+    // A visible list can outlive its cache entry. Probe the original row, never a fresh search.
+    internal sealed record SearchResult(TorrentQuery Query, IReadOnlyList<TorrentChoice> Choices,
+        IReadOnlyDictionary<string, string> Rows)
+    {
+        private static readonly SemaphoreSlim ProbeSlots = new(2, 2);
+
+        internal string[] ProbeCandidates(IEnumerable<string> ids) =>
+            ids.Where(Rows.ContainsKey).Distinct(StringComparer.Ordinal).Take(6).ToArray();
+
+        internal async Task<bool> ProbeAsync(string id, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Rows.TryGetValue(id, out var selection)) return false;
+            await ProbeSlots.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return await Task.Run(async () =>
+                {
+                    var request = Query.BuildReleaseRequest("probe", Origin, id, selection);
+                    if (request.Length > 65536) return false;
+                    ct.ThrowIfCancellationRequested();
+                    await using var worker = TorrentEngineProcess.Start();
+                    byte[] line = await worker.SendAndReceiveLineAsync(request, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+                    using var doc = JsonDocument.Parse(line);
+                    var result = doc.RootElement;
+                    return result.ValueKind == JsonValueKind.Object &&
+                        result.TryGetProperty("verified", out var verified) && verified.ValueKind == JsonValueKind.True &&
+                        !result.TryGetProperty("error", out _);
+                }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException)
+            {
+                ct.ThrowIfCancellationRequested();
+                return false;
+            }
+            finally { ProbeSlots.Release(); }
+        }
+    }
+
     private static readonly SharedRequests<SearchResult> Searches = new("torrent", rows => rows.Choices.Count > 0);
 
     private static string ContextKeyOf(Film film, TorrentQuery query) =>
@@ -193,14 +231,16 @@ public static class TorrentService
     internal static void ClearCaches() => Searches.Clear();
 
     public static async Task<IReadOnlyList<TorrentChoice>> SearchAsync(Film film, int season, int episode, CancellationToken ct)
+        => (await SearchResultsAsync(film, season, episode, ct).ConfigureAwait(false)).Choices;
+
+    internal static async Task<SearchResult> SearchResultsAsync(Film film, int season, int episode, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(film);
         TorrentQuery query = TorrentQuery.Create(film, season, episode);
-        var result = await Searches.ResolveAsync(ContextKeyOf(film, query), ct,
+        return await Searches.ResolveAsync(ContextKeyOf(film, query), ct,
             token => Task.Run(() => SearchEngineAsync(query, token), token),
             ttl: (long?)SearchCacheTtl?.TotalMilliseconds, capacity: SearchCacheCapacity).ConfigureAwait(false);
-        return result.Choices;
     }
 
     private static async Task<SearchResult> SearchEngineAsync(TorrentQuery query, CancellationToken ct)
@@ -213,7 +253,7 @@ public static class TorrentService
         var selections = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var row in rows)
             if (row.SelectionJson.Length > 0) selections[row.Id] = row.SelectionJson;
-        return new SearchResult(BuildChoices(rows).ToArray(), selections);
+        return new SearchResult(query, BuildChoices(rows).ToArray(), selections);
     }
 
     /// <summary>Открывает выбранную раздачу и поднимает локальный HTTP-мост для LibVLC.</summary>
@@ -238,7 +278,7 @@ public static class TorrentService
         if (!IsLocalId(choice.Id)) throw new IOException("Раздача недоступна");
         string selection = FindSelection(ContextKeyOf(film, query), choice.Id);
         bool allowFileChoice = chooseVideo is not null;
-        byte[] request = query.BuildPlayRequest(Origin, choice.Id, selection, allowFileChoice,
+        byte[] request = query.BuildReleaseRequest("play", Origin, choice.Id, selection, allowFileChoice,
             progress == null ? 0 : Math.Max(32 << 20, RewindStore.Budget() - (64 << 20)));
         TorrentEngineProcess? engine = null;
         TorrentPlayback? playback = null;
@@ -327,7 +367,8 @@ public static class TorrentService
     {
         "network" => "Каталог недоступен. Проверьте адрес и подключение",
         "unavailable" => "Раздача недоступна. Повторите поиск",
-        "metadata" => "Участники раздачи не ответили. Выберите другую раздачу",
+        "noPeers" => "За 12 секунд не нашли пиров. Попробуйте другую раздачу",
+        "metadata" => "Не удалось получить список файлов. Попробуйте другую раздачу",
         "episode" => "Не удалось однозначно выбрать видео в раздаче",
         "storage" => "Не удалось открыть кеш. Проверьте свободное место",
         _ => "Ошибка встроенного движка",

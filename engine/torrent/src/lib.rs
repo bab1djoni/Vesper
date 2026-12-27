@@ -69,6 +69,7 @@ struct Shared {
     received: AtomicU64,
     sources: Mutex<Vec<discovery::Address>>,
     metadata: OnceLock<Vec<u8>>,
+    metadata_blocks: AtomicU64,
     metadata_slots: Semaphore,
     window: Mutex<Option<Window>>,
     changed: watch::Sender<()>,
@@ -123,7 +124,12 @@ impl Shared {
                     "Подключение"
                 }
             };
-            let status = format!("{stage} · пиров {peers} · {rate} КиБ/с");
+            let status = if coverage.is_none() && self.metadata.get().is_none() {
+                let attempts = self.attempts.load(Ordering::Relaxed);
+                format!("{stage} · попыток {attempts} · пиров {peers}")
+            } else {
+                format!("{stage} · пиров {peers} · {rate} КиБ/с")
+            };
             if writeln!(
                 std::io::stderr(),
                 "{}",
@@ -144,6 +150,7 @@ impl Shared {
             received: AtomicU64::new(0),
             sources: Mutex::default(),
             metadata: OnceLock::new(),
+            metadata_blocks: Default::default(),
             metadata_slots: Semaphore::new(2),
             window: Mutex::new(None),
             changed: watch::channel(()).0,
@@ -247,6 +254,7 @@ async fn cached_range_does_not_wait_for_or_redirect_a_missing_piece() {
             received: Default::default(),
             sources: Default::default(),
             metadata: Default::default(),
+            metadata_blocks: Default::default(),
             metadata_slots: Semaphore::new(2),
             window: Mutex::new(Some(window)),
             changed: watch::channel(()).0,

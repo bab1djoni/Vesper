@@ -44,6 +44,7 @@ pub(super) fn peer_state(connected: u64) -> Shared {
         received: Default::default(),
         sources: Default::default(),
         metadata: Default::default(),
+        metadata_blocks: Default::default(),
         metadata_slots: Semaphore::new(2),
         window: Default::default(),
         changed: tokio::sync::watch::channel(()).0,
@@ -729,7 +730,9 @@ impl Peer<'_> {
             }
             [20, 1, raw @ ..] => {
                 if let Some(fetch) = &mut self.fetch {
-                    if fetch.accept(raw)? {
+                    let complete = fetch.accept(raw)?;
+                    shared.metadata_blocks.fetch_add(1, Relaxed);
+                    if complete {
                         if Sha1::digest(&fetch.bytes)[..] != *hash {
                             return Err(InvalidData.into());
                         }

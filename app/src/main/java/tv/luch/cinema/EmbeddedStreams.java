@@ -156,6 +156,17 @@ final class EmbeddedStreams {
             if(!Boolean.TRUE.equals(channel.start(request("health",null,""),10000).opt("ok")))throw new IOException(INVALID);
         }finally{finish(channel);}
     }
+    // Each probe owns a separate pipe. Interrupting its worker stops that child only.
+    private boolean probe(RemoteStreams.Query query,JSONObject row){
+        if(Thread.currentThread().isInterrupted())return false;
+        Channel channel=new Channel(launcher);
+        try{
+            JSONObject command=request("probe",query,row.getString("id")).put("selection",row);
+            return Boolean.TRUE.equals(channel.start(command,9000).opt("verified"));
+        }catch(IOException|JSONException ignored){
+            return false;
+        }finally{channel.stop();}
+    }
     private String summary="";
     String sourceSummary(){return summary;}
     static String sourceSummary(JSONObject status){
@@ -172,7 +183,7 @@ final class EmbeddedStreams {
         try{
             Map<String,JSONObject> rows=new HashMap<>();
             JSONObject response=channel.start(request("search",query,""),20000);
-            List<RemoteStreams.Result> found=RemoteStreams.results(response,rows);
+            List<RemoteStreams.Result> found=RemoteStreams.results(response,rows,row->probe(query,row));
             summary=sourceSummary(response.optJSONObject("sources"));
             synchronized(this){
                 if(active!=channel)throw cancelled();
@@ -229,7 +240,8 @@ final class EmbeddedStreams {
             case "denied"->"Сервер ответил HTTP 403";
             case "network"->"Каталог недоступен. Проверьте адрес и подключение";
             case "unavailable"->"Раздача недоступна. Повторите поиск";
-            case "metadata"->"Участники раздачи не ответили. Выберите другую раздачу";
+            case "noPeers"->"За 12 секунд не нашли пиров. Попробуйте другую раздачу.";
+            case "metadata"->"Не удалось получить список файлов. Попробуйте другую раздачу.";
             case "episode"->"Не удалось однозначно выбрать видео в раздаче";
             case "storage"->"Не удалось открыть кеш. Проверьте свободное место";
             default->"Ошибка встроенного движка";
