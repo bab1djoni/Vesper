@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod startup_tests;
+mod transport;
 use crate::{
     bencode::{header, Value},
     discovery::{self, Address, Peers},
@@ -6,14 +9,13 @@ use crate::{
 };
 use sha1::{Digest, Sha1};
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io::{self, ErrorKind::InvalidData},
-    sync::{atomic::Ordering::Relaxed, Arc},
+    sync::{atomic::Ordering::Relaxed, Arc, Mutex},
     time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
     sync::{mpsc, Semaphore},
     task::JoinSet,
     time::{sleep, sleep_until, timeout, Instant},
@@ -21,6 +23,7 @@ use tokio::{
 
 const PIPELINE: usize = 24;
 const MAX_METADATA: usize = 8 << 20;
+const START_GRACE: Duration = Duration::from_millis(1500);
 const WAIT: Duration = Duration::from_secs(5);
 
 async fn needs_tracker(state: &Shared, delay: Duration) -> bool {
@@ -30,17 +33,11 @@ async fn needs_tracker(state: &Shared, delay: Duration) -> bool {
     if state.connected.load(Relaxed) > 0 && state.received.load(Relaxed) == 0 {
         sleep_until(deadline).await;
     }
-    if state.connected.load(Relaxed) == 0 {
-        return true;
-    }
-    // Only video blocks increment received. A user choosing a file cannot
-    // have any yet and should not trigger another public announce.
-    state.received.load(Relaxed) == 0
-        && (state.metadata.get().is_none() || state.window.lock().unwrap().is_some())
+    crate::trackers::stalled(state).await
 }
 
 #[cfg(test)]
-fn peer_state(connected: u64) -> Shared {
+pub(super) fn peer_state(connected: u64) -> Shared {
     Shared {
         attempts: Default::default(),
         connected: connected.into(),
@@ -76,34 +73,36 @@ async fn handshake_without_metadata_or_blocks_needs_backup_unless_choosing_a_fil
     let start = Instant::now();
     let decisions = tokio::join!(
         needs_tracker(&waiting, delay),
-        needs_tracker(&choosing, delay),
+        timeout(Duration::from_millis(2500), needs_tracker(&choosing, delay)),
         needs_tracker(&playing, delay),
     );
     assert!(start.elapsed() >= Duration::from_secs(2));
-    assert_eq!(decisions, (true, false, true));
+    assert!(decisions.0 && decisions.1.is_err() && decisions.2);
 }
 
 pub async fn run(shared: Arc<Shared>, hash: Hash, id: Hash, local_port: u16) {
     let (send, receive) = mpsc::channel(160);
-    // Each transport can return two batches of 50 peers before the first dial finishes.
+    // Two trackers per transport, up to 50 addresses per address family.
     let (udp, udp_peers) = mpsc::channel(100);
-    let (https, https_peers) = mpsc::channel(100);
+    let (https, https_peers) = mpsc::channel(200);
     let local = local_port != 0;
-    let local_addr = Address::new(std::net::Ipv4Addr::LOCALHOST, local_port);
+    let local_addr = Address::new(std::net::Ipv4Addr::LOCALHOST.into(), local_port);
     let known = if local {
         vec![local_addr]
     } else {
-        let known = crate::swarm_cache::addresses(Some(&hash));
+        let known = crate::swarm_cache::addresses(&hash);
         let cold = known.is_empty();
         let stats = shared.clone();
         tokio::spawn(async move {
             if needs_tracker(&stats, Duration::from_millis(750)).await {
-                crate::trackers::https(id, hash, &https).await;
+                crate::trackers::https(id, hash, &https, &stats).await;
             }
         });
         let state = shared.clone();
         tokio::spawn(async move {
-            if cold || needs_tracker(&state, Duration::from_millis(350)).await {
+            if (cold && state.metadata.get().is_none())
+                || needs_tracker(&state, Duration::from_millis(350)).await
+            {
                 crate::trackers::discover(id, hash, udp).await
             }
         });
@@ -134,7 +133,7 @@ struct Candidates {
     https: mpsc::Receiver<Address>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Cache,
     Discovery,
@@ -142,10 +141,11 @@ enum Source {
     Https,
 }
 
-const MAX_DIALS: usize = 16;
-const MAX_PEERS: usize = 28;
-const MAX_DIRECT: usize = 20;
-const PER_TRACKER_TRANSPORT: usize = 6;
+const MAX_DIALS: usize = 32;
+const MAX_CACHED: usize = 16;
+const MAX_PEERS: usize = 48;
+const MAX_DIRECT: usize = 32;
+const PER_TRACKER_TRANSPORT: usize = 24;
 
 struct DialSlots {
     all: Semaphore,
@@ -156,7 +156,7 @@ impl DialSlots {
     fn new() -> Self {
         Self {
             all: Semaphore::new(MAX_DIALS),
-            cached: Semaphore::new(MAX_DIALS / 2),
+            cached: Semaphore::new(MAX_CACHED / 2),
         }
     }
 
@@ -177,6 +177,79 @@ impl DialSlots {
     }
 }
 
+// Reserve a real, validated replacement before giving up a connection. Both
+// fresh dials and handoffs obey the same global and per-source limits.
+#[derive(Default)]
+struct Waiting {
+    next: [VecDeque<Address>; 4],
+    running: [usize; 4],
+}
+
+impl Waiting {
+    fn available(&self) -> Option<Source> {
+        use Source::*;
+        if self.running.iter().sum::<usize>() >= MAX_PEERS {
+            return None;
+        }
+        let direct = self.running[Cache as usize] + self.running[Discovery as usize];
+        // Share free slots across sources even if one tracker fills its queue first.
+        [Https, Udp, Discovery, Cache]
+            .into_iter()
+            .filter(|&src| {
+                let i = src as usize;
+                !self.next[i].is_empty()
+                    && match src {
+                        Cache => direct < MAX_DIRECT && self.running[i] < MAX_CACHED,
+                        Discovery => direct < MAX_DIRECT,
+                        Udp | Https => self.running[i] < PER_TRACKER_TRANSPORT,
+                    }
+            })
+            .min_by_key(|src| self.running[*src as usize])
+    }
+
+    fn take(&mut self) -> Option<(Address, Source)> {
+        let src = self.available()?;
+        self.running[src as usize] += 1;
+        self.next[src as usize].pop_front().map(|addr| (addr, src))
+    }
+
+    fn replace(&mut self, source: Source) -> Option<(Address, Source)> {
+        if self.available().is_some() {
+            return None; // No need to disconnect anyone.
+        }
+        self.running[source as usize] -= 1;
+        let next = self.take();
+        if next.is_none() {
+            self.running[source as usize] += 1;
+        }
+        next
+    }
+}
+
+// Keep a bounded history even if DHT and PEX repeatedly return the same peers.
+#[derive(Default)]
+struct Recent(VecDeque<(Address, Instant)>);
+
+impl Recent {
+    fn record(&mut self, address: Address, now: Instant) {
+        if self.0.len() == 512 {
+            self.0.pop_front();
+        }
+        self.0.push_back((address, now));
+    }
+
+    fn cooling(&mut self, address: Address, now: Instant) -> bool {
+        while self
+            .0
+            .front()
+            .is_some_and(|(_, t)| now.duration_since(*t) >= Duration::from_secs(8))
+        {
+            self.0.pop_front();
+        }
+        self.0.iter().any(|(a, _)| *a == address)
+    }
+}
+
 impl Candidates {
     async fn run(
         mut self,
@@ -188,52 +261,72 @@ impl Candidates {
     ) {
         use Source::*;
         let dialing = Arc::new(DialSlots::new());
+        let transport = Arc::new(transport::Transport::default());
+        let waiting = Arc::new(Mutex::new(Waiting::default()));
+        let mut recent = Recent::default();
         let mut known = self.known.into_iter();
-        let mut tasks = JoinSet::new();
+        type Candidate = (Address, Source);
+        let mut tasks: JoinSet<(Candidate, Option<Candidate>)> = JoinSet::new();
         let mut active = HashSet::new();
-        let mut count = [0usize; 4];
+        let mut handoff = None;
         let mut serial = 0u64;
         loop {
-            // Bound each backlog separately. UDP and HTTPS must not sit behind
-            // each other's tracker response or a burst of DHT/PEX candidates.
-            let room = tasks.len() < MAX_PEERS;
-            let direct = count[Cache as usize] + count[Discovery as usize];
-            let (addr, source) = tokio::select! {
-                _ = std::future::ready(()), if room && direct < MAX_DIRECT && count[Cache as usize] < MAX_DIALS && known.len() > 0 =>
-                    (known.next().unwrap(), Cache),
-                Some(addr) = self.discovered.recv(), if room && direct < MAX_DIRECT => (addr, Discovery),
-                Some(addr) = self.udp.recv(), if room && count[Udp as usize] < PER_TRACKER_TRANSPORT => (addr, Udp),
-                Some(addr) = self.https.recv(), if room && count[Https as usize] < PER_TRACKER_TRANSPORT => (addr, Https),
-                Some(result) = tasks.join_next(), if !tasks.is_empty() => {
-                    let Ok((finished, source)) = result else { continue };
-                    active.remove(&finished);
-                    count[source as usize] -= 1;
-                    continue;
+            let ready = handoff.take().or_else(|| waiting.lock().unwrap().take());
+            let Some((addr, source)) = ready else {
+                let vacant = waiting
+                    .lock()
+                    .unwrap()
+                    .next
+                    .each_ref()
+                    .map(|q| q.len() < MAX_PEERS);
+                let (addr, source) = tokio::select! {
+                    _ = std::future::ready(()), if vacant[Cache as usize] && known.len() > 0 =>
+                        (known.next().unwrap(), Cache),
+                    Some(addr) = self.discovered.recv(), if vacant[Discovery as usize] => (addr, Discovery),
+                    Some(addr) = self.udp.recv(), if vacant[Udp as usize] => (addr, Udp),
+                    Some(addr) = self.https.recv(), if vacant[Https as usize] => (addr, Https),
+                    Some(result) = tasks.join_next(), if !tasks.is_empty() => {
+                        let Ok(((finished, source), replacement)) = result else { continue };
+                        active.remove(&finished);
+                        recent.record(finished, Instant::now());
+                        if replacement.is_none() {
+                            waiting.lock().unwrap().running[source as usize] -= 1;
+                        }
+                        handoff = replacement;
+                        continue;
+                    }
+                    else => return,
+                };
+                if allowed(addr) && !recent.cooling(addr, Instant::now()) && active.insert(addr) {
+                    waiting.lock().unwrap().next[source as usize].push_back(addr);
                 }
-                else => return,
-            };
-            if !allowed(addr) || !active.insert(addr) {
                 continue;
-            }
-            count[source as usize] += 1;
+            };
             serial += 1;
             let number = serial;
             let shared = shared.clone();
             let peers = send.clone();
             let dialing = dialing.clone();
+            let transport = transport.clone();
+            let waiting = waiting.clone();
             tasks.spawn(async move {
                 let permits = dialing.acquire(source).await;
                 shared.attempts.fetch_add(1, Relaxed);
-                let socket = timeout(Duration::from_millis(1800), TcpStream::connect(addr)).await;
+                let socket = transport.dial(addr).await;
                 drop(permits);
-                if let Ok(Ok(stream)) = socket {
-                    let _ = connect(stream, addr, hash, id, number, &shared, &peers).await;
+                let mut replacement = None;
+                if let Ok(stream) = socket {
+                    let _ = connect(stream, addr, hash, id, number, &shared, &peers, || {
+                        replacement = waiting.lock().unwrap().replace(source);
+                        replacement.is_some()
+                    })
+                    .await;
                 }
                 if let Some(window) = shared.window.lock().unwrap().as_mut() {
                     window.release(number)
                 }
                 shared.wake();
-                (addr, source)
+                ((addr, source), replacement)
             });
         }
     }
@@ -253,7 +346,7 @@ async fn stalled_cached_dials_leave_slots_for_new_peers() {
     for source in [Source::Discovery, Source::Udp, Source::Https]
         .into_iter()
         .cycle()
-        .take(8)
+        .take(MAX_DIALS - 8)
     {
         held.push(slots.acquire(source).now_or_never().unwrap());
     }
@@ -267,11 +360,9 @@ async fn pending_handshakes_allow_other_sources_to_connect_in_parallel() {
     use tokio::net::TcpListener;
     let mut listeners = Vec::new();
     let mut addresses = Vec::new();
-    for _ in 0..36 {
+    for _ in 0..48 {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let std::net::SocketAddr::V4(addr) = listener.local_addr().unwrap() else {
-            unreachable!()
-        };
+        let addr = listener.local_addr().unwrap();
         listeners.push(listener);
         addresses.push(addr);
     }
@@ -279,7 +370,7 @@ async fn pending_handshakes_allow_other_sources_to_connect_in_parallel() {
     let (from_udp, udp) = mpsc::channel(16);
     let (from_https, https) = mpsc::channel(16);
     let queues = Candidates {
-        known: addresses[..24].to_vec(),
+        known: addresses[..16].to_vec(),
         discovered,
         udp,
         https,
@@ -294,11 +385,11 @@ async fn pending_handshakes_allow_other_sources_to_connect_in_parallel() {
     // Keep every connection waiting for a handshake. Only the scheduler can
     // make space for the next source, no peer has finished or timed out.
     timeout(Duration::from_secs(3), async {
-        for index in (0..16).chain(24..36) {
+        for index in 0..48 {
             match index {
-                24..=27 => send.try_send(addresses[index]).unwrap(),
-                28..=33 => from_udp.try_send(addresses[index]).unwrap(),
-                34..=35 => from_https.try_send(addresses[index]).unwrap(),
+                16..=31 => send.try_send(addresses[index]).unwrap(),
+                32..=39 => from_udp.try_send(addresses[index]).unwrap(),
+                40..=47 => from_https.try_send(addresses[index]).unwrap(),
                 _ => {}
             }
             let (mut socket, _) = listeners[index].accept().await.unwrap();
@@ -316,15 +407,15 @@ async fn pending_handshakes_allow_other_sources_to_connect_in_parallel() {
 }
 
 async fn connect(
-    mut stream: TcpStream,
+    mut stream: Box<dyn transport::PeerStream>,
     addr: Address,
     hash: Hash,
     id: Hash,
     number: u64,
     shared: &Shared,
     peers: &Peers,
+    mut replace: impl FnMut() -> bool,
 ) -> io::Result<()> {
-    stream.set_nodelay(true)?;
     let mut handshake = [0; 68];
     handshake[..20].copy_from_slice(b"\x13BitTorrent protocol");
     handshake[25] = 0x10;
@@ -358,6 +449,8 @@ async fn connect(
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let _active = Connection(shared);
     let mut peer = Peer::new();
+    let connected_at = Instant::now();
+    let mut video_since = None;
     let mut recorded = false;
     let mut changed = shared.changed.subscribe();
     let mut incoming = Vec::new();
@@ -392,11 +485,29 @@ async fn connect(
             if list.len() < 24 && !list.contains(&addr) {
                 list.push(addr);
                 if matches!(list.len(), 1..=4 | 8 | 16 | 24) {
-                    crate::swarm_cache::remember(Some(&hash), &list);
+                    crate::swarm_cache::remember(&hash, &list);
                 }
             }
         }
         peer.schedule(shared, number, &mut out)?;
+        // Start the video grace period only after the user has picked a file.
+        // Never evict a peer waiting for its turn to fetch metadata.
+        let idle = if shared.metadata.get().is_none() {
+            match &peer.fetch {
+                Some(fetch) => {
+                    fetch.progress.elapsed() >= START_GRACE && !fetch.received.iter().any(|&b| b)
+                }
+                None => peer.extension.is_none() && connected_at.elapsed() >= START_GRACE,
+            }
+        } else if shared.received.load(Relaxed) == 0 && shared.window.lock().unwrap().is_some() {
+            video_since.get_or_insert_with(Instant::now).elapsed() >= START_GRACE
+                && peer.pending.is_empty()
+        } else {
+            false
+        };
+        if idle && replace() {
+            return Ok(());
+        }
         if out.is_empty() && last_write.elapsed() > Duration::from_secs(3) {
             frame(&mut out, &[])
         }
@@ -630,11 +741,12 @@ impl Peer<'_> {
                 }
             }
             [20, 2, raw @ ..] => {
-                if let Some(added) = header(&mut &raw[..])?
-                    .field(b"added")
-                    .and_then(Value::bytes)
-                {
+                let msg = header(&mut &raw[..])?;
+                if let Some(added) = msg.field(b"added").and_then(Value::bytes) {
                     discovery::offer(peers, added);
+                }
+                if let Some(added) = msg.field(b"added6").and_then(Value::bytes) {
+                    discovery::offer6(peers, added);
                 }
             }
             _ => {}

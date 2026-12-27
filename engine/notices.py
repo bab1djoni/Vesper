@@ -32,12 +32,14 @@ def packages():
 
 def render():
     crates = packages()
-    # These four archives declare licenses but omit the full texts.
+    # These archives declare licenses but omit the full texts.
     fallback = {
         ("selectors", "0.31.0"): ("cssparser", "LICENSE"),
         ("mac", "0.1.1"): ("sync_wrapper", "LICENSE"),
         ("match_token", "0.35.0"): ("sync_wrapper", "LICENSE"),
         ("fxhash", "0.2.1"): ("sync_wrapper", "LICENSE"),
+        # The target crate references both license files in the winapi-rs root.
+        ("winapi-x86_64-pc-windows-gnu", "0.4.0"): ("winapi", "LICENSE-APACHE", "LICENSE-MIT"),
     }
     dirs = {name: Path(pkg["manifest_path"]).parent for (name, _), pkg in crates.items()}
     notices = defaultdict(list)
@@ -60,14 +62,14 @@ def render():
         if not files:
             if key not in fallback:
                 raise ValueError(f"No notice in {label}. Review its license before distributing.")
-            crate, filename = fallback[key]
-            files = [dirs[crate] / filename]
+            crate, *filenames = fallback[key]
+            files = [dirs[crate] / filename for filename in filenames]
             if name == "fxhash":
                 index.append((base / "lib.rs").read_text(encoding="utf-8").split("\n\n", 1)[0])
         for path in files:
             text = path.read_text(encoding="utf-8")
             text = "\n".join(line.rstrip().expandtabs() for line in text.splitlines()).strip()
-            filename = path.relative_to(base).as_posix() if path.is_relative_to(base) else "LICENSE"
+            filename = path.relative_to(base).as_posix() if path.is_relative_to(base) else path.name
             notices[text].append(f"{label}   {filename}")
     for text, labels in notices.items():
         index.extend(["", "=" * 70, *labels, "", text])
