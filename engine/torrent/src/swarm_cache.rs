@@ -51,7 +51,7 @@ fn prune(dir: &Path) {
         .filter_map(|e| {
             let path = e.path();
             let name = path.file_name()?.to_str()?;
-            let ttl = if name == "nodes" {
+            let ttl = if matches!(name, "nodes" | "nodes6") {
                 NODE_TTL
             } else if name.ends_with(".peers") {
                 PEER_TTL
@@ -91,23 +91,54 @@ pub fn remember_info(bytes: &[u8]) {
         store(&format!("{:x}.info", Sha1::digest(bytes)), bytes);
     }
 }
-fn name(hash: Option<&Hash>) -> String {
-    hash.map(|h| format!("{}.peers", data_encoding::HEXLOWER.encode(h)))
-        .unwrap_or_else(|| "nodes".into())
+fn peer_file(hash: &Hash) -> String {
+    format!("{}.peers", data_encoding::HEXLOWER.encode(hash))
 }
-pub fn addresses(hash: Option<&Hash>) -> Vec<Address> {
-    let ttl = if hash.is_some() { PEER_TTL } else { NODE_TTL };
+
+pub fn addresses(hash: &Hash) -> Vec<Address> {
+    load_addresses(&peer_file(hash), PEER_TTL)
+}
+
+pub fn remember(hash: &Hash, addresses: &[Address]) {
+    store_addresses(&peer_file(hash), addresses)
+}
+
+// Independent DHT lookups must not overwrite the other family's routing seeds.
+fn node_file(ipv6: bool) -> &'static str {
+    if ipv6 {
+        "nodes6"
+    } else {
+        "nodes"
+    }
+}
+
+pub fn nodes(ipv6: bool) -> Vec<Address> {
+    load_addresses(node_file(ipv6), NODE_TTL)
+        .into_iter()
+        .filter(|addr| addr.is_ipv6() == ipv6)
+        .collect()
+}
+
+pub fn remember_nodes(ipv6: bool, addresses: &[Address]) {
+    store_addresses(node_file(ipv6), addresses)
+}
+
+fn load_addresses(name: &str, ttl: u64) -> Vec<Address> {
     let bytes = root()
-        .and_then(|d| load(&d.join(name(hash)), ttl, 4096))
+        .and_then(|d| load(&d.join(name), ttl, 4096))
         .unwrap_or_default();
-    String::from_utf8_lossy(&bytes)
+    parse_addresses(&bytes)
+}
+
+fn parse_addresses(bytes: &[u8]) -> Vec<Address> {
+    String::from_utf8_lossy(bytes)
         .lines()
         .filter_map(|s| s.parse().ok())
         .filter(|a| public(*a))
         .take(24)
         .collect()
 }
-pub fn remember(hash: Option<&Hash>, addresses: &[Address]) {
+fn store_addresses(name: &str, addresses: &[Address]) {
     let rows = addresses
         .iter()
         .filter(|a| public(**a))
@@ -115,13 +146,26 @@ pub fn remember(hash: Option<&Hash>, addresses: &[Address]) {
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     if !rows.is_empty() {
-        store(&name(hash), rows.join("\n").as_bytes())
+        store(name, rows.join("\n").as_bytes())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peer_cache_preserves_legacy_ipv4_and_accepts_global_ipv6() {
+        let peers = parse_addresses(
+            b"8.8.8.8:6881\n[2606:4700::1]:6882\n[::ffff:127.0.0.1]:80\n[fe80::1%3]:80\nbad",
+        );
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[0].to_string(), "8.8.8.8:6881");
+        assert_eq!(peers[1].to_string(), "[2606:4700::1]:6882");
+        assert_eq!(node_file(false), "nodes");
+        assert_ne!(node_file(false), node_file(true));
+    }
+
     #[test]
     fn bounded_and_expiring() {
         let dir = tempfile::tempdir().unwrap();
