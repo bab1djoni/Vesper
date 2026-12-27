@@ -1298,6 +1298,18 @@
                                                               AutomationProperties.Name="Скрыть без сидов" Margin="0,0,0,8" />
                                                     <WrapPanel x:Name="TorrentStudios" />
                                                     <WrapPanel x:Name="TorrentHeights" />
+                                                    <WrapPanel VerticalAlignment="Center">
+                                                        <Button x:Name="ProbeTorrentButton" Content="Проверить раздачи" Style="{StaticResource SecondaryButton}"
+                                                                FontSize="13" Padding="14,7" Height="34" Margin="0,0,12,8" Click="ProbeTorrent_Click"
+                                                                ToolTip="Проверим до шести раздач из списка. Для каждой загрузим первый фрагмент видео. Другие участники увидят ваш IP-адрес."
+                                                                AutomationProperties.HelpText="Проверим до шести раздач и загрузим первый фрагмент. Другие участники увидят ваш IP-адрес." />
+                                                        <TextBlock Text="При проверке пиры увидят ваш IP-адрес." Margin="0,0,0,8" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource MutedBrush}" FontSize="12.5" TextWrapping="Wrap"
+                                                                   Visibility="{Binding Visibility, ElementName=ProbeTorrentButton}" />
+                                                        <Button x:Name="ShowUnverifiedButton" Content="Показать все" Style="{StaticResource LinkButton}"
+                                                                Margin="0,0,12,8" Visibility="Collapsed" Click="ShowUnverified_Click"
+                                                                ToolTip="Вернуть все раздачи с выбранными параметрами" />
+                                                    </WrapPanel>
                                                     <TextBlock x:Name="TorrentCountText" Foreground="{DynamicResource PaperBrush}"
                                                                FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,10" TextWrapping="Wrap" />
                                                     <StackPanel x:Name="TorrentFilteredEmptyPanel" Visibility="Collapsed" Margin="0,2,0,6">
@@ -1333,9 +1345,6 @@
                                                                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
                                                                                         Margin="0,0,14,0" ToolTip="{Binding SeedsTooltip}"
                                                                                         Visibility="{Binding HasSeedCount, Converter={StaticResource BoolToVis}}">
-                                                                                <Ellipse Width="6" Height="6" Fill="{StaticResource SuccessBrush}"
-                                                                                         Margin="0,0,6,0" VerticalAlignment="Center"
-                                                                                         Visibility="{Binding ShowSeedDot, Converter={StaticResource BoolToVis}}" />
                                                                                 <TextBlock Text="{Binding SeedsText}" Foreground="{DynamicResource MutedBrush}"
                                                                                            FontSize="12.5" FontWeight="Medium" VerticalAlignment="Center" />
                                                                             </StackPanel>

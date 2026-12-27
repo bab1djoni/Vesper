@@ -72,6 +72,48 @@ def engine(request):
         print(json.dumps(dict(streams=rows)))
 
 
+def torrent(cmd):
+    folder = Path(__file__).resolve().parent
+    if cmd["op"] == "search":
+        rows = [dict(id=str(n), title="Test", height=720, codec="", audio="", bytes=10, seeds=40,
+                     key=str(n)*40) for n in range(1,10)]
+        print(json.dumps(dict(results=rows)))
+        return
+    if cmd["op"] == "probe":
+        number = cmd["id"]
+        assert cmd["selection"]["key"] == number*40 and cmd["query"]["title"] == "Test"
+        with (folder / "probes").open("a") as log:
+            print(number, os.getpid(), file=log)
+        if number in ("7","8"):
+            time.sleep(20)
+            return
+        if number == "1":
+            time.sleep(.8)
+        reply = {"1":True, "2":True, "3":"true", "4":False}
+        if number in reply:
+            print(json.dumps(dict(verified=reply[number])))
+        elif number == "6":
+            print('{"error":"metadata"}')
+        return
+    assert cmd["op"] == "play" and os.environ["VESPER_PROGRESS"] == "1"
+    time.sleep(.15)
+    print('{"torrent":"search"}\n{"torrent":', end="", file=sys.stderr, flush=True)
+    time.sleep(.1)
+    print('"metadata"}', file=sys.stderr, flush=True)
+    time.sleep(.6)
+    print('{"error":"metadata"}', flush=True)
+
+
+def stopped(pid):
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(.01)
+    raise AssertionError(f"child process {pid} still running after cancellation")
+
+
 def check(binary, driver):
     with tempfile.TemporaryDirectory() as td:
         folder = Path(td) / "bin"
@@ -107,6 +149,15 @@ def check(binary, driver):
         child.unlink()
         child.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
         child.chmod(0o755)
+        progress = run(op="torrent-progress")
+        assert progress == "search,metadata", repr(progress)
+        print("PASS torrent progress while waiting for metadata")
+        assert run(op="torrent-probes") == "passed"
+        probes = [s.split() for s in (folder / "probes").read_text().splitlines()]
+        assert sorted(n for n, _ in probes) == list("12345678"), probes
+        for _, pid in probes:
+            stopped(int(pid))
+        print("PASS verified rows, bounded probes, cancellation and rejected invalid replies")
         assert run(op="gallery") == "1"
         (folder / "delay").touch()
         for op in ("catalog", "gallery", "path", "sources"):
@@ -114,14 +165,7 @@ def check(binary, driver):
             marker = folder / "pid"
             pid = int(marker.read_text())
             marker.unlink()
-            for _ in range(100):
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    break
-                time.sleep(.01)
-            else:
-                raise AssertionError(f"child process still running after cancellation of {op}")
+            stopped(pid)
         (folder / "delay").unlink()
         print("PASS cancellation of four operations")
         direct = json.loads(subprocess.check_output([swift], input=b"{}", cwd=td, timeout=10,
@@ -174,6 +218,9 @@ def check(binary, driver):
 
 
 if Path(__file__).name == "vesper-engine":
+    if not sys.argv[1:]:
+        torrent(json.loads(sys.stdin.readline()))
+        sys.exit()
     assert sys.argv[1:] == ["session-v1"]
     while header := sys.stdin.buffer.read(8):
         tag, size = struct.unpack("!II", header)

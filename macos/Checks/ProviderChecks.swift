@@ -14,6 +14,43 @@ import Foundation
         func add(_ batch:[Stream]) { rows.append(batch) }
     }
 
+    @MainActor static func checkTorrentProgress() async throws {
+        let worker=try EngineProcess(torrent:true)
+        defer {worker.stop()}
+        try worker.send(["op":"play"])
+        var updates=[String]()
+        worker.onProgress={updates.append($0)}
+        for try await _ in worker.output.fileHandleForReading.bytes.lines {
+            print(updates.joined(separator:","))
+            return
+        }
+    }
+
+    @MainActor static func checkProbes() async throws {
+        let torrents = Torrents()
+        let mark = Mark(film:Film(id:"/movies/test",title:"Test",year:2021,poster:nil),season:1,episode:1)
+        torrents.run(mark)
+        while torrents.busy { try await Task.sleep(for:.milliseconds(10)) }
+        let rows = torrents.list
+        precondition(rows.count == 9 && torrents.verified == nil && !torrents.checking)
+        torrents.check([rows[0],rows[1]] + rows,for:mark)
+        precondition(torrents.checkTotal == 6 && !torrents.busy && torrents.verified?.isEmpty == true)
+        while torrents.verified?.isEmpty == true && torrents.checking { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(torrents.checking && torrents.verified?.first?.id == "2")
+        while torrents.checking { try await Task.sleep(for:.milliseconds(10)) }
+        precondition(torrents.checked == 6 && torrents.verified?.map(\.id) == ["2","1"])
+        precondition(torrents.status.isEmpty && torrents.list.count == 9)
+        torrents.stopChecks()
+        precondition(torrents.verified == nil)
+        torrents.check(Array(rows.suffix(3)),for:mark)
+        try await Task.sleep(for:.milliseconds(550))
+        torrents.stopChecks(showAll:false)
+        precondition(!torrents.checking && torrents.verified?.isEmpty == true)
+        torrents.reset()
+        precondition(torrents.verified == nil && torrents.list.isEmpty)
+        print("passed")
+    }
+
     static func main() async throws {
         if CommandLine.arguments.count == 2 {
             let data=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[1]))
@@ -31,6 +68,14 @@ import Foundation
             return
         }
         let input=try JSONDecoder().decode(Request.self,from:FileHandle.standardInput.readDataToEndOfFile())
+        if input.op == "torrent-progress" {
+            try await checkTorrentProgress()
+            return
+        }
+        if input.op == "torrent-probes" {
+            try await checkProbes()
+            return
+        }
         do {
             if let op=input.op,op != "prepare" {
                 let item=FilmInfo(id:"zona/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",

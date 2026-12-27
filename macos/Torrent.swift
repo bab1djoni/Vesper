@@ -7,7 +7,7 @@ struct Release: Decodable, Identifiable {
     let height, seeds: Int
     let bytes: Int64
     var description: String {
-        [height > 0 ? "\(height)p" : "",codec,(studios?.isEmpty == false ? studios?.joined(separator:", ") : nil) ?? audio,bytes > 0 ? ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file) : "", seeds < 0 ? "Сиды неизвестны" : "Сидов · \(seeds)"]
+        [height > 0 ? "\(height)p" : "",codec,(studios?.isEmpty == false ? studios?.joined(separator:", ") : nil) ?? audio,bytes > 0 ? ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file) : "", seeds < 0 ? "Сиды неизвестны" : "Сидов по каталогу · \(seeds)"]
             .filter{ !$0.isEmpty }.joined(separator:"   ·   ").clean
     }
 }
@@ -31,6 +31,7 @@ struct TorrentReply: Decodable {
         // The engine also sends "episode" when it offers a choice of files.
         if let files, !files.isEmpty { return nil }
         switch error {
+        case "noPeers": return "За 12 секунд не нашли пиров. Попробуйте другую раздачу."
         case "metadata": return "Не удалось прочитать список файлов раздачи. Сиды из каталога могут быть недоступны. Попробуйте другую раздачу."
         case "episode": return "Не удалось выбрать видеофайл. Откройте раздачу ещё раз или выберите другую."
         case "unavailable": return "Раздача недоступна. Обновите список и выберите другую."
@@ -41,6 +42,22 @@ struct TorrentReply: Decodable {
         }
     }
 }
+// Concurrent FileHandle.bytes readers can block each other while stdout waits
+// for metadata. Deliver stderr and each short-lived probe independently.
+private extension Pipe {
+    func chunks() -> AsyncStream<Data> {
+        let reader = fileHandleForReading
+        return AsyncStream { stream in
+            reader.readabilityHandler = { handle in
+                let bytes = handle.availableData
+                if bytes.isEmpty { stream.finish() }
+                else { stream.yield(bytes) }
+            }
+            stream.onTermination = { [weak reader] _ in reader?.readabilityHandler = nil }
+        }
+    }
+}
+
 final class EngineProcess {
     let process = Process()
     let input = Pipe()
@@ -75,19 +92,38 @@ final class EngineProcess {
         try process.run()
         if let stats {
             monitor = Task { @MainActor [weak self] in
-                do {
-                    for try await line in stats.fileHandleForReading.bytes.lines {
-                        guard let self, !Task.isCancelled else { return }
-                        guard let row = try? JSONSerialization.jsonObject(with:Data(line.utf8)) as? [String:Any],
+                var pending = Data()
+                for await chunk in stats.chunks() {
+                    guard let self, !Task.isCancelled else { return }
+                    pending.append(chunk)
+                    while let newline = pending.firstIndex(of:10) {
+                        let line = pending[..<newline]
+                        pending.removeSubrange(...newline)
+                        guard let row = try? JSONSerialization.jsonObject(with:line) as? [String:Any],
                               let message = row["torrent"] as? String else { continue }
                         progress = message
                         let length = row["length"] as? Double ?? 0
                         fraction = length > 0 ? (row["end"] as? Double ?? 0)/length : 0
                         onProgress?(message)
                     }
-                } catch {}
+                }
             }
         }
+    }
+    @MainActor func verified(before deadline:ContinuousClock.Instant) async -> Bool {
+        let timeout = Task {
+            do { try await Task.sleep(until:deadline,clock:.continuous) } catch { return }
+            stop()
+        }
+        defer { timeout.cancel(); stop() }
+        var response = Data()
+        for await chunk in output.chunks() {
+            guard response.count + chunk.count <= 4096 else { return false }
+            response.append(chunk)
+        }
+        guard ContinuousClock.now < deadline,
+              let result = try? JSONDecoder().decode([String:Bool].self,from:response) else {return false}
+        return result == ["verified":true]
     }
     func send(_ object: [String:Any], release:Data?=nil) throws {
         var command=object
@@ -114,11 +150,58 @@ final class EngineProcess {
     private var task: Task<Void,Never>?
     private var selectedIndex: Int?
     private var openingPlayback = false
+    private var probes = [String:EngineProcess]()
+    private var pending = [Release]()
+    private(set) var verified: [Release]?
+    private(set) var checked = 0
+    private(set) var checkTotal = 0
+    var checking:Bool { !probes.isEmpty }
+
+    func check(_ rows:[Release], for mark:Mark) {
+        guard !busy, files.isEmpty, !checking else {return}
+        var seen=Set<String>()
+        pending = Array(rows.filter { seen.insert($0.id).inserted }.prefix(6))
+        guard !pending.isEmpty else {return}
+        status = ""
+        verified = []
+        checked = 0
+        checkTotal = pending.count
+        checkNext(mark)
+    }
+
+    private func checkNext(_ mark:Mark) {
+        while probes.count < 2, !pending.isEmpty {
+            let row = pending.removeFirst()
+            guard let selection = selections[row.id] else { checked+=1; continue }
+            do {
+                let deadline = ContinuousClock.now + .seconds(9)
+                let worker = try EngineProcess()
+                try worker.send(["op":"probe","query":Self.query(mark),"id":row.id,"selection":selection])
+                probes[row.id] = worker
+                Task { [weak self] in
+                    let valid = await worker.verified(before:deadline)
+                    guard let self, self.probes[row.id] === worker else {return}
+                    self.probes[row.id] = nil
+                    if valid {self.verified?.append(row)}
+                    self.checked+=1
+                    self.checkNext(mark)
+                }
+            } catch { checked+=1 }
+        }
+    }
+
+    func stopChecks(showAll:Bool=true) {
+        pending.removeAll()
+        for probe in probes.values { probe.stop() }
+        probes.removeAll()
+        if showAll { verified=nil }
+    }
     func cancelPlayback() {
         guard openingPlayback else {return}
         cancelRequest()
     }
     private func cancelRequest() {
+        stopChecks()
         selectedIndex = nil
         openingPlayback = false
         task?.cancel()

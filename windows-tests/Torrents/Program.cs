@@ -86,6 +86,8 @@ internal static class Program
         Test("Search_errors_and_empty_not_cached", SearchErrorsAndEmptyNotCached);
         Test("Search_inflight_join_and_waiter_cancellation", SearchInFlightJoinAndCancellation);
         Test("Search_cache_context_isolation", SearchCacheContextIsolation);
+        Test("Probe_requires_verified_piece_and_exact_selection", Probe);
+        Test("Probe_limits_processes_and_cancels_queued_work", CancelProbe);
         Test("Play_errors_and_timeouts_and_cancellation", PlayErrorsAndCancellation);
         Test("Video_choice_normal_and_old_overload", VideoChoiceNormalAndOldOverload);
         Test("Video_choice_ambiguous_select_and_read", VideoChoiceAmbiguousSelectAndRead);
@@ -355,7 +357,8 @@ internal static class Program
     {
         ("network", "Каталог недоступен. Проверьте адрес и подключение"),
         ("unavailable", "Раздача недоступна. Повторите поиск"),
-        ("metadata", "Участники раздачи не ответили. Выберите другую раздачу"),
+        ("noPeers", "За 12 секунд не нашли пиров. Попробуйте другую раздачу"),
+        ("metadata", "Не удалось получить список файлов. Попробуйте другую раздачу"),
         ("episode", "Не удалось однозначно выбрать видео в раздаче"),
         ("storage", "Не удалось открыть кеш. Проверьте свободное место"),
         ("generic", "Ошибка встроенного движка"),
@@ -545,6 +548,54 @@ internal static class Program
             Equal(bad.Message, "Встроенный движок вернул неверный ответ", "текст неверного ответа " + title);
             AssertEnginesCleaned("после неверного ответа " + title);
         }
+    }
+
+    private static async Task Probe()
+    {
+        var film = FilmOf("__probe__", series: true);
+        var search = await TorrentService.SearchResultsAsync(film, 1, 2, CancellationToken.None);
+        Equal(Requests().Count, 1, "поиск не запускает проверку");
+        var ordered = new[] { IdB, IdB, IdA, IdG, IdC, IdD, IdE, IdF };
+        var ids = search.ProbeCandidates(ordered);
+        Check(ids.SequenceEqual(new[] { IdB, IdA, IdC, IdD, IdE, IdF }), "порядок фильтра без дублей и строк без ключа");
+        var withExtra = search with { Rows = new Dictionary<string, string>(search.Rows) { [IdG] = "extra" } };
+        Check(withExtra.ProbeCandidates(ids.Append(IdG)).SequenceEqual(ids), "не больше шести уникальных раздач");
+        TorrentService.ClearCaches();
+        foreach (var id in ids)
+            Equal(await search.ProbeAsync(id, CancellationToken.None), id == IdA, "только verified=true");
+        Check(!await search.ProbeAsync(IdG, CancellationToken.None), "нет проверяемого ключа");
+        Equal(Requests().Count, 7, "шесть проверок после поиска");
+        foreach (var (line, id) in Requests().Skip(1).Zip(ids))
+        {
+            using var d = JsonDocument.Parse(line);
+            var request = d.RootElement;
+            Equal(request.GetProperty("op").GetString(), "probe", "операция");
+            Equal(request.GetProperty("id").GetString(), id, "раздача");
+            Equal(request.GetProperty("selection").GetProperty("id").GetString(), id, "строка каталога");
+            Equal(request.GetProperty("query").GetProperty("episode").GetInt32(), 2, "серия");
+        }
+        AssertEnginesCleaned("проверка раздач");
+    }
+
+    private static async Task CancelProbe()
+    {
+        var search = await TorrentService.SearchResultsAsync(FilmOf("__probe_hang__"), 0, 0, CancellationToken.None);
+        ClearLog();
+        using var cts = new CancellationTokenSource();
+        var tasks = search.ProbeCandidates(search.Choices.Select(c => c.Id))
+            .Select(id => search.ProbeAsync(id, cts.Token)).ToArray();
+        try
+        {
+            await WaitUntil(() => Requests().Count >= 2, 5000, "две проверки запущены");
+            Equal(Requests().Count, 2, "не более двух параллельных процессов");
+        }
+        finally
+        {
+            cts.Cancel();
+            await ThrowsAsync<OperationCanceledException>(() => Task.WhenAll(tasks), "отмена проверки");
+        }
+        Equal(Requests().Count, 2, "отмена до старта остальных проверок");
+        AssertEnginesCleaned("отмена проверки");
     }
 
     private static async Task SelectionCache()
@@ -990,7 +1041,7 @@ internal static class Program
             () => TorrentService.OpenAsync(FilmOf("__choose_then_error__"), 0, 0, manual,
                 (files, token) => Task.FromResult<int?>(0), CancellationToken.None),
             "ошибка второго ответа play");
-        Equal(second.Message, "Участники раздачи не ответили. Выберите другую раздачу", "текст ошибки второго ответа");
+        Equal(second.Message, "Не удалось получить список файлов. Попробуйте другую раздачу", "текст ошибки второго ответа");
         Equal(Starts().Count, 1, "второй ответ в том же процессе");
         Equal(Picks().Single(), "{\"fileIndex\":0}", "fileIndex отправлен до ошибки второго ответа");
         AssertEnginesCleaned("после ошибки второго ответа");

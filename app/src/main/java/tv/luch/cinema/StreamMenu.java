@@ -30,6 +30,7 @@ final class StreamMenu {
     }
     private volatile int generation;
     private RemoteStreams request;
+    private Probes probes;
     private AlertDialog connecting;
     StreamMenu(Main activity){a=activity;}
 
@@ -361,6 +362,7 @@ final class StreamMenu {
     }
     private void watch(StreamTarget target,String release,String studio){watch(target,release,studio,false);}
     private void watch(StreamTarget target,String release,String studio,boolean resume){
+        if(probes!=null)probes.stop();
         a.app.remember(target.film);
         a.app.persist(target.film);
         a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",target.film.id)
@@ -383,6 +385,7 @@ final class StreamMenu {
         return p.active()&&a.panels.get(a.panels.size()-1)==p;
     }
     void onPop(Main.Panel p){
+        if(probes!=null&&probes.panel==p)probes.stop();
         if(animePanel==p){
             for(Future<?> job:checks)job.cancel(true);
             checks.clear();animePanel=null;
@@ -401,6 +404,7 @@ final class StreamMenu {
         }
     }
     private void cancel(){
+        if(probes!=null)probes.stop();
         generation++;
         if(request!=null)request.cancel();
         request=null;owner=null;
@@ -558,10 +562,20 @@ final class StreamMenu {
                     });
                     for(AnimeVoices.Group group:groups)if(voice.equals(group.name))rows=group.releases;
                 }
+                List<RemoteStreams.Result> candidates=probeCandidates(rows);
+                if(!candidates.isEmpty()){
+                    TextView check=row(p,"Проверить раздачи","Пиры увидят ваш IP. До шести раздач.\nЗагрузим первый фрагмент каждой.",RIGHT,()->{
+                        if(!top(p)||a.stopped()||probes!=null)return;
+                        probes=new Probes(target,candidates,voice);
+                        probes.start();
+                    });
+                    check.setMaxLines(3);
+                    check.getLayoutParams().height=a.u(a.textFactor>1.10f?98:84);
+                }
+                p.subtitle.setText(rows.isEmpty()?"Нет раздач по этим условиям. Измените фильтры.":summary+target.title());
                 int first=p.list.getChildCount();
-                releaseList(p,target,rows,summary,voice);
-                if(rows.isEmpty())p.subtitle.setText("Нет раздач по этим условиям. Измените фильтры.");
-                else if(p.list.getChildAt(0).hasFocus())a.focus(p.list.getChildAt(first));
+                for(RemoteStreams.Result r:rows)releaseRow(p,target,r,voice,false);
+                if(!rows.isEmpty()&&p.list.getChildAt(0).hasFocus())a.focus(p.list.getChildAt(first));
                 p.item("Обновить список",AGAIN,p.reload);
             }
             void level(int h){a.pop();height=h;voice="";render();}
@@ -575,27 +589,82 @@ final class StreamMenu {
             if((!hideEmpty||r.seeds!=0)&&(height==0||r.height==height))visible.add(r);
         return visible;
     }
-    private void releaseList(Main.Panel p,StreamTarget target,List<RemoteStreams.Result> results,String summary,String voice){
-        p.subtitle.setText(summary+target.title());
-        String selected=a.app.streamPick(target.key);
-        for(RemoteStreams.Result r:results){
-            String quality=r.height==0?"Видео":r.height+"p";
-            String hints=r.provider+(r.codec.isEmpty()?"":" · "+r.codec)
-                +(r.bytes>0?" · "+StreamTarget.size(r.bytes):"")+(r.seeds>=0?" · Раздают "+r.seeds:"");
-            String voices=!voice.isEmpty()?voice:!r.studios.isEmpty()?Film.join(r.studios," · "):r.audio;
-            String title=quality+"   "+voices;
-            TextView t=row(p,title,hints,selected.equals(r.id)?CHECK:PLAY,()->{
-                if(voice.isEmpty())selectRelease(target,r);
-                else watch(target,r.id,AnimeVoices.track(r,voice));
-            });
-            t.setContentDescription(title+", "+hints+", "+r.title);
-            android.view.View.OnFocusChangeListener style=t.getOnFocusChangeListener();
-            t.setOnFocusChangeListener((v,on)->{
-                style.onFocusChange(v,on);
-                if(on)p.subtitle.setText(summary+target.title());
-            });
-            if(t.hasFocus())p.subtitle.setText(summary+target.title());
-            if(selected.equals(r.id))a.focus(t);
+    static List<RemoteStreams.Result> probeCandidates(List<RemoteStreams.Result> rows){
+        List<RemoteStreams.Result> candidates=new ArrayList<>();
+        Set<String> seen=new HashSet<>();
+        for(RemoteStreams.Result r:rows){
+            if(r.canProbe()&&seen.add(r.id))candidates.add(r);
+            if(candidates.size()==6)break;
+        }
+        return candidates;
+    }
+    private void releaseRow(Main.Panel p,StreamTarget target,RemoteStreams.Result r,String voice,boolean verified){
+        boolean selected=a.app.streamPick(target.key).equals(r.id);
+        String quality=r.height==0?"Видео":r.height+"p";
+        String hints=r.provider+(r.codec.isEmpty()?"":" · "+r.codec)
+            +(r.bytes>0?" · "+StreamTarget.size(r.bytes):"")+(r.seeds>=0?" · Сидов по каталогу "+r.seeds:"");
+        String voices=!voice.isEmpty()?voice:!r.studios.isEmpty()?Film.join(r.studios," · "):r.audio;
+        String title=quality+"   "+voices;
+        TextView t=row(p,title,hints,selected?CHECK:PLAY,()->{
+            if(probes!=null)probes.stop();
+            if(voice.isEmpty())selectRelease(target,r);
+            else watch(target,r.id,AnimeVoices.track(r,voice));
+        });
+        t.setContentDescription(title+", "+hints+", "+r.title);
+        if(selected&&!verified)a.focus(t);
+    }
+
+    // Keep the original filtered list underneath. Append successes without moving TV focus.
+    private final class Probes {
+        final StreamTarget target;
+        final List<RemoteStreams.Result> rows;
+        final String voice;
+        final Main.Panel panel;
+        final List<Future<?>> jobs=new ArrayList<>();
+        TextView stop;
+        int next,done,verified;
+        Probes(StreamTarget target,List<RemoteStreams.Result> rows,String voice){
+            this.target=target;this.rows=rows;this.voice=voice;
+            panel=a.panel("Проверенные раздачи",target.title());
+        }
+        void start(){
+            stop=panel.item("Остановить проверку",null,this::stop);
+            panel.item("Показать все",BACK,a::pop);
+            progress();
+            submit();submit();
+        }
+        void submit(){
+            if(next>=rows.size())return;
+            RemoteStreams.Result r=rows.get(next++);
+            jobs.add(a.app.io.submit(()->{
+                boolean ok=r.probe();
+                a.app.ui.post(()->{
+                    if(probes!=this)return;
+                    if(!top(panel)||a.stopped()){stop();return;}
+                    done++;
+                    if(ok){
+                        verified++;
+                        releaseRow(panel,target,r,voice,true);
+                    }
+                    if(done==rows.size())stop();
+                    else {progress();submit();}
+                });
+            }));
+        }
+        void progress(){
+            panel.subtitle.setText("Проверено "+done+" из "+rows.size()+" · Подтверждено "+verified+"\n"+target.title());
+        }
+        void stop(){
+            if(probes!=this)return;
+            probes=null;
+            for(Future<?> job:jobs)job.cancel(true);
+            if(!panel.active())return;
+            boolean focused=stop.hasFocus();
+            panel.list.removeView(stop);
+            if(focused&&top(panel)&&!a.stopped())a.focus(panel.list.getChildAt(0));
+            if(done<rows.size())panel.subtitle.setText("Проверка остановлена. Проверено "+done+" из "+rows.size()+". Подтверждено "+verified+".");
+            else if(verified==0)panel.subtitle.setText("Не удалось подтвердить запуск. Нажмите «Показать все», чтобы открыть раздачу вручную или обновить список.");
+            else progress();
         }
     }
 

@@ -158,13 +158,23 @@ final class RemoteStreams {
             }catch(JSONException bad){throw new IOException("Не удалось составить запрос");}
         }
     }
+    interface Probe { boolean verify(JSONObject row); }
     static final class Result {
         final String id,title,audio,codec,provider;
         final List<String> studios=new ArrayList<>();
         final int height,seeds;
         final long bytes;
-        private Result(JSONObject item){
+        // The visible list can outlive the shared playback cache or a later search.
+        // Bind each probe to the original local query and its own validated row.
+        private final JSONObject selection;
+        private final Probe probe;
+        boolean canProbe(){return selection!=null;}
+        boolean probe(){return canProbe()&&probe.verify(selection);}
+        private Result(JSONObject item,Probe probe){
             id=item.opt("id") instanceof String value?value:"";
+            this.probe=probe;
+            selection=probe!=null&&isLocalId(id)&&item.opt("key") instanceof String hash
+                    &&hash.matches("[a-fA-F0-9]{40}")?item:null;
             title=label(item,"title");audio=label(item,"audio");
             codec=label(item,"codec");provider=label(item,"provider");
             JSONArray names=item.optJSONArray("studios");
@@ -216,6 +226,9 @@ final class RemoteStreams {
         return results(request("/v1/search",query.body(null),20000),null);
     }
     static List<Result> results(JSONObject response,Map<String,JSONObject> localRows)throws IOException{
+        return results(response,localRows,null);
+    }
+    static List<Result> results(JSONObject response,Map<String,JSONObject> localRows,Probe probe)throws IOException{
         JSONArray items=response.optJSONArray("results");
         if(items==null)throw new IOException(INVALID);
         List<Result> results=new ArrayList<>();
@@ -223,7 +236,7 @@ final class RemoteStreams {
         for(int i=0;i<items.length()&&results.size()<100;i++){
             JSONObject o=items.optJSONObject(i);
             if(o==null)continue;
-            Result result=new Result(o);
+            Result result=new Result(o,localRows==null?null:probe);
             if(result.valid(localRows!=null)&&seen.add(result.id)){
                 results.add(result);
                 if(localRows!=null)localRows.put(result.id,o);

@@ -227,11 +227,10 @@ internal sealed class TorrentRowVm
                 label = label[..^seedTail.Length];
         }
         Label = label.TrimEnd();
-        AutomationName = originalLabel;
         HasSeedCount = choice.Seeds >= 0;
-        ShowSeedDot = choice.Seeds > 0;
-        SeedsText = HasSeedCount ? "Раздают " + choice.Seeds.ToString(CultureInfo.InvariantCulture) : string.Empty;
-        SeedsTooltip = "Количество раздающих участников в сети";
+        SeedsText = HasSeedCount ? "Сидов по каталогу · " + choice.Seeds.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        AutomationName = HasSeedCount ? $"{Label} · {SeedsText}" : originalLabel;
+        SeedsTooltip = "Число сидов по данным каталога. Чтобы проверить подключение, нажмите «Проверить раздачи».";
     }
 
     public TorrentChoice Choice { get; }
@@ -239,7 +238,6 @@ internal sealed class TorrentRowVm
     public string AutomationName { get; }
     public string DownloadAutomationName => "Скачать: " + (string.IsNullOrWhiteSpace(Label) ? AutomationName : Label);
     public bool HasSeedCount { get; }
-    public bool ShowSeedDot { get; }
     public string SeedsText { get; }
     public string SeedsTooltip { get; }
 }

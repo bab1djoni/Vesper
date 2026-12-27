@@ -114,6 +114,10 @@ struct Overview:View {
         .onChange(of:torrents.busy) {
             if !torrents.busy && waiting && tab == 2 { quick() }
         }
+        .onChange(of:torrentStudio) {torrents.stopChecks()}
+        .onChange(of:torrentQuality) {torrents.stopChecks()}
+        .onChange(of:library.hideEmpty) {torrents.stopChecks()}
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification)){_ in torrents.stopChecks()}
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)){_ in if playback != nil {full=true}}
         .onReceive(NotificationCenter.default.publisher(for:NSWindow.didExitFullScreenNotification)){_ in full=false}
         .onDisappear{preparation?.cancel();torrents.reset();playback?.engine?.stop()}
@@ -240,6 +244,33 @@ struct Overview:View {
             HStack {ForEach(values,id:\.self){v in Chip(v.isEmpty ? all:v,selected:v==current){choose(v)}}}
         }.scrollIndicators(.hidden)
     }
+
+    @ViewBuilder var torrentChecks:some View {
+        if let verified=torrents.verified {
+            HStack {
+                if torrents.checking { ProgressView().controlSize(.small) }
+                Text("Проверено \(torrents.checked) из \(torrents.checkTotal) · Доступно \(verified.count)")
+                Spacer()
+                if torrents.checking {
+                    Button("Остановить"){ torrents.stopChecks(showAll:false) }.buttonStyle(ActionStyle())
+                }
+                Button("Показать все"){ torrents.stopChecks() }.buttonStyle(ActionStyle())
+            }
+            if !torrents.checking && verified.isEmpty {
+                Text("Не удалось подтвердить загрузку. Можно открыть любую раздачу из полного списка.").foregroundStyle(Color.muted)
+            }
+        } else if !releases.isEmpty && !torrents.busy {
+            HStack(spacing:14) {
+                Button("Проверить раздачи") {
+                    waiting=false
+                    torrents.check(releases,for:mark)
+                }.buttonStyle(ActionStyle())
+                Text("Проверим до 6 раздач. В списке останутся те, где загрузился первый фрагмент видео.")
+                    .font(.caption).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+            }
+        }
+    }
+
     @ViewBuilder var torrentList:some View {
         HStack {
             Switcher(title:"Скрыть без сидов",on:Binding(get:{library.hideEmpty},set:{library.hideEmpty=$0}))
@@ -247,6 +278,8 @@ struct Overview:View {
             if torrents.busy || !torrents.files.isEmpty {Button("Отменить"){waiting=false;torrents.reset()}.buttonStyle(ActionStyle())}
             else {Button("Обновить список"){findTorrents()}.buttonStyle(ActionStyle())}
         }
+        Text("При проверке, просмотре и скачивании раздачи другие участники видят ваш IP-адрес.")
+            .font(.caption).foregroundStyle(Color.muted)
         if !torrents.status.isEmpty {HStack{if torrents.busy {ProgressView().controlSize(.small)};Text(torrents.status)}}
         if !torrents.files.isEmpty {
             ForEach(torrents.files){file in Chip(file.name.clean,wide:true){torrents.choose(file.index)}}
@@ -256,9 +289,11 @@ struct Overview:View {
             let levels=Set(torrents.list.map(\.height).filter{$0>0}).sorted(by:>)
             if levels.count>1 {scrollChips([""]+levels.map{String($0)+"p"},current:torrentQuality==0 ? "":String(torrentQuality)+"p",all:"Любое качество"){torrentQuality=Int($0.dropLast()) ?? 0}}
             if releases.isEmpty {Text("Измените фильтры, чтобы увидеть раздачи")}
+            torrentChecks
+            let visible = torrents.verified ?? releases
             ScrollView {
                 LazyVStack(spacing:7){
-                    ForEach(releases){ row in
+                    ForEach(visible){ row in
                         HStack{
                             Button {begin(row,false)}label:{
                                 HStack{
@@ -274,9 +309,8 @@ struct Overview:View {
                         }.padding(12).background(Color.dusk,in:.rect(cornerRadius:10)).disabled(torrents.busy)
                     }
                 }
-            }.frame(height:min(330,CGFloat(releases.count)*85))
+            }.frame(height:min(330,CGFloat(visible.count)*85))
         }
-        Text("При подключении к раздаче другие участники видят ваш IP-адрес.").font(.caption).foregroundStyle(Color.muted)
     }
     @ViewBuilder var stage:some View {
         ZStack {
@@ -303,7 +337,7 @@ struct Overview:View {
         guard next != tab else {return}
         preparation?.cancel();notice=""
         waiting=false
-        if tab==2 {torrents.cancelPlayback()}
+        if tab==2 {torrents.stopChecks();torrents.cancelPlayback()}
         playback=nil
         full=false
         scrollRequest=""

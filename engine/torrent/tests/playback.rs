@@ -92,7 +92,14 @@ struct Engine {
 }
 impl Engine {
     fn start(pieces: usize, multiple: bool, stream: bool) -> Self {
-        let hashes: Vec<_> = (0..pieces).flat_map(|i| Sha1::digest(data(i))).collect();
+        Self::launch(pieces, multiple, stream, "play", false)
+    }
+
+    fn launch(pieces: usize, multiple: bool, stream: bool, op: &str, corrupt: bool) -> Self {
+        let mut hashes: Vec<_> = (0..pieces).flat_map(|i| Sha1::digest(data(i))).collect();
+        if corrupt {
+            hashes[0] ^= 1;
+        }
         let layout = if multiple {
             let mut list = String::from("d5:filesl");
             for (file, size) in [
@@ -134,7 +141,7 @@ impl Engine {
         });
         let out = BufReader::new(child.stdout.take().unwrap());
         let mut session = Self { child, out };
-        session.line(&json!({"op":"play","id":id,"selection":{"id":id,"key":key},"query":query,"stream":stream,"allowFileChoice":multiple}).to_string());
+        session.line(&json!({"op":op,"id":id,"selection":{"id":id,"key":key},"query":query,"stream":stream,"allowFileChoice":multiple}).to_string());
         session
     }
     fn line(&mut self, line: &str) {
@@ -170,6 +177,24 @@ impl Drop for Engine {
             thread::sleep(Duration::from_millis(10))
         }
     }
+}
+
+#[test]
+fn probe_verifies_first_piece_without_returning_a_stream() {
+    let mut engine = Engine::launch(8, false, true, "probe", false);
+    assert_eq!(engine.reply(), json!({"verified":true}));
+}
+
+#[test]
+fn probe_skips_ambiguous_file_instead_of_waiting_for_a_pick() {
+    let mut engine = Engine::launch(8, true, false, "probe", false);
+    assert_eq!(engine.reply(), json!({"verified":false}));
+}
+
+#[test]
+fn probe_rejects_bad_data_even_when_metadata_is_available() {
+    let mut engine = Engine::launch(8, false, false, "probe", true);
+    assert_eq!(engine.reply(), json!({"verified":false}));
 }
 
 #[test]

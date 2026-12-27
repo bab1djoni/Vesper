@@ -97,14 +97,108 @@ public class EmbeddedStreamsTest {
         Stub empty=new Stub("{\"results\":[]}\n");
         assertTrue(client(empty).search(QUERY).isEmpty());
         empty.assertStopped();
-        for(String code:new String[]{"network","unavailable","metadata","episode","storage","https://secret.test/abc"}){
+        for(String code:new String[]{"network","unavailable","noPeers","metadata","episode","storage","https://secret.test/abc"}){
             Stub failed=new Stub("{\"error\":\""+code+"\"}\n");
             IOException error=assertThrows(IOException.class,()->client(failed).play(QUERY,ID));
             assertFalse(error.getMessage().contains(code));
             assertEquals(code.startsWith("https"),error.getMessage().equals("Ошибка встроенного движка"));
+            if(code.equals("noPeers"))assertTrue(error.getMessage().contains("12 секунд"));
             assertNull(error.getCause());
             failed.assertStopped();
         }
+    }
+
+    private static Stub searchForProbes(String hash)throws Exception{
+        JSONArray rows=new JSONArray();
+        for(int i=0;i<10;i++){
+            String id="local_"+String.valueOf((char)('a'+i)).repeat(43);
+            rows.put(new JSONObject().put("id",id).put("provider","RuTor").put("title","Тест")
+                    .put("audio","Русский дубляж").put("height",i==1?720:1080).put("seeds",i==2?0:894)
+                    .put("key",hash));
+        }
+        return new Stub(new JSONObject().put("results",rows)+"\n");
+    }
+
+    @Test public void probesUseFirstSixDistinctLocalRowsAfterFiltering()throws Exception{
+        List<RemoteStreams.Result> rows=client(searchForProbes("1".repeat(40))).search(QUERY);
+        List<RemoteStreams.Result> visible=StreamMenu.filterResults(rows,true,1080);
+        visible.add(1,visible.get(0));
+        assertEquals(Arrays.asList(rows.get(0),rows.get(3),rows.get(4),rows.get(5),rows.get(6),rows.get(7)),
+                StreamMenu.probeCandidates(visible));
+    }
+
+    @Test public void missingSnapshotAndRemoteRowsCannotStartProbes()throws Exception{
+        for(String hash:new String[]{null,"bad","z".repeat(40)}){
+            Stub search=searchForProbes(hash);
+            List<RemoteStreams.Result> rows=client(search).search(QUERY);
+            assertFalse(rows.isEmpty());
+            assertTrue(StreamMenu.probeCandidates(rows).isEmpty());
+            assertFalse(rows.get(0).probe());
+        }
+        JSONObject remote=new JSONObject().put("id","r".repeat(43)).put("provider","RuTor")
+                .put("title","Тест").put("audio","Русский дубляж").put("key","1".repeat(40));
+        List<RemoteStreams.Result> rows=RemoteStreams.results(new JSONObject().put("results",new JSONArray().put(remote)),null);
+        assertTrue(StreamMenu.probeCandidates(rows).isEmpty());
+        assertFalse(rows.get(0).probe());
+    }
+
+    @Test public void probesUseOriginalSnapshotAfterCacheExpiryAndAnotherSearch()throws Exception{
+        Stub first=new Stub("{\"verified\":true}\n"),second=new Stub("{\"verified\":true}\n");
+        Queue<Stub> children=new ArrayDeque<>(Arrays.asList(searchForProbes("1".repeat(40)),
+                searchForProbes("2".repeat(40)),first,second));
+        EmbeddedStreams client=new EmbeddedStreams(ORIGIN,children::remove);
+        RemoteStreams.Result original=client.search(QUERY).get(0);
+        RemoteStreams.Query next=new RemoteStreams.Query("Тест","Example",2026,1,4,true);
+        RemoteStreams.Result replacement=client.search(next).get(0);
+        assertEquals(original.id,replacement.id);
+        EmbeddedStreams.clearSelection();
+        assertTrue(original.probe());
+        assertTrue(replacement.probe());
+        assertEquals(3,first.request().getJSONObject("query").getInt("episode"));
+        assertEquals("1".repeat(40),first.request().getJSONObject("selection").getString("key"));
+        assertEquals(4,second.request().getJSONObject("query").getInt("episode"));
+        assertEquals("2".repeat(40),second.request().getJSONObject("selection").getString("key"));
+        assertFalse(playRequest(ORIGIN,QUERY,ID).has("selection"));
+    }
+
+    @Test public void probesRequirePositiveBooleanWithoutReplacingPlaybackSelection()throws Exception{
+        Queue<Stub> children=new ArrayDeque<>();
+        children.add(searchForProbes("1".repeat(40)));
+        RemoteStreams.Result row=new EmbeddedStreams(ORIGIN,children::remove).search(QUERY).get(0);
+        for(String reply:new String[]{"","bad\n","{}\n","{\"verified\":false}\n","{\"verified\":\"true\"}\n",
+                "{\"error\":\"noPeers\",\"verified\":true}\n","{\"length\":123}\n"}){
+            Stub child=new Stub(reply);
+            children.add(child);
+            assertFalse(row.probe());
+            child.assertStopped();
+        }
+        Stub ok=new Stub("{\"verified\":true}\n");
+        children.add(ok);
+        assertTrue(row.probe());
+        ok.assertStopped();
+        JSONObject command=ok.request();
+        assertEquals("probe",command.getString("op"));
+        assertEquals(ID,command.getString("id"));
+        assertEquals(3,command.getJSONObject("query").getInt("episode"));
+        assertEquals(ID,command.getJSONObject("selection").getString("id"));
+        assertEquals(OTHER,playRequest(ORIGIN,QUERY,OTHER).getJSONObject("selection").getString("id"));
+    }
+
+    @Test public void cancellingProbeStopsItsChildWithoutCancellingAnotherProbe()throws Exception{
+        Gate gate=new Gate(bytes("{\"verified\":true}\n"));
+        Stub blocked=new Stub(gate),other=new Stub("{\"verified\":true}\n");
+        Queue<Stub> children=new ConcurrentLinkedQueue<>(Arrays.asList(searchForProbes("1".repeat(40)),blocked,other));
+        EmbeddedStreams client=new EmbeddedStreams(ORIGIN,children::remove);
+        List<RemoteStreams.Result> rows=client.search(QUERY);
+        FutureTask<Boolean> first=new FutureTask<>(rows.get(0)::probe);
+        new Thread(first).start();
+        try{
+            assertTrue(gate.waiting.await(2,TimeUnit.SECONDS));
+            assertTrue(rows.get(1).probe());
+            other.assertStopped();
+            assertTrue(first.cancel(true));
+            blocked.assertStopped();
+        }finally{gate.open.countDown();first.cancel(true);}
     }
 
     @Test public void reusesOnlyTheValidatedRowForSameCatalogEpisodeAndRelease()throws Exception{
