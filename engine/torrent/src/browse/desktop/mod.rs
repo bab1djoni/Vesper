@@ -59,7 +59,7 @@ async fn process(request: Value, bridge: &bridge::Bridge) -> Result<(), ()> {
     match op {
         Provider => {
             return send(
-                vesper_torrent::lookup_value(request)
+                vesper_torrent::lookup_session(request, send)
                     .await
                     .unwrap_or_else(|e| json!({"error":e})),
             )
@@ -156,6 +156,10 @@ async fn process(request: Value, bridge: &bridge::Bridge) -> Result<(), ()> {
                 film,
                 num(&request["episode"]).try_into().map_err(|_| ())?,
                 release,
+                match request.get("studio") {
+                    None | Some(Value::Null) => None,
+                    Some(id) => Some(id.as_str().ok_or(())?),
+                },
                 send,
             )
             .await?

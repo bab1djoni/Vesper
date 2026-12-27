@@ -1,5 +1,7 @@
 //! Common publication lookup, deadlines and fallback for desktop clients.
 use super::{direct, http, ok, planning, Error, Http, Query, Source, Stream};
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use serde_json::json;
 use std::{
     collections::HashMap,
     sync::{LazyLock, Mutex},
@@ -40,7 +42,7 @@ pub(super) fn forget(q: &Query, p: &str) {
     }
 }
 
-fn allowed(row: &Stream) -> bool {
+pub(super) fn allowed(row: &Stream) -> bool {
     if !crate::provider_url::allowed(&row.provider, &row.url, "")
         || row.url.len() > 4096
         || !http::https(&row.url)
@@ -84,22 +86,22 @@ fn allowed(row: &Stream) -> bool {
     }
 }
 
-fn merge(
-    results: Vec<(&str, Result<Vec<Stream>, Error>)>,
-    minutes: i32,
-) -> Result<Vec<Stream>, Error> {
+type ProviderResult<'a> = (&'a str, Result<Vec<Stream>, Error>);
+pub(super) type Preview<'a> = &'a mut (dyn FnMut(serde_json::Value) -> Result<(), ()> + Send);
+
+fn merge(results: &[ProviderResult<'_>], minutes: i32) -> Result<Vec<Stream>, Error> {
     let mut rows = Vec::new();
     let mut failure = None;
-    for (name, result) in results {
+    for &(name, ref result) in results {
         match result {
-            Ok(items) => rows.extend(items.into_iter().filter(allowed)),
+            Ok(items) => rows.extend(items.iter().filter(|row| allowed(row))),
             Err(Error::Legal | Error::Status(451)) => failure = Some(Error::Legal),
-            Err(err) if name != "mobile" && failure.is_none() => failure = Some(err),
+            Err(err) if name != "mobile" && failure.is_none() => failure = Some(*err),
             _ => {}
         }
     }
     if rows.is_empty() {
-        return failure.map_or(Ok(rows), Err);
+        return failure.map_or(Ok(Vec::new()), Err);
     }
     let mut links = HashMap::new();
     let choices: Vec<_> = rows
@@ -117,30 +119,144 @@ fn merge(
         .collect();
     Ok(planning::order(&choices, minutes, false)
         .into_iter()
+        .take(64)
         .map(|i| rows[i].clone())
         .collect())
 }
 
-pub(super) async fn resolve(http: &Http, q: &Query) -> Result<Vec<Stream>, Error> {
-    let sources = crate::provider_policy::DIRECT
+pub(super) async fn resolve(
+    http: &Http,
+    q: &Query,
+    preview: Option<Preview<'_>>,
+) -> Result<Vec<Stream>, Error> {
+    let pending = crate::provider_policy::DIRECT
         .iter()
         .copied()
         .filter(|(name, _)| {
             crate::provider_policy::supports(name, &q.title, q.year, q.series(), false)
-        });
-    let results = futures_util::future::join_all(sources.map(|(name, seconds)| async move {
-        let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
-            .await
-            .unwrap_or(Err(Error::Status(408)));
-        (name, result)
-    }))
-    .await;
-    merge(results, if q.series() { 0 } else { q.minutes })
+        })
+        .enumerate()
+        .map(|(index, (name, seconds))| async move {
+            let result = tokio::time::timeout(Duration::from_secs(seconds), direct(http, q, name))
+                .await
+                .unwrap_or(Err(Error::Status(408)));
+            (index, name, result)
+        })
+        .collect();
+    collect(pending, if q.series() { 0 } else { q.minutes }, preview).await
+}
+
+async fn collect(
+    mut pending: FuturesUnordered<
+        impl std::future::Future<Output = (usize, &'static str, Result<Vec<Stream>, Error>)>,
+    >,
+    minutes: i32,
+    mut preview: Option<Preview<'_>>,
+) -> Result<Vec<Stream>, Error> {
+    // Completion order must not break ties or change error precedence.
+    let mut results = vec![("", Ok(Vec::new())); pending.len()];
+    let mut last = Vec::new();
+    while let Some((index, name, result)) = pending.next().await {
+        let added = result.as_ref().is_ok_and(|rows| !rows.is_empty());
+        results[index] = (name, result);
+        let Some(send) = preview.as_mut() else {
+            continue;
+        };
+        if !added || pending.is_empty() {
+            continue;
+        }
+        let Ok(rows) = merge(&results, minutes) else {
+            continue;
+        };
+        if !rows.is_empty() && rows != last {
+            send(json!({"preview":true,"streams":rows})).map_err(|_| Error::Network)?;
+            last = rows;
+        }
+    }
+    merge(&results, minutes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn early_snapshot_unblocks_a_later_higher_priority_source() {
+        let first = tokio::sync::Notify::new();
+        let second = tokio::sync::Notify::new();
+        let pending = (0..3)
+            .map(|index| {
+                let (first, second) = (&first, &second);
+                async move {
+                    match index {
+                        0 => first.notified().await,
+                        1 => second.notified().await,
+                        _ => {}
+                    }
+                    if index == 1 {
+                        return (index, "ok", Err(Error::Network));
+                    }
+                    let name = if index == 0 { "rutube" } else { "mosfilm" };
+                    let mut row = Stream::new(
+                        720,
+                        format!("https://cache.rtbcdn.ru/{index}.m3u8"),
+                        "Студия",
+                    );
+                    row.provider = name.into();
+                    row.key = index.to_string();
+                    let mut invalid = row.clone();
+                    invalid.url = "https://rutube.ru.example.org/1.m3u8".into();
+                    (index, name, Ok(vec![row, invalid]))
+                }
+            })
+            .collect();
+        let mut count = 0;
+        let mut preview = |packet: serde_json::Value| {
+            count += 1;
+            assert_eq!(packet["preview"], true);
+            let rows = packet["streams"].as_array().unwrap();
+            assert_eq!(rows.len(), count);
+            assert_eq!(rows.last().unwrap()["key"], "2");
+            if count == 1 {
+                first.notify_one()
+            } else {
+                second.notify_one()
+            }
+            Ok(())
+        };
+        let rows = tokio::time::timeout(
+            Duration::from_secs(2),
+            collect(pending, 0, Some(&mut preview)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].key, "0");
+        assert_eq!(rows[1].key, "2");
+    }
+
+    #[tokio::test]
+    async fn closed_preview_channel_drops_remaining_lookups() {
+        let pending = (0..2)
+            .map(|index| async move {
+                if index == 1 {
+                    std::future::pending::<()>().await;
+                }
+                let mut row = Stream::new(720, "https://cache.rtbcdn.ru/a.m3u8", "Оригинал");
+                row.provider = "rutube".into();
+                (index, "rutube", Ok(vec![row]))
+            })
+            .collect();
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            collect(pending, 0, Some(&mut |_| Err(()))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Err(Error::Network));
+    }
+
     #[tokio::test]
     async fn cached_ids_do_not_cross_episodes_and_failed_extracts_try_the_next_key() {
         let q = Query {
@@ -201,7 +317,7 @@ mod tests {
         assert!(!allowed(&bad));
         assert_eq!(
             merge(
-                vec![
+                &[
                     ("ok", Err(Error::Legal)),
                     ("rutube", Ok(vec![row.clone(), other, bad]))
                 ],
@@ -209,10 +325,10 @@ mod tests {
             ),
             Ok(vec![row])
         );
-        assert_eq!(merge(vec![("mobile", Err(Error::Network))], 90), Ok(vec![]));
+        assert_eq!(merge(&[("mobile", Err(Error::Network))], 90), Ok(vec![]));
         assert_eq!(
             merge(
-                vec![
+                &[
                     ("rutube", Err(Error::Network)),
                     ("ok", Err(Error::Status(451)))
                 ],

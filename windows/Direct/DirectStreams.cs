@@ -1,21 +1,32 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Vesper;
 
-internal sealed class DirectStreams(Func<System.Text.Json.Nodes.JsonObject, CancellationToken, Task<JsonDocument>> exchange)
+internal sealed class DirectStreams(Func<JsonObject, CancellationToken, Func<JsonElement, Task>?, Task<JsonDocument>> exchange)
 {
     private static readonly long StreamTtlMs = PlaybackCore.Call(new { op = "provider.policy" })
         .GetProperty("ttl").GetInt64() * 1000;
-    internal static readonly DirectStreams Default = new((request, ct) =>
-        ProviderEngine.CallAsync(request, ct, PlaybackCore.ProviderExchangeSeconds));
+    internal static readonly DirectStreams Default = new((request, ct, preview) =>
+        ProviderEngine.CallAsync(request, ct, PlaybackCore.ProviderExchangeSeconds, preview));
 
-    internal async Task<IReadOnlyList<StreamOption>> ResolveAsync(VideoRequest request, CancellationToken ct)
+    internal DirectStreams(Func<JsonObject, CancellationToken, Task<JsonDocument>> exchange)
+        : this((request, ct, _) => exchange(request, ct)) { }
+
+    internal async Task<IReadOnlyList<StreamOption>> ResolveAsync(VideoRequest request, CancellationToken ct,
+        Func<IReadOnlyList<StreamOption>, Task>? preview = null)
     {
         ct.ThrowIfCancellationRequested();
         try
         {
-            using var reply = await exchange(DirectProvider.ResolveRequest(request), ct).ConfigureAwait(false);
+            var command = DirectProvider.ResolveRequest(request);
+            if (preview != null) command["progressive"] = true;
+            using var reply = await exchange(command, ct, preview == null ? null : snapshot =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return preview(DirectProvider.ReadResolved(request, snapshot));
+            }).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             return DirectProvider.ReadResolved(request, reply.RootElement);
         }
@@ -49,7 +60,7 @@ internal sealed class DirectStreams(Func<System.Text.Json.Nodes.JsonObject, Canc
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 var owner = DirectProvider.All.Single(p => p.Name == source.Provider);
                 limit.CancelAfter(owner.Timeout);
-                using var reply = await exchange(owner.RefreshRequest(source), limit.Token).ConfigureAwait(false);
+                using var reply = await exchange(owner.RefreshRequest(source), limit.Token, null).ConfigureAwait(false);
                 limit.Token.ThrowIfCancellationRequested();
                 var fresh = owner.ReadStreams(source, reply.RootElement);
                 var match = fresh.FirstOrDefault(o => o.Height == selected.Height

@@ -17,9 +17,19 @@ def engine(request):
         (folder / "pid").write_text(str(os.getpid()))
         time.sleep(20)
         return
+    if request["op"] == "release":
+        (folder / "release").touch()
+        print(json.dumps(dict(id=7)))
+        return
     if request["op"] in ("sources", "gallery"):
         if request["op"] == "sources":
             assert request["film"]["anime"]
+            if request.get("studio") == "animego":
+                assert request["film"]["id"] == "/anime/7" and request["film"]["liberty"] == 7
+                assert request["film"]["season"] == request["season"] == 2 and request["episode"] == 3
+                print(json.dumps(dict(sources=[dict(provider="animego", voice="JAM", key="animego", height=720,
+                                                    url="https://test.ya-low1.site/ab/Abc12345678/master.m3u8")])))
+                return
             request = dict(provider="anidub", mode="resolve")
         else:
             assert request["op"] == "gallery"
@@ -27,11 +37,22 @@ def engine(request):
             return
     master = "/s11/" + "a" * 32
     rows = []
+    publication = dict(provider="rutube", key="42", voice="", channel="studio", seconds=5500)
+    chosen = dict(provider="rutube", voice="voice", key="42", height=720, seconds=5500, rank=2,
+                  url="https://cache.rtbcdn.ru/test.m3u8")
     if request["provider"] == "desktop":
-        assert request["mode"] == "resolve" and request["query"]["season"] == 0
+        assert request["mode"] == "resolve" and request["query"]["season"] == 0 and request["progressive"]
         assert request["query"]["minutes"] == 150
-        rows.append(dict(provider="rutube", voice="voice", key="42", height=720, seconds=5500, rank=2,
-                         url="https://cache.rtbcdn.ru/test.m3u8"))
+        first = dict(chosen, publication=publication)
+        print(json.dumps(dict(preview=True, streams=[first])), flush=True)
+        if (folder / "incomplete").exists():
+            return
+        rows = [dict(first, height=1080, url="https://cache.rtbcdn.ru/1080.m3u8"), first]
+    if request["provider"] == "rutube":
+        assert request["mode"] == "extract" and request["source"] == publication
+        assert request["query"]["minutes"] == 150 and "progressive" not in request
+        (folder / "extracted").touch()
+        rows = [dict(chosen, height=1080, url="https://cache.rtbcdn.ru/1080.m3u8"), chosen]
     if request["provider"] == "anidub":
         if request["mode"] == "refresh":
             with (folder / "calls").open("a") as log:
@@ -105,14 +126,26 @@ def check(binary, driver):
         print("PASS cancellation of four operations")
         direct = json.loads(subprocess.check_output([swift], input=b"{}", cwd=td, timeout=10,
                                                     env=dict(HOME=td, TMPDIR=td, VESPER_CATALOG_CACHE=td)))
-        assert direct["sources"][0]["provider"] == "RUTUBE" and direct["sources"][0]["key"] == "42"
-        assert direct["sources"][0]["note"] == "92 мин вместо 150 мин"
-        row = dict(direct["sources"][0], expiresAt=0, url="https://cache.rtbcdn.ru/expired.m3u8")
+        assert [s["height"] for s in direct["sources"]] == [1080, 720]
+        first = direct["sources"][1]
+        assert direct["previews"] == [[first]]  # the original deadline survives reordering
+        assert first["provider"] == "RUTUBE" and first["key"] == "42"
+        assert first["rank"] == 2 and first["note"] == "92 мин вместо 150 мин"
+        (folder / "incomplete").touch()
+        assert json.loads(run()).get("error")
+        (folder / "incomplete").unlink()
+        row = dict(first, expiresAt=0, url="https://cache.rtbcdn.ru/expired.m3u8")
         for download in (False, True):
             renewed = json.loads(run(selected=row, download=download))["sources"][0]
-            assert renewed["url"] == direct["sources"][0]["url"] and renewed["expiresAt"] > 0
+            (folder / "extracted").unlink()
+            assert renewed["url"] == first["url"] and renewed["expiresAt"] > 0
+            assert renewed["publication"] == first["publication"]
             assert json.loads(run(selected=dict(row, key="other"), download=download)).get("error")
-        print("PASS direct provider and exact expired link refresh for playback and downloads")
+            assert json.loads(run(selected=dict(row, voice="other"), download=download)).get("error")
+        anime = dict(provider="animego", key="animego", voice="JAM", height=720, expiresAt=0,
+                     url="https://test.ya-low1.site/ab/Expired12345/master.m3u8")
+        assert "Abc12345678" in json.loads(run(selected=anime))["sources"][0]["url"]
+        print("PASS progressive snapshots and exact expired link refresh for playback and downloads")
         for failed in [(), (1080,), (720,), (720, 1080)]:
             for height in (720, 1080):
                 marker = folder / str(height)
@@ -123,6 +156,7 @@ def check(binary, driver):
             calls = folder / "calls"
             calls.unlink(missing_ok=True)
             rows = json.loads(run(op="sources"))["sources"]
+            assert not (folder / "release").exists()
             assert [s["height"] for s in rows] == [1080, 720], rows
             assert not calls.exists()
             for row in rows:

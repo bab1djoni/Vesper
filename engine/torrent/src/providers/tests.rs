@@ -21,7 +21,7 @@ async fn reject_invalid_queries_before_network() {
         json!({"mode":"refresh","provider":"anidub","height":0}),
     ] {
         let r: Request = serde_json::from_value(input).unwrap();
-        assert_eq!(resolve(&http, &r).await.unwrap_err(), Error::Invalid);
+        assert_eq!(resolve(&http, &r, None).await.unwrap_err(), Error::Invalid);
     }
     for p in ["archive", "mosfilm", "commons"] {
         let q = Query {
@@ -103,13 +103,37 @@ async fn archive_requires_matching_metadata_before_range_probe() {
         "query": {"title": "Кино", "original": "Test Film", "year": 2021, "minutes": 150}
     }))
     .unwrap();
-    let result = resolve(&http, &desktop).await.unwrap();
+    let result = resolve(&http, &desktop, None).await.unwrap();
     assert_eq!(result.streams.len(), 1);
     let row = &result.streams[0];
     assert_eq!((&row.key, &row.url), (&source.key, &streams[0].url));
     assert_eq!(row.provider, "archive");
     assert_eq!(row.seconds, 5500);
     assert_eq!(row.rank, Some(2));
+
+    let refresh = Request {
+        mode: "extract".into(),
+        provider: "archive".into(),
+        source: row.publication.clone().unwrap(),
+        query: desktop.query.clone(),
+        ..Default::default()
+    };
+    let refreshed = resolve(&http, &refresh, None).await.unwrap();
+    assert_eq!(refreshed.streams[0].url, row.url);
+    let mut changed = doc.clone();
+    changed["files"][0]["name"] = json!("drm-video.mp4");
+    let changed = Http::mock(move |_, range| {
+        Ok(if range.is_some() {
+            "mp4".into()
+        } else {
+            changed.to_string()
+        })
+    });
+    assert!(resolve(&changed, &refresh, None)
+        .await
+        .unwrap()
+        .streams
+        .is_empty());
 
     let mut variants = doc.clone();
     for fallback in [false, true] {
@@ -278,7 +302,7 @@ async fn anime_partial_result_reuses_release_and_rejects_blocked_episodes() {
         "episodes":[{"ordinal":1,"release_id":7,"hls_720":"https://cache.libria.fun/1.m3u8"},
                     {"ordinal":2,"release_id":7,"hls_720":"https://cache.libria.fun/2.m3u8"}]});
     let mut batches = Vec::new();
-    anime_sources_with(&http, &film, 2, Some(&release), |v| {
+    anime_sources_with(&http, &film, 2, Some(&release), None, |v| {
         batches.push(v);
         Ok(())
     })
@@ -293,15 +317,44 @@ async fn anime_partial_result_reuses_release_and_rejects_blocked_episodes() {
     assert_eq!(rows[0]["key"], "aniliberty");
     assert_eq!(rows[0]["voice"], "AniLiberty");
     assert_eq!(rows[0]["url"], "https://cache.libria.fun/2.m3u8");
-    release["is_blocked_by_geo"] = json!(true);
-    assert!(anime_sources_with(&http, &film, 2, Some(&release), |v| {
-        assert_eq!(v["sources"], json!([]));
-        Ok(())
-    })
+    let offline = Http::mock(|_, _| panic!("single studio refresh contacted another provider"));
+    let mut exact = Vec::new();
+    anime_sources_with(
+        &offline,
+        &film,
+        2,
+        Some(&release),
+        Some("aniliberty"),
+        |v| {
+            exact.push(v);
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(exact.len(), 1);
+    assert_eq!(exact[0]["sources"][0], *rows[0]);
+    assert!(anime_sources_with(
+        &offline,
+        &film,
+        2,
+        Some(&release),
+        Some("unknown"),
+        |_| panic!()
+    )
     .await
     .is_err());
+    release["is_blocked_by_geo"] = json!(true);
     assert!(
-        anime_sources_with(&http, &film, 0, Some(&release), |_| panic!())
+        anime_sources_with(&http, &film, 2, Some(&release), None, |v| {
+            assert_eq!(v["sources"], json!([]));
+            Ok(())
+        })
+        .await
+        .is_err()
+    );
+    assert!(
+        anime_sources_with(&http, &film, 0, Some(&release), None, |_| panic!())
             .await
             .is_err()
     );

@@ -120,12 +120,13 @@ internal static class CinemaPlayback
         return ResolveOptionsOnUiThreadAsync(owner, film, season, episode, ct);
     }
 
-    private static async Task<IReadOnlyList<StreamOption>> ResolveOptionsOnUiThreadAsync(
+    internal static async Task<IReadOnlyList<StreamOption>> ResolveOptionsOnUiThreadAsync(
         Window owner,
         Film film,
         int season,
         int episode,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<IReadOnlyList<StreamOption>, Task>? preview = null)
     {
         ct.ThrowIfCancellationRequested();
         if (film.Anime)
@@ -136,7 +137,7 @@ internal static class CinemaPlayback
 #if !VESPER_QA
         if (PageFetchOverride is null)
             return await Task.Run(() => DirectStreams.Default.ResolveAsync(
-                VideoRequest.From(film, safeSeason, safeEpisode), ct), ct).ConfigureAwait(false);
+                VideoRequest.From(film, safeSeason, safeEpisode), ct, preview), ct).ConfigureAwait(false);
 #endif
         CinemaPreparation preparation = await PrepareCoreAsync(film, safeSeason, safeEpisode, ct).ConfigureAwait(true);
         ct.ThrowIfCancellationRequested();

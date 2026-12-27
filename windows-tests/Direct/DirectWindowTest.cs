@@ -93,11 +93,15 @@ internal static class DirectWindowTest
                             if (button.IsEnabled || discoveries != 1 || CinemaPlayback.PageFetchCount != 1
                                 || CinemaPlayback.PrepareCacheHits == 0)
                                 throw new Exception($"Card preparation: enabled={button.IsEnabled}, discoveries={discoveries}, fetches={CinemaPlayback.PageFetchCount}, reused={CinemaPlayback.PrepareCacheHits}");
+                            await CheckPreviewsAsync(window, film, pending);
+                            pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                            _ = typeof(MainWindow).GetMethod("LoadCinemaOnlineOptionsAsync",
+                                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
                             pending.SetResult([new StreamOption("HD", "https://cdn.example.org/test.mp4", 720, "Дубляж"),
                                 new StreamOption("SD", "https://cdn.example.org/test2.mp4", 480, "Оригинал")]);
                             var options = (ItemsControl)window.FindName("OnlineOptionsList");
-                            for (int i = 0; i < 100 && options.Items.Count == 0; i++) await Task.Delay(30);
-                            if (options.Items.Count != 2 || discoveries != 1 || !button.IsEnabled
+                            for (int i = 0; i < 100 && !button.IsEnabled; i++) await Task.Delay(30);
+                            if (options.Items.Count != 2 || discoveries != 2 || !button.IsEnabled
                                 || CinemaPlayback.ActiveView != null || PlaybackHost.IsActive(window))
                                 throw new Exception($"Provider search did not finish in the background: rows={options.Items.Count} discoveries={discoveries} enabled={button.IsEnabled}");
                             Console.WriteLine("PASS automatic search, shared site preparation, tab switch without autoplay");
@@ -149,7 +153,7 @@ internal static class DirectWindowTest
                         if (siteOnly)
                         {
                             var prepared = (ItemsControl)window.FindName("OnlineOptionsList");
-                            if (discoveries != 1 || !prepared.IsVisible || prepared.Items.Count != 2)
+                            if (discoveries != 2 || !prepared.IsVisible || prepared.Items.Count != 2)
                                 throw new Exception($"Returning to providers lost the preloaded list: searches={discoveries}, visible={prepared.IsVisible}, rows={prepared.Items.Count}, content={((FrameworkElement)window.FindName("OnlineContentPanel")).Visibility}");
                             // Discovery accepts only HTTPS. Bind the verified options to the local player fixtures.
                             foreach (OnlineOptionRow row in prepared.Items)
@@ -172,6 +176,9 @@ internal static class DirectWindowTest
                             Console.WriteLine("Initial provider search empty, retrying via UI");
                             retry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         }
+                        // Live provider assertions below inspect all qualities, including late arrivals.
+                        await (Task)typeof(MainWindow).GetMethod("EnsureOnlineLoadedAsync",
+                            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null)!;
                         window.UpdateLayout();
                         void Expand()
                         {
@@ -233,6 +240,47 @@ internal static class DirectWindowTest
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         return done.Task.WaitAsync(TimeSpan.FromSeconds(playOk ? 150 : 75));
+    }
+
+    private static async Task CheckPreviewsAsync(MainWindow window, Film film,
+        TaskCompletionSource<IReadOnlyList<StreamOption>> pending)
+    {
+        var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var publish = typeof(MainWindow).GetMethod("PublishCinemaSnapshot", flags)!;
+        var wait = typeof(MainWindow).GetMethod("WaitForCinemaOptionsAsync", flags)!;
+        var source = new VideoSource(VideoRequest.From(film, 0, 0), "ОК", "123", "", 0);
+        var low = new StreamOption("SD", "https://cdn.example.org/low.mp4", 480, "Дубляж") { Source = source };
+        var high = low with { Url = "https://cdn.example.org/high.mp4", Height = 1080 };
+        var other = low with { Source = source with { Provider = "RUTUBE" }, Url = "https://cdn.example.org/a.m3u8" };
+        var first = (Task)wait.Invoke(window, [null])!;
+        var exact = (Task)wait.Invoke(window, [WatchSource.From(high)])!;
+        publish.Invoke(window, [new[] { low }]);
+        await first.WaitAsync(TimeSpan.FromSeconds(3));
+        if (exact.IsCompleted || window.OnlineOptionsList.Items.Count != 1)
+            throw new Exception("Preview must unblock play, but resume waits for the saved quality");
+        publish.Invoke(window, [new[] { high, other, low }]);
+        await exact.WaitAsync(TimeSpan.FromSeconds(3));
+        RadioButton Pick(Panel panel, string label) =>
+            panel.Children.OfType<RadioButton>().Single(chip => Equals(chip.Content, label));
+        Pick(window.SourceFilterPanel, "ОК").IsChecked = true;
+        Pick(window.QualityFilterPanel, "≈480p").IsChecked = true;
+        publish.Invoke(window, [new[] { other, high, low with { ResolvedAt = 123 } }]);
+        var selected = window.OnlineOptionsList.Items.Cast<OnlineOptionRow>().Single();
+        if (!ReferenceEquals(selected.Option, low) || Pick(window.SourceFilterPanel, "ОК").IsChecked != true
+            || Pick(window.QualityFilterPanel, "≈480p").IsChecked != true)
+            throw new Exception("Late provider reordered the selected stream or reset its filters");
+        publish.Invoke(window, [new[] { other with { Height = 720 } }]);
+        if (window.OnlineOptionsList.Items.Count != 1)
+            throw new Exception("Stale filters hid all remaining options");
+        publish.Invoke(window, [new[] { other, high, low }]);
+        var missing = WatchSource.From(high with { Height = 2160 });
+        var resume = (Task)wait.Invoke(window, [missing])!;
+        pending.SetException(new IOException("Closed after the second preview"));
+        await resume.WaitAsync(TimeSpan.FromSeconds(3));
+        var match = typeof(MainWindow).GetMethod("MatchOnlineSelection", flags)!;
+        if (match.Invoke(window, [missing]) != null || !ReferenceEquals(match.Invoke(window, [WatchSource.From(low)]), low))
+            throw new Exception("Interrupted search may only resume an exact match");
+        Console.WriteLine("PASS early playback, exact resume, late snapshots preserve the selected stream and filters");
     }
 
     private static async Task CheckSiteAudioAsync()

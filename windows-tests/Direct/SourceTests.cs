@@ -26,7 +26,35 @@ internal static class SourceTests
             return Task.FromResult(JsonDocument.Parse(body));
         });
         var request = VideoRequest.From(series, 1, 2);
+        var previews = new List<StreamOption>();
+        var progressive = new DirectStreams(async (command, token, update) =>
+        {
+            check((bool?)command["progressive"] == true && update != null, "desktop previews require opt-in");
+            using var batch = JsonDocument.Parse(Reply(480));
+            await update!(batch.RootElement);
+            check(previews.Single().Height == 480 && previews.Single().Source?.Request == request,
+                "usable preview before completion belongs to this episode");
+            using var invalid = JsonDocument.Parse(Reply(key: "456"));
+            await update(invalid.RootElement);
+            return JsonDocument.Parse(Reply());
+        });
+        var result = await progressive.ResolveAsync(request, default, rows =>
+        {
+            previews.AddRange(rows);
+            return Task.CompletedTask;
+        });
+        check(result.Single().Height == 720 && previews.Count == 1, "validate every preview, return final snapshot");
+        var master = new StreamOption("site", "https://example.org/master.m3u8") { AnimeProvider = "animego" };
+        check(!PlayerMedia.CanRewind(PlayerMedia.Resolve(master.Url), master)
+            && PlayerMedia.CanRewind(PlayerMedia.Resolve(master.Url), master with { AnimeProvider = "animevost" }),
+            "skip the incompatible AnimeGO master only");
         var selected = (await pipeline.ResolveAsync(request, default)).Single();
+        var duplicate = selected with { Source = selected.Source! with { Provider = "RUTUBE" } };
+        var later = selected with { Source = selected.Source! with { Request = request with { Episode = 3 } } };
+        check(PlayerWindow.SourceChoices(selected, [duplicate, later]).SequenceEqual([selected, duplicate])
+            && PlayerWindow.SourceChoices(selected, [later]).Count == 0
+            && PlayerWindow.SourceChoices(selected, [selected, duplicate]).Count == 2,
+            "keep the playing source when a later snapshot drops a duplicate and exclude unrelated episodes");
         check(calls == 1 && selected.Source?.Request == request && selected.Source.DurationSeconds == 0 &&
             selected.StreamSeconds == 3500, "episode and original mobile publication survive decoding");
         check(ReferenceEquals(await pipeline.RefreshAsync(selected, default), selected) && calls == 1,

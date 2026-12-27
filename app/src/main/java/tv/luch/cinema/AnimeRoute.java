@@ -26,6 +26,12 @@ enum AnimeRoute {
         return AnimeCatalog.owns(film)&&policy(film.series,0,0,0).optBoolean("allowed");
     }
     boolean progressive(){return this==ANIMEVOST;}
+    // The rewind helper accepts media playlists only. AnimeGO needs the master's audio groups.
+    boolean masterPlaylist(){return this==ANIMEGO;}
+    static Source exact(List<Source> rows,String voice,int height){
+        for(Source row:rows)if(row.height==height&&row.voice.equals(voice))return row;
+        return null;
+    }
     boolean fallbackOn(int httpCode){return policy(false,0,0,httpCode).optBoolean("fallback");}
     /** Exclude one failed link from a single release without touching cache or preference. */
     static List<Source> withoutFailed(List<Source> options,String failedUri){

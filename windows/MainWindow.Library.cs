@@ -185,9 +185,14 @@ public partial class MainWindow : ISiteSelection
             var chip = _animeRequests.Keys.FirstOrDefault(c => Equals(c.Tag, saved.Provider));
             if (chip != null && chip.IsChecked != true) chip.IsChecked = true;
         }
-        await EnsureOnlineLoadedAsync();
+        if (film.Anime) await EnsureOnlineLoadedAsync();
+        else
+        {
+            _ = EnsureOnlineLoadedAsync();
+            await WaitForCinemaOptionsAsync(saved);
+        }
         if (!Current()) return;
-        var option = saved.Match(_onlineOptions);
+        var option = MatchOnlineSelection(saved);
         if (option == null)
         {
             ShowToast("Прежняя озвучка недоступна. Выберите другую.", ToastKind.Info, 4500);
@@ -198,6 +203,10 @@ public partial class MainWindow : ISiteSelection
         RenderOnlineOptions();
         await PlayOnlineAsync(film, option);
     }
+
+    // A disconnected provider worker stops loading but does not confirm missing qualities.
+    private StreamOption? MatchOnlineSelection(WatchSource saved) =>
+        saved.Match(_onlineOptions, complete: _detailFilm?.Anime == true ? !_onlineLoading : _cinemaComplete);
 
     private void ResetTorrentChoices()
     {

@@ -8,7 +8,11 @@ import Foundation
         let selected:Stream?
         let download:Bool?
     }
-    struct Reply:Encodable { let sources:[Stream] }
+    struct Reply:Encodable { let sources:[Stream]; var previews:[[Stream]]? }
+    actor Previews {
+        var rows=[[Stream]]()
+        func add(_ batch:[Stream]) { rows.append(batch) }
+    }
 
     static func main() async throws {
         if CommandLine.arguments.count == 2 {
@@ -30,7 +34,7 @@ import Foundation
         do {
             if let op=input.op,op != "prepare" {
                 let item=FilmInfo(id:"zona/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",
-                                  series:false,anime:op=="sources",year:2021,episodes:0,season:0,liberty:0,shiki:0,
+                                  series:false,anime:op=="sources",year:2021,episodes:0,season:0,liberty:op=="sources" ? 7:0,shiki:0,
                                   minutes:150,rating:0,genres:[],countries:[])
                 let task=Task {try await Lookup(op:op,film:item,section:"movies").run()}
                 if input.cancel==true {
@@ -49,17 +53,22 @@ import Foundation
                 }
                 return
             }
-            let info=FilmInfo(id:"/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",
-                                  series:false,anime:false,year:2021,episodes:0,season:0,liberty:0,shiki:0,
+            let anime=input.selected?.provider=="animego"
+            let info=FilmInfo(id:anime ? "/anime/7":"/movies/test",title:"Test",original:"",poster:"",backdrop:"",overview:"",
+                                  series:anime,anime:anime,year:2021,episodes:0,season:anime ? 2:0,liberty:anime ? 7:0,shiki:0,
                                   minutes:150,rating:0,genres:[],countries:[])
             let rows:[Stream]
+            let previews=Previews()
             if let row=input.selected {
-                let mark=Mark(film:Film(id:info.id,title:info.title,year:info.year,poster:nil,info:info),season:1,episode:1)
+                let mark=Mark(film:info.card,season:anime ? 2:1,episode:anime ? 3:1)
                 rows=[try await row.prepared(for:mark,download:input.download ?? false)]
             } else {
-                rows=try await Lookup(op:"sources",film:info).run().sources ?? []
+                let result=try await Lookup(op:"sources",film:info).run { update in
+                    if update.preview==true {await previews.add(update.sources ?? [])}
+                }
+                rows=result.sources ?? []
             }
-            print(String(decoding:try JSONEncoder().encode(Reply(sources:rows)),as:UTF8.self))
+            print(String(decoding:try JSONEncoder().encode(Reply(sources:rows,previews:await previews.rows)),as:UTF8.self))
         } catch {
             print(#"{"error":"unavailable"}"#)
         }

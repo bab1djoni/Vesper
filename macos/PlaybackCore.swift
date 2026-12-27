@@ -56,6 +56,10 @@ actor RequestPool<Output: Sendable> {
     private var running: [Int:Flight] = [:]
     private let requests = RequestScope()
 
+    func cached(_ key:String) -> String? {
+        requests.call("get",key)["payload"] as? String
+    }
+
     func load(_ key:String, refresh:Bool=false, kind:String="",
               decode:@Sendable (String)->Output? = { _ in nil },
               encode:@Sendable @escaping (Output)->String? = { _ in nil },

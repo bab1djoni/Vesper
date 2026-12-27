@@ -107,6 +107,11 @@ final class ReleaseDocument: Sendable {
     static let shared = ReleaseDocument()
     private let requests = RequestPool<Data>()
 
+    func cached(_ id:Int) async -> Data? {
+        guard let payload=await requests.cached(String(id)) else {return nil}
+        return Data(payload.utf8)
+    }
+
     func load(_ id:Int,refresh:Bool=false,fetch:@Sendable @escaping (Int) async throws -> Data = { id in
         struct Release:Encodable { let op="release", id:Int }
         return try await EngineSession.single(Release(id:id))

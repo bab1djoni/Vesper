@@ -297,7 +297,11 @@ where
     Ok(rows)
 }
 
-async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
+async fn resolve(
+    http: &Http,
+    r: &Request,
+    preview: Option<desktop::Preview<'_>>,
+) -> Result<Reply, Error> {
     let q = &r.query;
     let p = r.provider.as_str();
     if p == "published" && r.mode == "resolve" {
@@ -331,7 +335,12 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
         return Ok(Reply::default());
     }
     let mut streams = match (r.mode.as_str(), p) {
-        ("extract", _) if p == r.source.provider => extract(http, q, &r.source).await?,
+        ("extract", _) if p == r.source.provider => {
+            // A reissued URL must pass the same checks as the original desktop choice.
+            let mut rows = extract(http, q, &r.source).await?;
+            rows.retain(desktop::allowed);
+            rows
+        }
         ("refresh", "anidub") if (1..=4320).contains(&r.height) => {
             sites::refresh(http, &r.master, r.height).await?
         }
@@ -339,7 +348,7 @@ async fn resolve(http: &Http, r: &Request) -> Result<Reply, Error> {
         ("resolve", "animevost") => animevost::resolve(http, q).await?,
         ("resolve", "tsm") => tsm::resolve(http, q).await?,
         ("resolve", "anidub" | "sameband" | "animedia") => sites::resolve(http, q, p).await?,
-        ("resolve", "desktop") => desktop::resolve(http, q).await?,
+        ("resolve", "desktop") => desktop::resolve(http, q, preview).await?,
         ("resolve", _) => direct(http, q, p).await?,
         _ => return Err(Error::Invalid),
     };
@@ -361,18 +370,36 @@ pub(crate) async fn run(first: &str) -> Result<(), &'static str> {
 }
 
 async fn lookup(first: &str) -> Result<serde_json::Value, &'static str> {
-    lookup_request(serde_json::from_str(first).map_err(|_| "invalid")?).await
+    lookup_request(serde_json::from_str(first).map_err(|_| "invalid")?, None).await
 }
 
 pub async fn lookup_value(value: serde_json::Value) -> Result<serde_json::Value, &'static str> {
-    lookup_request(serde_json::from_value(value).map_err(|_| "invalid")?).await
+    lookup_request(serde_json::from_value(value).map_err(|_| "invalid")?, None).await
 }
 
-async fn lookup_request(r: Request) -> Result<serde_json::Value, &'static str> {
+/// Only session-v1 accepts multiple replies. Standalone and JNI lookups stay single-shot.
+pub async fn lookup_session(
+    value: serde_json::Value,
+    mut send: impl FnMut(serde_json::Value) -> Result<(), ()> + Send,
+) -> Result<serde_json::Value, &'static str> {
+    if value["progressive"] != true {
+        return lookup_value(value).await;
+    }
+    lookup_request(
+        serde_json::from_value(value).map_err(|_| "invalid")?,
+        Some(&mut send),
+    )
+    .await
+}
+
+async fn lookup_request(
+    r: Request,
+    preview: Option<desktop::Preview<'_>>,
+) -> Result<serde_json::Value, &'static str> {
     let http = Http::new(&r.user_agent).map_err(|_| "invalid")?;
     let result = tokio::time::timeout(
         Duration::from_secs(crate::provider_policy::REQUEST_SECONDS),
-        resolve(&http, &r),
+        resolve(&http, &r, preview),
     )
     .await
     .map_err(|_| "timeout")?;
@@ -391,10 +418,11 @@ pub async fn anime_sources(
     film: &serde_json::Value,
     episode: i32,
     release: Option<&serde_json::Value>,
+    studio: Option<&str>,
     send: impl FnMut(serde_json::Value) -> Result<(), ()>,
 ) -> Result<(), ()> {
     let http = Http::new("").map_err(|_| ())?;
-    anime_sources_with(&http, film, episode, release, send).await
+    anime_sources_with(&http, film, episode, release, studio, send).await
 }
 
 async fn anime_sources_with(
@@ -402,6 +430,7 @@ async fn anime_sources_with(
     film: &serde_json::Value,
     episode: i32,
     release: Option<&serde_json::Value>,
+    studio: Option<&str>,
     mut send: impl FnMut(serde_json::Value) -> Result<(), ()>,
 ) -> Result<(), ()> {
     use crate::provider_policy::{anime, ANIME};
@@ -412,14 +441,14 @@ async fn anime_sources_with(
     let series = film["series"] == true;
     q.season = if series { q.season.max(1) } else { 0 };
     q.episode = if series { episode } else { 0 };
-    if film["anime"] != true || !q.valid() {
+    if film["anime"] != true || !q.valid() || studio.is_some_and(|id| !ANIME.contains(&id)) {
         return Err(());
     }
     let q = &q;
     let mut pending = ANIME
         .iter()
         .copied()
-        .filter(|name| anime(name, series, q.season, None))
+        .filter(|name| studio.is_none_or(|id| id == *name) && anime(name, series, q.season, None))
         .map(|name| async move {
             let mut rows = if name == "aniliberty" {
                 let query = crate::catalog::Query {
@@ -446,7 +475,7 @@ async fn anime_sources_with(
                 };
                 tokio::time::timeout(
                     Duration::from_secs(crate::provider_policy::REQUEST_SECONDS),
-                    resolve(http, &request),
+                    resolve(http, &request, None),
                 )
                 .await
                 .map_err(|_| ())?

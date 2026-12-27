@@ -94,7 +94,7 @@ impl Direct {
             return Ok((start, data));
         }
         // A slow speculative range must not block a seek into another part.
-        let _fetch = self.pending[(start >> 18) as usize % self.pending.len()]
+        let _fetch = self.pending[(start >> 16) as usize % self.pending.len()]
             .lock()
             .await;
         if let Some(data) = self.store.lock().await.read(start) {
@@ -141,9 +141,9 @@ struct Playlist {
     ends: Vec<u64>,
     urls: Vec<Url>,
     client: Client,
-    store: Mutex<Store>,
+    store: Arc<Mutex<Store>>,
     // Serialize a miss only with readers of the same segment.
-    pending: Vec<Mutex<()>>,
+    pending: Vec<Arc<Mutex<()>>>,
 }
 
 fn rewrite(text: &str, origin: &Url) -> Result<(Vec<u8>, Vec<Url>)> {
@@ -155,10 +155,18 @@ fn rewrite(text: &str, origin: &Url) -> Result<(Vec<u8>, Vec<Url>)> {
     Ok((manifest.into_bytes(), urls))
 }
 
+enum Part {
+    Complete(Vec<u8>, &'static str),
+    Streaming(Body, u64),
+}
+
 impl Playlist {
-    async fn part(&self, path: &str) -> Result<(Vec<u8>, &'static str)> {
+    async fn part(&self, path: &str, stream: bool) -> Result<Part> {
         if path == "video.m3u8" {
-            return Ok((self.manifest.clone(), "application/vnd.apple.mpegurl"));
+            return Ok(Part::Complete(
+                self.manifest.clone(),
+                "application/vnd.apple.mpegurl",
+            ));
         }
         let index = path
             .strip_suffix(".ts")
@@ -166,21 +174,50 @@ impl Playlist {
             .ok_or("url")?;
         let url = self.urls.get(index).ok_or("url")?;
         let key = index as u64;
-        let _fetch = self.pending[index].lock().await;
-        let cached = self.store.lock().await.read(key);
-        let bytes = match cached {
-            Some(bytes) => bytes,
-            None => {
-                let bytes = read(
-                    get(&self.client, url.clone(), None, None, 25).await?,
-                    24 << 20,
-                )
-                .await?;
-                self.store.lock().await.write(key, &bytes);
-                bytes
+        let guard = self.pending[index].clone().lock_owned().await;
+        if let Some(bytes) = self.store.lock().await.read(key) {
+            return Ok(Part::Complete(bytes, "video/mp2t"));
+        }
+        let response = get(&self.client, url.clone(), None, None, 25).await?;
+        const LIMIT: usize = 24 << 20;
+        // A range, HEAD or background read still needs a complete, seekable segment.
+        if let Some(length) = response.content_length().filter(|_| stream) {
+            if !(1..=LIMIT as u64).contains(&length) {
+                return Err("size");
             }
-        };
-        Ok((bytes, "video/mp2t"))
+            let store = self.store.clone();
+            let body = Body::from_stream(futures_util::stream::try_unfold(
+                Some((response, guard, Vec::new())),
+                move |state| {
+                    let store = store.clone();
+                    async move {
+                        let Some((mut response, guard, mut data)) = state else {
+                            return Ok::<_, io::Error>(None);
+                        };
+                        let bytes = response
+                            .chunk()
+                            .await
+                            .map_err(io::Error::other)?
+                            .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
+                        if bytes.len() > length as usize - data.len() {
+                            return Err(io::Error::from(io::ErrorKind::InvalidData));
+                        }
+                        data.extend_from_slice(&bytes);
+                        // The client may stop polling immediately after Content-Length.
+                        // A cancelled or truncated response must never populate the cache.
+                        if data.len() == length as usize {
+                            store.lock().await.write(key, &data);
+                            return Ok(Some((bytes, None)));
+                        }
+                        Ok(Some((bytes, Some((response, guard, data)))))
+                    }
+                },
+            ));
+            return Ok(Part::Streaming(body, length));
+        }
+        let bytes = read(response, LIMIT).await?;
+        self.store.lock().await.write(key, &bytes);
+        Ok(Part::Complete(bytes, "video/mp2t"))
     }
 }
 
@@ -207,10 +244,10 @@ impl Stream {
             Ok(Self::Playlist(Playlist {
                 ends: segment_ends(&manifest, urls.len()),
                 manifest,
-                pending: urls.iter().map(|_| Mutex::new(())).collect(),
+                pending: urls.iter().map(|_| Arc::new(Mutex::new(()))).collect(),
                 urls,
                 client,
-                store: Mutex::new(store),
+                store: Arc::new(Mutex::new(store)),
             }))
         } else {
             let mut direct = Direct {
@@ -235,8 +272,23 @@ impl Stream {
 
     async fn response(&self, path: &str, method: Method, headers: &HeaderMap) -> Response {
         let (length, kind, data) = match self {
-            Self::Playlist(hls) => match hls.part(path).await {
-                Ok((bytes, kind)) => (bytes.len() as u64, kind, Some(bytes)),
+            Self::Playlist(hls) => match hls
+                .part(
+                    path,
+                    method == Method::GET && !headers.contains_key(header::RANGE),
+                )
+                .await
+            {
+                Ok(Part::Complete(bytes, kind)) => (bytes.len() as u64, kind, Some(bytes)),
+                Ok(Part::Streaming(body, length)) => {
+                    return Response::builder()
+                        .header(header::CACHE_CONTROL, "no-store")
+                        .header(header::ACCEPT_RANGES, "bytes")
+                        .header(header::CONTENT_TYPE, "video/mp2t")
+                        .header(header::CONTENT_LENGTH, length)
+                        .body(body)
+                        .unwrap()
+                }
                 Err("url") => return StatusCode::NOT_FOUND.into_response(),
                 Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
             },
@@ -399,7 +451,7 @@ impl Stream {
                 let fetch = async {
                     match self {
                         Self::Direct(d, ..) => d.part(key).await.map(|_| ()),
-                        Self::Playlist(p) => p.part(&format!("{key}.ts")).await.map(|_| ()),
+                        Self::Playlist(p) => p.part(&format!("{key}.ts"), false).await.map(|_| ()),
                     }
                 };
                 let result = tokio::select! {
@@ -537,7 +589,7 @@ mod tests {
             urls: vec![],
             client: Client::new(),
             pending: vec![],
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
         });
         let at = |position| Clock {
             position,
@@ -558,7 +610,7 @@ mod tests {
 
     #[tokio::test]
     async fn cached_file_range_crosses_blocks_without_network() {
-        let first = 256 << 10;
+        let first = 64 << 10;
         let mut store = Store::new(32 << 20).unwrap();
         store.write(0, &vec![1; first]);
         store.write(first as u64, &[2, 3, 4]);
@@ -583,7 +635,7 @@ mod tests {
             10000
         );
         let mut headers = HeaderMap::new();
-        headers.insert(header::RANGE, "bytes=262142-262145".parse().unwrap());
+        headers.insert(header::RANGE, "bytes=65534-65537".parse().unwrap());
         let reply = stream.response("video", Method::GET, &headers).await;
         assert_eq!(reply.status(), StatusCode::PARTIAL_CONTENT);
         assert_eq!(
@@ -594,6 +646,84 @@ mod tests {
             [1, 1, 2, 3]
         );
     }
+    #[cfg(feature = "loopback-test")]
+    #[tokio::test]
+    async fn hls_first_chunk_precedes_tail_and_cancelled_reads_are_not_cached() {
+        use futures_util::{stream, StreamExt};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let tail = Arc::new(tokio::sync::Notify::new());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/seg", local.local_addr().unwrap())).unwrap();
+        let endpoint = {
+            let tail = tail.clone();
+            let requests = requests.clone();
+            move || async move {
+                requests.fetch_add(1, Ordering::SeqCst);
+                let body = stream::once(async { Ok::<_, io::Error>("abc") }).chain(stream::once(
+                    async move {
+                        tail.notified().await;
+                        Ok("def")
+                    },
+                ));
+                Response::builder()
+                    .header(header::CONTENT_LENGTH, 6)
+                    .body(Body::from_stream(body))
+                    .unwrap()
+            }
+        };
+        let routes = Router::new().route("/seg", route_get(endpoint));
+        let server = tokio::spawn(async move { axum::serve(local, routes).await.unwrap() });
+        let store = Arc::new(Mutex::new(Store::new(32 << 20).unwrap()));
+        let stream = Stream::Playlist(Playlist {
+            manifest: vec![],
+            ends: vec![5000],
+            urls: vec![url],
+            pending: vec![Arc::new(Mutex::new(()))],
+            client: Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(3))
+                .build()
+                .unwrap(),
+            store: store.clone(),
+        });
+        let headers = HeaderMap::new();
+        timeout(Duration::from_secs(5), async {
+            for cancel in [true, false] {
+                let response = stream.response("0.ts", Method::GET, &headers).await;
+                assert_eq!(response.headers()[header::CONTENT_LENGTH], "6");
+                let mut chunks = response.into_body().into_data_stream();
+                assert_eq!(chunks.next().await.unwrap().unwrap().as_ref(), b"abc");
+                assert!(store.lock().await.read(0).is_none());
+                if cancel {
+                    drop(chunks);
+                    continue;
+                }
+                let mut range = HeaderMap::new();
+                range.insert(header::RANGE, "bytes=2-4".parse().unwrap());
+                let reader = stream.response("0.ts", Method::GET, &range);
+                tokio::pin!(reader);
+                assert!(futures_util::poll!(&mut reader).is_pending());
+                tail.notify_one();
+                assert_eq!(chunks.next().await.unwrap().unwrap().as_ref(), b"def");
+                let response = reader.await;
+                assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+                assert_eq!(
+                    axum::body::to_bytes(response.into_body(), 3)
+                        .await
+                        .unwrap()
+                        .as_ref(),
+                    b"cde"
+                );
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert_eq!(store.lock().await.read(0).unwrap(), b"abcdef");
+        server.abort();
+    }
+
     #[cfg(feature = "loopback-test")]
     #[tokio::test]
     async fn cached_hls_is_private_and_seekable_over_loopback_http() {
@@ -613,10 +743,10 @@ mod tests {
         let stream = Stream::Playlist(Playlist {
             ends: vec![5000],
             manifest,
-            pending: urls.iter().map(|_| Mutex::new(())).collect(),
+            pending: urls.iter().map(|_| Arc::new(Mutex::new(()))).collect(),
             urls,
             client: offline,
-            store: Mutex::new(store),
+            store: Arc::new(Mutex::new(store)),
         });
         let routes = router(Arc::new(stream), host, "/unique/".to_owned());
         let server = tokio::spawn(async move { axum::serve(local, routes).await.unwrap() });

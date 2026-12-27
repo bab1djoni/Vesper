@@ -657,6 +657,10 @@ internal static class Program
             { Source = publication, Track = new SavedAudio(3, "Оригинал") };
         var other = original with { Source = publication with { Key = "456" } };
         var saved = WatchSource.From(original);
+        Check(saved.Match([other, original with { Height = 1080 }], complete: false) == null,
+            "wait for the saved publication and quality until the last snapshot");
+        Check(saved.Match([other, original], complete: false) == original,
+            "the saved version can start from a partial snapshot");
         Check(saved.Match([other, original]) == original, "preserve the original publication");
         StateStore.UpdateProgress(movie, 0, 0, 60_000, 600_000, saved);
 

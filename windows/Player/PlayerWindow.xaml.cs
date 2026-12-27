@@ -376,7 +376,7 @@ public partial class PlayerWindow : UserControl
             }
 
             var info = PlayerMedia.Resolve(_source.Url);
-            if (info.Kind is PlayerSourceKind.Http or PlayerSourceKind.Hls)
+            if (PlayerMedia.CanRewind(info, _source))
             {
                 var session = await RewindSession.TryOpenAsync(info, _opening.Token);
                 if (_closing || _disposed)
@@ -387,7 +387,7 @@ public partial class PlayerWindow : UserControl
                 _rewind = session;
             }
             StartPlaybackOnUi(_startMs);
-            if (host is IPlaybackShell shell && shell.Sources.Any(IsCurrentSource))
+            if (host is IPlaybackShell shell && SourceChoices(_source, shell.Sources).Count > 0)
                 SourcesButton.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
@@ -2101,9 +2101,18 @@ public partial class PlayerWindow : UserControl
 
     private bool AnyMenuOpen => SourcesPopup.IsOpen || AudioMenuPopup.IsOpen || SubtitlesMenuPopup.IsOpen;
 
-    private bool IsCurrentSource(StreamOption option) =>
-        option.Source == null ? option.Url == _source.Url :
-        option.Source == _source.Source && option.Height == _source.Height && option.Studio == _source.Studio;
+    private static bool SameSource(StreamOption current, StreamOption option) =>
+        option.Source == null ? option.Url == current.Url :
+        option.Source == current.Source && option.Height == current.Height && option.Studio == current.Studio;
+
+    internal static IReadOnlyList<StreamOption> SourceChoices(StreamOption current, IReadOnlyList<StreamOption> options)
+    {
+        if (current.Source == null) return options.Any(row => SameSource(current, row)) ? options : [];
+        // A later RUTUBE answer may supersede a Mosfilm duplicate in the catalog while it is playing.
+        var choices = options.Where(row => row.Source?.Request == current.Source.Request).ToList();
+        if (choices.Count > 0 && !choices.Any(row => SameSource(current, row))) choices.Insert(0, current);
+        return choices;
+    }
 
     private void SourcesButton_Click(object sender, RoutedEventArgs e)
     {
@@ -2120,9 +2129,9 @@ public partial class PlayerWindow : UserControl
         SourceList.Children.Clear();
         SourceStatus.Visibility = Visibility.Collapsed;
         Button? current = null;
-        foreach (var option in shell.Sources)
+        foreach (var option in SourceChoices(_source, shell.Sources))
         {
-            var selected = IsCurrentSource(option);
+            var selected = SameSource(_source, option);
             var label = FormatSource(option);
             var item = new Button
             {
@@ -2153,7 +2162,7 @@ public partial class PlayerWindow : UserControl
     {
         if (_closing || _restarting || _sourceChange != null || _hostWindow is not IPlaybackShell shell
             || sender is not Button { Tag: StreamOption option }) return;
-        if (IsCurrentSource(option))
+        if (SameSource(_source, option))
         {
             SourcesPopup.IsOpen = false;
             SourcesButton.Focus();
@@ -2171,7 +2180,7 @@ public partial class PlayerWindow : UserControl
             var ready = await shell.RefreshSourceAsync(option, change.Token);
             var info = PlayerMedia.Resolve(ready.Url);
             if (!info.IsValid) throw new InvalidOperationException(info.ErrorMessage);
-            if (info.Kind is PlayerSourceKind.Http or PlayerSourceKind.Hls)
+            if (PlayerMedia.CanRewind(info, ready))
                 next = await RewindSession.TryOpenAsync(info, change.Token);
             if (_closing || change.IsCancellationRequested || _restarting || _player == null) return;
 

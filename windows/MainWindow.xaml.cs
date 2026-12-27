@@ -97,6 +97,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
     private CancellationTokenSource? _resolveCts;
     private int _resolveGeneration;
     private Task? _onlineLoadTask;
+    private bool _cinemaComplete;
+    private TaskCompletionSource? _onlineUpdated;
     private bool _onlineLoading;
     private bool _onlineLoaded;
     private int _sourceTabVersion;
@@ -1009,12 +1011,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             {
                 SiteError.Visibility = Visibility.Collapsed;
                 SiteWatchButton.IsEnabled = false;
-                if (!_sitePreparation.IsCompleted)
-                {
-                    SiteWatchButton.Content = "Открываем плеер…";
-                    await _sitePreparation.WaitAsync(cts.Token);
-                    cts.Token.ThrowIfCancellationRequested();
-                }
                 _siteChoice = SavedProgressFor(film, season, episode)?.Source is { Tab: "site" } previous
                     ? previous : new WatchSource("site");
                 await CinemaPlayback.PlayAsync(this, film, season, episode, startMs,
@@ -1022,9 +1018,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 return;
             }
             int revision = _selectionRevision, tab = _sourceTabVersion, detail = _detailOpenVersion;
-            if (!_onlineLoaded || _onlineOptions.Count == 0)
-                await LoadCinemaOnlineOptionsAsync();
+            int play = _onlinePlayRevision;
+            if (!_onlineLoading && _onlineOptions.Count == 0)
+                _ = LoadCinemaOnlineOptionsAsync();
+            await WaitForCinemaOptionsAsync();
             if (cts.IsCancellationRequested || _isClosing || _detailClosing || _currentSourceTab != "online"
+                || play != _onlinePlayRevision
                 || revision != _selectionRevision || tab != _sourceTabVersion || detail != _detailOpenVersion
                 || !IsCurrentSelection(film, season, episode)) return;
             if (_filteredOnline.FirstOrDefault() is not { } option)
@@ -2825,6 +2824,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         _onlineLoaded = false;
         _onlineLoading = false;
         _onlineLoadTask = null;
+        _cinemaComplete = false;
+        _onlineUpdated?.TrySetResult();
+        _onlineUpdated = null;
         _onlineOptions.Clear();
         _filteredOnline = Array.Empty<StreamOption>();
         UpdateQuickWatchInfo();
@@ -2935,6 +2937,57 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             || message.Contains("правообладател", StringComparison.OrdinalIgnoreCase);
     }
 
+    // Wait for either a usable snapshot or the final answer. Only a complete search may relax saved quality.
+    private async Task WaitForCinemaOptionsAsync(WatchSource? saved = null)
+    {
+        int generation = _resolveGeneration;
+        while (generation == _resolveGeneration && _onlineLoading && _onlineLoadTask is { IsCompleted: false } final)
+        {
+            if (saved != null ? saved.Match(_onlineOptions, complete: false) != null
+                : _filteredOnline.Any(row => row.RuntimeRank != 2)) return;
+            _onlineUpdated ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await Task.WhenAny(final, _onlineUpdated.Task);
+        }
+    }
+
+    private void PublishCinemaSnapshot(IReadOnlyList<StreamOption> batch)
+    {
+        // Keep the original expiration and object identity used by click and source-switch guards.
+        var rows = batch.Where(row => !string.IsNullOrWhiteSpace(row?.Url))
+            .Select(row => _onlineOptions.Find(old => old.Url == row.Url &&
+                old == (row with { ResolvedAt = old.ResolvedAt })) ?? row).ToArray();
+        if (rows.Length == 0 || rows.SequenceEqual(_onlineOptions)) return;
+        bool preserve = _onlineOptions.Count > 0;
+        _onlineOptions.Clear();
+        _onlineOptions.AddRange(rows);
+        OnlineLoadingPanel.Visibility = Visibility.Collapsed;
+        OnlineErrorPanel.Visibility = Visibility.Collapsed;
+        OnlineEmptyPanel.Visibility = Visibility.Collapsed;
+        OnlineContentPanel.Visibility = Visibility.Visible;
+        if (preserve)
+        {
+            var selected = (_sourceFilter, _voiceFilter, _qualityFilter);
+            if (_sourceFilter != null && !rows.Any(row => row.Source?.Provider == _sourceFilter))
+                _sourceFilter = null;
+            var options = SelectedSourceOptions();
+            if (_voiceFilter != null && !options.Any(row =>
+                string.Equals(OnlineStudioKey(row), _voiceFilter, StringComparison.OrdinalIgnoreCase)))
+                _voiceFilter = null;
+            if (_qualityFilter != null && !options.Any(row =>
+                UiText.QualityHeight(row) is int h && $"≈{QualityTier(h)}p" == _qualityFilter))
+                _qualityFilter = null;
+            // Do not autoplay a replacement if deduplication removed an explicit selection.
+            if (selected != (_sourceFilter, _voiceFilter, _qualityFilter))
+            {
+                _resumeRequest++;
+                _onlinePlayRevision++;
+            }
+        }
+        RebuildOnlineFilters(preserve);
+        _onlineUpdated?.TrySetResult();
+        _onlineUpdated = null;
+    }
+
     private async Task LoadCinemaOnlineCoreAsync(Film film, int season, int episode, int openVersion,
         int selectionRevision, int generation, CancellationTokenSource cts)
     {
@@ -2944,7 +2997,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             Exception? failure = null;
             try
             {
-                raw = await CinemaPlayback.ResolveOptionsAsync(this, film, season, episode, cts.Token);
+                raw = await CinemaPlayback.ResolveOptionsOnUiThreadAsync(this, film, season, episode, cts.Token,
+                    batch => Dispatcher.InvokeAsync(() =>
+                    {
+                        if (IsCinemaOnlineCurrent(film, season, episode, openVersion, selectionRevision, generation, cts))
+                            PublishCinemaSnapshot(batch);
+                    }).Task);
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
@@ -2965,6 +3023,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
             if (failure is not null)
             {
+                if (_onlineOptions.Count > 0 && !IsLegalUnavailableError(failure)) return;
+                _onlineOptions.Clear();
+                _filteredOnline = Array.Empty<StreamOption>();
+                _onlineRows.Clear();
+                UpdateQuickWatchInfo();
                 if (IsLegalUnavailableError(failure))
                 {
                     OnlineErrorTitle.Text = CinemaPlayback.LegalUnavailableMessage;
@@ -2984,33 +3047,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 return;
             }
 
-            var clean = new List<StreamOption>();
-            if (raw is not null)
-            {
-                foreach (var option in raw)
-                {
-                    if (option is null || string.IsNullOrWhiteSpace(option.Url))
-                        continue;
-                    clean.Add(option);
-                }
-            }
-
-            _onlineOptions.Clear();
-            _onlineOptions.AddRange(clean);
-            OnlineErrorPanel.Visibility = Visibility.Collapsed;
-            if (clean.Count == 0)
+            if (raw != null) PublishCinemaSnapshot(raw);
+            _cinemaComplete = raw != null;
+            if (_onlineOptions.Count == 0)
             {
                 OnlineContentPanel.Visibility = Visibility.Collapsed;
                 OnlineEmptyTitle.Text = "Доступных видеопотоков не найдено.";
                 OnlineEmptyHint.Text = "Повторите поиск или выберите другой источник.";
                 OnlineEmptyHint.Visibility = Visibility.Visible;
                 OnlineEmptyPanel.Visibility = Visibility.Visible;
-                return;
             }
-
-            OnlineEmptyPanel.Visibility = Visibility.Collapsed;
-            OnlineContentPanel.Visibility = Visibility.Visible;
-            BuildOnlineFilterControls();
         }
         catch (Exception)
         {
@@ -3063,38 +3109,44 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         return chip;
     }
 
-    private void BuildOnlineFilterControls()
+    private void BuildOnlineFilterControls() => RebuildOnlineFilters(false);
+
+    private void RebuildOnlineFilters(bool preserve)
     {
-        _sourceFilter = null;
+        if (!preserve) _sourceFilter = null;
         SourceFilterPanel.Children.Clear();
         var providers = _onlineOptions.Select(o => o.Source?.Provider).OfType<string>().Distinct().ToArray();
-        SourceFilterSection.Visibility = providers.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (providers.Length > 1)
+        SourceFilterSection.Visibility = providers.Length > 1 || _sourceFilter != null ? Visibility.Visible : Visibility.Collapsed;
+        if (providers.Length > 1 || _sourceFilter != null)
         {
             var style = (Style)FindResource("ChoiceChipStyle");
             foreach (var provider in providers.Cast<string?>().Prepend(null))
             {
-                var chip = CreateFilterChip(provider ?? "Все источники", style, provider is null, "VideoSourceFilter");
+                var chip = CreateFilterChip(provider ?? "Все источники", style, provider == _sourceFilter, "VideoSourceFilter");
                 chip.Checked += (_, _) =>
                 {
                     if (_suppressOnlineFilters) return;
+                    _resumeRequest++;
                     _sourceFilter = provider;
                     BuildVoiceAndQualityFilters();
                 };
                 SourceFilterPanel.Children.Add(chip);
             }
         }
-        BuildVoiceAndQualityFilters();
+        BuildVoiceAndQualityFilters(preserve);
     }
 
     private IEnumerable<StreamOption> SelectedSourceOptions() =>
         _onlineOptions.Where(o => _sourceFilter is null || o.Source?.Provider == _sourceFilter);
 
-    private void BuildVoiceAndQualityFilters()
+    private void BuildVoiceAndQualityFilters(bool preserve = false)
     {
         var options = SelectedSourceOptions().ToArray();
-        _voiceFilter = null;
-        _qualityFilter = null;
+        if (!preserve)
+        {
+            _voiceFilter = null;
+            _qualityFilter = null;
+        }
         VoiceFilterPanel.Children.Clear();
         QualityFilterPanel.Children.Clear();
 
@@ -3105,7 +3157,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var hasBlankStudio = options.Any(o => string.IsNullOrWhiteSpace(o.Studio));
-        var showVoice = nonEmptyStudios.Count > 1 || (nonEmptyStudios.Count >= 1 && hasBlankStudio);
+        var showVoice = _voiceFilter != null || nonEmptyStudios.Count > 1 || (nonEmptyStudios.Count >= 1 && hasBlankStudio);
 
         VoiceFilterSection.Visibility = showVoice ? Visibility.Visible : Visibility.Collapsed;
         _suppressOnlineFilters = true;
@@ -3113,10 +3165,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         {
             if (showVoice)
             {
-                var allVoice = CreateFilterChip("Все озвучки", style, true, "VoiceFilter");
+                var allVoice = CreateFilterChip("Все озвучки", style, _voiceFilter == null, "VoiceFilter");
                 allVoice.Checked += (_, _) =>
                 {
                     if (_suppressOnlineFilters) return;
+                    _resumeRequest++;
                     _voiceFilter = null;
                     ApplyOnlineFilters();
                 };
@@ -3128,10 +3181,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 foreach (var key in keys)
                 {
                     var value = key;
-                    var chip = CreateFilterChip(value, style, false, "VoiceFilter");
+                    var chip = CreateFilterChip(value, style, string.Equals(value, _voiceFilter, StringComparison.OrdinalIgnoreCase), "VoiceFilter");
                     chip.Checked += (_, _) =>
                     {
                         if (_suppressOnlineFilters) return;
+                        _resumeRequest++;
                         _voiceFilter = value;
                         ApplyOnlineFilters();
                     };
@@ -3146,14 +3200,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 .Distinct()
                 .OrderByDescending(h => h)
                 .ToList();
-            var showQuality = heights.Count > 1;
+            var showQuality = _qualityFilter != null || heights.Count > 1;
             QualityFilterSection.Visibility = showQuality ? Visibility.Visible : Visibility.Collapsed;
             if (showQuality)
             {
-                var allQuality = CreateFilterChip("Любое качество", style, true, "QualityFilter");
+                var allQuality = CreateFilterChip("Любое качество", style, _qualityFilter == null, "QualityFilter");
                 allQuality.Checked += (_, _) =>
                 {
                     if (_suppressOnlineFilters) return;
+                    _resumeRequest++;
                     _qualityFilter = null;
                     ApplyOnlineFilters();
                 };
@@ -3162,10 +3217,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
                 foreach (var height in heights)
                 {
                     var key = $"≈{height}p";
-                    var chip = CreateFilterChip(key, style, false, "QualityFilter");
+                    var chip = CreateFilterChip(key, style, key == _qualityFilter, "QualityFilter");
                     chip.Checked += (_, _) =>
                     {
                         if (_suppressOnlineFilters) return;
+                        _resumeRequest++;
                         _qualityFilter = key;
                         ApplyOnlineFilters();
                     };
@@ -3178,7 +3234,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
             _suppressOnlineFilters = false;
         }
 
-        ApplyOnlineFilters();
+        ApplyOnlineFilters(preserve);
     }
 
     private static string OnlineStudioKey(StreamOption option)
@@ -3187,7 +3243,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         return studio.Length > 0 ? studio : BlankStudioKey;
     }
 
-    private void ApplyOnlineFilters()
+    private void ApplyOnlineFilters(bool preserve = false)
     {
         if (_detailFilm is null)
             return;
@@ -3200,8 +3256,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
 
         _filteredOnline = PlaybackOrder(query.ToArray(), StateStore.LastDirect);
         UpdateQuickWatchInfo();
-        _showAllOptions = false;
-        RenderOnlineOptions();
+        if (!preserve) _showAllOptions = false;
+        RenderOnlineOptions(preserve);
     }
 
     private static IReadOnlyList<StreamOption> PlaybackOrder(IReadOnlyList<StreamOption> options, string? saved)
@@ -3224,7 +3280,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         RenderOnlineOptions();
     }
 
-    private void RenderOnlineOptions()
+    private void RenderOnlineOptions(bool preserve = false)
     {
         var list = _filteredOnline;
         var grouped = list.GroupBy(o => (OnlineStudioKey(o).ToUpperInvariant(),
@@ -3232,10 +3288,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged, IPlaybackShell
         bool compact = list.Count > 3 && grouped.Count < list.Count && list.Any(o => o.Source != null);
         ToggleOptions.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         ToggleOptions.Content = _showAllOptions ? "Свернуть варианты" : $"Все варианты ({list.Count})";
-        OnlineOptionsScroll.ScrollToTop();
-        _onlineRows.Clear();
-        foreach (var option in compact && !_showAllOptions ? grouped : list)
-            _onlineRows.Add(new OnlineOptionRow(option));
+        if (!preserve) OnlineOptionsScroll.ScrollToTop();
+        var visible = compact && !_showAllOptions ? grouped : list;
+        for (int i = 0; i < visible.Count; i++)
+        {
+            var option = visible[i];
+            if (i < _onlineRows.Count && ReferenceEquals(_onlineRows[i].Option, option)) continue;
+            var old = _onlineRows.FirstOrDefault(row => ReferenceEquals(row.Option, option));
+            if (old == null) _onlineRows.Insert(i, new OnlineOptionRow(option));
+            else _onlineRows.Move(_onlineRows.IndexOf(old), i);
+        }
+        while (_onlineRows.Count > visible.Count) _onlineRows.RemoveAt(_onlineRows.Count - 1);
 
         OnlineOptionsList.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         OnlineNoMatchPanel.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

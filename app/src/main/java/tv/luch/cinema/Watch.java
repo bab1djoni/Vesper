@@ -66,14 +66,15 @@ public final class Watch extends Stage {
     void setVideo(MediaItem item,long at){
         stopBuffer();
         Uri uri=Objects.requireNonNull(item.localConfiguration).uri;
-        if(Build.VERSION.SDK_INT<24||!"https".equalsIgnoreCase(uri.getScheme())){
+        AnimeRoute route=animeRoute();
+        if(Build.VERSION.SDK_INT<24||!"https".equalsIgnoreCase(uri.getScheme())||route!=null&&route.masterPlaylist()){
             attachVideo(item,at);
             return;
         }
         player.stop();
         EmbeddedStreams.Channel channel=new EmbeddedStreams.Channel(EmbeddedStreams.launcher(app));
         buffer=channel;
-        app.io.execute(()->{
+        app.playback.execute(()->{
             Uri local=null;
             try{
                 long budget=app.rewind.capacity();
@@ -140,7 +141,7 @@ public final class Watch extends Stage {
         if(session.fresh(id)){switchVideo(item);return;}
         int run=gen;
         message("Проверяем "+item.label()+"…");
-        discovery=app.io.submit(()->{
+        discovery=app.playback.submit(()->{
             DirectVideo.Option updated=null;
             try{updated=item.refresh(session.target,app.videos);}catch(Exception ignored){}
             DirectVideo.Option result=updated;
@@ -157,7 +158,7 @@ public final class Watch extends Stage {
         if(currentAnimeOption(option))return;
         if(option.master.isEmpty()){switchAnime(option);return;}
         message("Проверяем "+option.label+"…");
-        discovery=app.io.submit(()->{
+        discovery=app.playback.submit(()->{
             Source fresh=null;
             try{fresh=app.videos.prepare(option);}catch(Exception ignored){}
             Source selected=fresh;
@@ -174,7 +175,7 @@ public final class Watch extends Stage {
     private void switchAnime(Source selected){
         source=selected;
         if(animeRoute()==AnimeRoute.ANIMEGO)app.prefs.edit().putString("animeVoice:"+film,selected.voice).apply();
-        getIntent().putExtra("animeHeight",selected.height);
+        getIntent().putExtra("animeHeight",selected.height).putExtra("selectedVoice",selected.voice);
         app.prefs.edit().putInt("animeQuality",selected.height).putInt("animeHeight:"+id,selected.height).apply();
         setVideo(videoItem(),player.getCurrentPosition());
     }
@@ -375,11 +376,12 @@ public final class Watch extends Stage {
             if(target==null){error("Откройте карточку ещё раз.");return;}
             status.setText("Открываем "+studio+"…");
             int wanted=getIntent().getIntExtra("animeHeight",app.quality());
-            discovery=app.io.submit(()->{
+            String selectedVoice=getIntent().getStringExtra("selectedVoice");
+            discovery=app.playback.submit(()->{
                 try{
                     List<Source> options=route.resolve(app.anime,target);
-                    Source pick=Source.best(options,wanted);
-                    if(route==AnimeRoute.ANIMEGO){
+                    Source pick=selectedVoice==null?Source.best(options,wanted):AnimeRoute.exact(options,selectedVoice,wanted);
+                    if(route==AnimeRoute.ANIMEGO&&selectedVoice==null){
                         String saved=app.prefs.getString("animeVoice:"+film,"");
                         for(Source item:options)if(item.voice.equals(saved)){pick=item;break;}
                     }
@@ -409,7 +411,7 @@ public final class Watch extends Stage {
             final String card=source.uri.substring(PublishedVideo.PREFIX.length());
             status.setText("Получаем варианты видео у Кино…");
             variant=0;formatErrors="";
-            discovery=app.io.submit(()->{
+            discovery=app.playback.submit(()->{
                 try{
                     List<Source> found=app.videos.published(card);
                     app.ui.post(()->{
@@ -788,6 +790,7 @@ public final class Watch extends Stage {
             Intent intent=getIntent();
             intent.putExtra("source","").putExtra("key",id).putExtra("name",name).putExtra("start",true);
             intent.removeExtra("queue");
+            intent.removeExtra("selectedVoice");
             session=new Session(null);
             begin();
             return;
