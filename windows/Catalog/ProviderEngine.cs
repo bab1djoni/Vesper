@@ -8,9 +8,10 @@ namespace Vesper;
 
 internal static class ProviderEngine
 {
-    internal static async Task<JsonDocument> CallAsync(JsonObject request, CancellationToken ct, int seconds)
+    internal static async Task<JsonDocument> CallAsync(JsonObject request, CancellationToken ct, int seconds,
+        Func<JsonElement, Task>? preview = null)
     {
-        string reply = await ExchangeAsync(request.ToJsonString(), ct, seconds).ConfigureAwait(false);
+        string reply = await ExchangeAsync(request.ToJsonString(), ct, seconds, preview).ConfigureAwait(false);
         JsonDocument doc;
         try { doc = JsonDocument.Parse(reply); }
         catch (JsonException ex) { throw new IOException("Некорректный ответ видеосервиса", ex); }
@@ -33,7 +34,8 @@ internal static class ProviderEngine
         throw new IOException("Не удалось получить видео");
     }
 
-    internal static async Task<string> ExchangeAsync(string request, CancellationToken ct, int timeoutSeconds)
+    internal static async Task<string> ExchangeAsync(string request, CancellationToken ct, int timeoutSeconds,
+        Func<JsonElement, Task>? preview = null)
     {
         ct.ThrowIfCancellationRequested();
         var body = Encoding.UTF8.GetBytes(request);
@@ -46,10 +48,7 @@ internal static class ProviderEngine
             var token = lifetime.Token;
             using var registration = token.Register(worker.Stop);
             await worker.SendAsync(body, token).ConfigureAwait(false);
-            var output = worker.Child.StandardOutput;
-            string reply = await output.ReadLineAsync(token).ConfigureAwait(false) ?? throw new IOException();
-            if (reply.Length > 4 << 20 || await output.ReadLineAsync(token).ConfigureAwait(false) != "{\"end\":true}")
-                throw new IOException();
+            string reply = await ReadReplyAsync(worker.Child.StandardOutput, preview, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             worker.Complete = true;
             return reply;
@@ -58,6 +57,33 @@ internal static class ProviderEngine
         {
             ct.ThrowIfCancellationRequested();
             throw new IOException("Видеосервис не отвечает", ex);
+        }
+    }
+
+    // Only desktop video requests opt in. A worker is reusable after the final reply and end marker.
+    internal static async Task<string> ReadReplyAsync(TextReader output, Func<JsonElement, Task>? preview,
+        CancellationToken token)
+    {
+        const string end = "{\"end\":true}";
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            string reply = await output.ReadLineAsync(token).ConfigureAwait(false) ?? throw new IOException();
+            if (reply.Length > 4 << 20 || reply == end) throw new IOException();
+            if (preview != null)
+            {
+                using var packet = JsonDocument.Parse(reply);
+                var root = packet.RootElement;
+                if (root.TryGetProperty("preview", out var flag) && flag.ValueKind == JsonValueKind.True)
+                {
+                    if (root.TryGetProperty("error", out _)) throw new IOException();
+                    token.ThrowIfCancellationRequested();
+                    await preview(root).ConfigureAwait(false);
+                    continue;
+                }
+            }
+            if (await output.ReadLineAsync(token).ConfigureAwait(false) != end) throw new IOException();
+            return reply;
         }
     }
 }

@@ -36,11 +36,50 @@ struct Playback: Identifiable {
 }
 
 struct Stream: Codable, Identifiable, Hashable {
+    // Keep the publication metadata used by the engine before the URL was signed.
+    struct Publication: Codable, Hashable {
+        let provider,key,voice,channel:String
+        let seconds:Int
+    }
     let provider, voice, key: String
     let height: Int
     let url: URL
     var note:String?
+    var rank:Int?
     var master:String?
+    var publication:Publication?
+
+    // AnimeGO supplies a master with separate audio. The rewind proxy only accepts media playlists.
+    var nativeMaster:Bool {provider=="animego"}
+
+    // A cut with a mismatched runtime is only an automatic fallback after search finishes.
+    static func quickPick(_ rows:[Stream],complete:Bool) -> Stream? {
+        rows.first {complete || $0.rank != 2}
+    }
+
+    // Movie replies replace the entire ranked list. Each anime reply adds one studio.
+    static func options(_ batch:[Stream],previous:[Stream],anime:Bool) -> [Stream] {
+        var rows=anime ? previous:[]
+        var seen=Set(rows.map(\.id))
+        rows+=batch.filter{$0.url.scheme=="https" && seen.insert($0.id).inserted}
+        if anime {rows.sort{$0.height>$1.height}}
+        return rows
+    }
+
+    // A later result can replace a duplicate publication from a different provider.
+    static func filters(in rows:[Stream],origin:String,voice:String,height:Int) -> (String,String,Int) {
+        let source = rows.contains{$0.origin == origin} ? origin : ""
+        let available = rows.filter{source.isEmpty || $0.origin == source}
+        let studio = available.contains{$0.studio == voice} ? voice : ""
+        let quality = available.contains{(studio.isEmpty || $0.studio == studio) && $0.tier == height} ? height : 0
+        return (source,studio,quality)
+    }
+
+    // Keep an active selection even if a later snapshot assigns its URL to another provider.
+    func pinned(in rows:[Stream]) -> [Stream] {
+        guard !rows.contains(where:{$0.url==url && $0.id==id}) else {return rows}
+        return [self]+rows.filter{$0.id != id && $0.url != url}
+    }
 
     // Keep the original deadline when a preview is decoded or another batch arrives.
     var expiresAt:Date?
@@ -63,8 +102,12 @@ struct Stream: Codable, Identifiable, Hashable {
         guard provider=="anidub",let master else {
             guard needsPreparation() else {return self}
             guard let mark else {throw URLError(.badURL)}
-            let rows=try await SourcePreview.collect(mark,refresh:true)
-            guard let row=rows.last(where:{$0.id==id && !$0.needsPreparation()}) else {
+            let anime=mark.film.anime
+            let request=Lookup(op:"sources",film:mark.film.record,season:mark.season,episode:mark.episode,
+                               refresh:true,selected:anime ? nil:self,studio:anime ? provider:nil)
+            let rows=try await request.run().sources ?? []
+            guard let row=rows.first(where:{$0.provider==provider && $0.key==key && $0.voice==voice &&
+                $0.height==height && $0.url.scheme=="https" && !$0.needsPreparation()}) else {
                 throw URLError(.resourceUnavailable)
             }
             return row
@@ -114,6 +157,7 @@ struct Lookup: Encodable {
     var filter:Criteria?
     var refresh=false
     var selected:Stream?
+    var studio:String?
     var download=false
     var release:Data?
     var latest=Calendar.current.component(.year,from:Date())+2
@@ -136,7 +180,15 @@ struct Lookup: Encodable {
             let video:[String:Any]=["filmId":film.id,"title":film.title,"original":film.original,
                 "year":film.year,"poster":film.poster,"minutes":film.minutes,
                 "season":film.series ? season:0,"episode":film.series ? episode:0]
-            request=["op":"provider","mode":"resolve","provider":"desktop","query":video]
+            if let selected {
+                guard let source=selected.publication,Stream.directNames[source.provider]==selected.provider,
+                      source.key==selected.key else {throw URLError(.badURL)}
+                request=["op":"provider","mode":"extract","provider":source.provider,"query":video,
+                         "source":["provider":source.provider,"key":source.key,"voice":source.voice,
+                                   "channel":source.channel,"seconds":source.seconds] as [String:Any]]
+            } else {
+                request=["op":"provider","mode":"resolve","provider":"desktop","query":video,"progressive":true]
+            }
         } else {return nil}
         let data=try JSONSerialization.data(withJSONObject:request)
         guard data.count < 65536 else {throw URLError(.dataLengthExceedsMaximum)}
@@ -150,46 +202,61 @@ struct Lookup: Encodable {
                 let height:Int
                 var key,master:String?
                 var rank,seconds:Int?
+                var publication:Stream.Publication?
             }
             let streams:[Row]
+            var preview:Bool?
         }
-        let rows=try JSONDecoder().decode(Reply.self,from:data).streams
-        guard rows.count<=64 else {throw URLError(.badServerResponse)}
+        let reply=try JSONDecoder().decode(Reply.self,from:data)
+        let rows=reply.streams
+        guard rows.count<=64,selected==nil || reply.preview != true else {throw URLError(.badServerResponse)}
         let items=rows.compactMap { row -> Stream? in
             guard let url=URL(string:row.url),url.scheme=="https",url.user==nil,url.password==nil,
                   url.fragment==nil,(url.port ?? 443)==443,(1...4320).contains(row.height) else {return nil}
-            if let selected {
+            if let selected,selected.provider=="anidub" {
                 guard rows.count==1,row.provider=="anidub",row.master==selected.master,
                       row.voice==selected.voice,row.height==selected.height,let master=row.master,
                       PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url,"master":master])["allowed"] as? Bool == true else {return nil}
                 return Stream(provider:row.provider,voice:row.voice,key:selected.key,height:row.height,url:url,master:master)
             }
             guard let provider=Stream.directNames[row.provider],let key=row.key,!key.isEmpty,
+                  let publication=selected?.publication ?? row.publication,
+                  publication.provider==row.provider,publication.key==key,
                   PlaybackCore.call("provider.url",["provider":row.provider,"url":row.url])["allowed"] as? Bool == true else {return nil}
             var note:String?
             if let film,row.rank==2,let seconds=row.seconds {
                 let minutes=(seconds+30)/60
                 note="\(minutes) мин вместо \(film.minutes) мин"
             }
-            return Stream(provider:provider,voice:row.voice,key:key,height:row.height,url:url,note:note)
+            return Stream(provider:provider,voice:row.voice,key:key,height:row.height,url:url,note:note,
+                          rank:row.rank,publication:publication)
         }
-        return Result(sources:items)
+        return Result(preview:reply.preview,sources:items)
     }
 
     func run(update:(@Sendable (Result) async -> Void)? = nil) async throws -> Result {
         let command=try providerCommand()
         var request=self
-        if (op=="sources" || op=="gallery"),let film,film.anime,film.liberty>0 {
-            request.release=try? await ReleaseDocument.shared.load(film.liberty,refresh:refresh)
+        if let film,film.anime,film.liberty>0 {
+            if op=="gallery" {
+                request.release=try? await ReleaseDocument.shared.load(film.liberty,refresh:refresh)
+            } else if op=="sources",!refresh {
+                // On a miss Rust fetches AniLiberty alongside the other studios.
+                request.release=await ReleaseDocument.shared.cached(film.liberty)
+            }
         }
         let data=try command ?? JSONEncoder().encode(request)
         var last:Result?
         try await EngineSession.request(data) { bytes in
+            if command != nil,let last,last.preview != true {throw URLError(.cannotParseResponse)}
             var result=try command==nil ? JSONDecoder().decode(Result.self,from:bytes) : providerResult(bytes)
             if result.error != nil {throw URLError(.badServerResponse)}
             if op=="sources",let rows=result.sources {
                 let now=Date()
-                result.sources=rows.map{$0.dated(at:now)}
+                let previous=command==nil ? [] : last?.sources ?? []
+                result.sources=rows.map { row in
+                    previous.first(where:{$0.id==row.id && $0.url==row.url}) ?? row.dated(at:now)
+                }
             }
             last=result
             await update?(result)
@@ -219,7 +286,7 @@ struct Lookup: Encodable {
                 await Torrents.prepare(mark)
                 guard !Task.isCancelled else {return}
                 if mark.film.anime && take(mark)==nil {
-                    guard let rows=try? await collect(mark,refresh:false),!rows.isEmpty,
+                    guard let rows=try? await collect(mark),!rows.isEmpty,
                           !Task.isCancelled,let bytes=try? JSONEncoder().encode(rows) else {continue}
                     anime.call("put",mark.id,["kind":"preview",
                         "providers":Array(Set(rows.map(\.provider))),
@@ -229,9 +296,9 @@ struct Lookup: Encodable {
         }
     }
 
-    static func collect(_ mark:Mark,refresh:Bool) async throws -> [Stream] {
+    private static func collect(_ mark:Mark) async throws -> [Stream] {
         let collector=Collector()
-        let request=Lookup(op:"sources",film:mark.film.record,season:mark.season,episode:mark.episode,refresh:refresh)
+        let request=Lookup(op:"sources",film:mark.film.record,season:mark.season,episode:mark.episode)
         _=try await request.run { response in
             if let batch=response.sources {await collector.add(batch)}
         }

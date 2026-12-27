@@ -216,10 +216,38 @@ mod tests {
     #[test]
     fn aligned_ranges_and_circular_file() {
         let first = 256 << 10;
-        assert_eq!(block(0, 0), (0, first - 1));
-        assert_eq!(block(first - 1, 4 * MIB), (0, first - 1));
+        let probe = 64 << 10;
+        let tail = 128 << 10;
+        assert_eq!(block(0, 0), (0, probe - 1));
+        assert_eq!(block(first - 1, 4 * MIB), (probe, first - 1));
         assert_eq!(block(first + 1, 4 * MIB), (first, first + 2 * MIB - 1));
-        assert_eq!(block(3 * MIB, 4 * MIB), (first + 2 * MIB, 4 * MIB - 1));
+        assert_eq!(
+            block(3 * MIB, 4 * MIB),
+            (first + 2 * MIB, 4 * MIB - tail - 1)
+        );
+        assert_eq!(block(4 * MIB - 1, 4 * MIB), (4 * MIB - tail, 4 * MIB - 1));
+        for length in [
+            1,
+            probe - 1,
+            probe,
+            probe + 1,
+            first,
+            first + 1,
+            first + tail,
+            first + tail + 1,
+            4 * MIB,
+            4 * MIB + 1,
+        ] {
+            let mut cursor = 0;
+            while cursor < length {
+                let (start, end) = block(cursor, length);
+                assert_eq!(start, cursor);
+                assert!((start..length).contains(&end));
+                assert_eq!(block(end, length), (start, end));
+                cursor = end + 1;
+            }
+            assert_eq!(cursor, length);
+        }
         assert_eq!(slot(9, 10, 3), Some((10, 3)));
         assert_eq!(slot(9, 10, 1), Some((9, 0)));
         assert_eq!(slot(9, 10, 11), None);

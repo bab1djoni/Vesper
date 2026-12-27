@@ -38,6 +38,21 @@ public class AnimeRouteTest {
         assertFalse(AnimeRoute.SAMEBAND.progressive());
         assertFalse(AnimeRoute.TSM.progressive());
     }
+    @Test public void keepExplicitVoiceAndResolutionIfTheEpisodeIsResolvedAgain(){
+        Source a=new Source("https://a.example/one","A",1080,-1,"","A");
+        Source b=new Source("https://a.example/two","B",1080,-1,"","B");
+        Source lower=new Source("https://a.example/low","B",720,-1,"","B");
+        List<Source> rows=Arrays.asList(a,lower,b);
+        assertSame(b,AnimeRoute.exact(rows,"B",1080));
+        assertNull(AnimeRoute.exact(rows,"C",1080));
+        assertNull(AnimeRoute.exact(rows,"A",720));
+        assertNull(AnimeRoute.exact(rows,"B",480));
+        Source silent=new Source("https://a.example/one","480p",480,-1);
+        assertSame(silent,AnimeRoute.exact(Collections.singletonList(silent),"",480));
+    }
+    @Test public void onlyAnimeGoRequiresTheOriginalMasterPlaylist(){
+        for(AnimeRoute route:AnimeRoute.values())assertEquals(route==AnimeRoute.ANIMEGO,route.masterPlaylist());
+    }
     @Test public void tsmIsStudioMirWithExplicitLabelAndFallbackOrder()throws Exception{
         assertEquals("Студия МИР",AnimeRoute.TSM.title);
         assertEquals("Студия МИР · TSM",AnimeRoute.TSM.menu);

@@ -19,6 +19,15 @@ public class DirectVideoTest {
             assertEquals(provider==Provider.RUTUBE||provider==Provider.OK||provider==Provider.MOBILE,provider.supports(target(true)));
         }
     }
+    @Test public void preferredProviderAndCatalogStartBeforeOtherSearches()throws Exception{
+        assertEquals(Arrays.asList(Provider.COMMONS,Provider.MOBILE,Provider.RUTUBE,Provider.OK,Provider.MOSFILM,Provider.ARCHIVE),
+            VideoSearchSession.providers(target(false),"COMMONS|720|Голос|1"));
+        assertEquals(Arrays.asList(Provider.OK,Provider.MOBILE,Provider.RUTUBE),
+            VideoSearchSession.providers(target(true),"OK|1080|"));
+        for(String saved:new String[]{"","UNKNOWN|1080|","MOSFILM|720|","MOBILE|480|"})
+            assertEquals(Arrays.asList(Provider.MOBILE,Provider.RUTUBE,Provider.OK),
+                VideoSearchSession.providers(target(true),saved));
+    }
     @Test public void signedDuplicatesAndFailuresDoNotDisplaceAvailableQuality()throws Exception{
         VideoSearchSession s=new VideoSearchSession(target(false));
         Option high=new Option(Provider.RUTUBE,ID,"",1080,"url1");

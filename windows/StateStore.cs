@@ -22,12 +22,12 @@ internal sealed record WatchSource(string Tab, string? Provider = null, string? 
         return From(restored) == expected ? restored : row;
     }
 
-    internal StreamOption? Match(IEnumerable<StreamOption> rows)
+    internal StreamOption? Match(IEnumerable<StreamOption> rows, bool complete = true)
     {
         var options = rows.ToArray();
         int i = PlaybackCore.Call(new
         {
-            op = "selection.resume", saved = this, complete = true, rows = options.Select(From)
+            op = "selection.resume", saved = this, complete, rows = options.Select(From)
         }).GetProperty("index").GetInt32();
         return i < 0 ? null : options[i];
     }

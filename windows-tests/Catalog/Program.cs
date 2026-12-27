@@ -41,6 +41,46 @@ void Assert(bool condition, string message)
     if (!condition) throw new Exception(message);
 }
 
+await Check("desktop streams preview before final reply and drain the session", async () =>
+{
+    const string preview = """{"preview":true,"streams":[{"height":720}]}""";
+    const string final = """{"streams":[{"height":1080},{"height":720}]}""";
+    const string end = """{"end":true}""";
+    using var replies = new StringReader($"{preview}\n{final}\n{end}\nnext");
+    int updates = 0;
+    var result = await ProviderEngine.ReadReplyAsync(replies, snapshot =>
+    {
+        Assert(snapshot.GetProperty("streams")[0].GetProperty("height").GetInt32() == 720, "bad preview");
+        Assert(replies.Peek() == '{', "reader waited for the final reply");
+        updates++;
+        return Task.CompletedTask;
+    }, default);
+    Assert(updates == 1 && result == final && replies.ReadLine() == "next", "lost reply framing");
+    foreach (string malformed in new[] { $"{preview}\n{end}", $"{preview}\n{final}", $"{final}\n{preview}\n{end}" })
+    {
+        using var incomplete = new StringReader(malformed);
+        try
+        {
+            await ProviderEngine.ReadReplyAsync(incomplete, _ => Task.CompletedTask, default);
+            throw new Exception("incomplete or misordered stream accepted");
+        }
+        catch (IOException) { }
+    }
+    using var cancelled = new CancellationTokenSource();
+    using var stale = new StringReader($"{preview}\n{preview}\n{final}\n{end}");
+    try
+    {
+        await ProviderEngine.ReadReplyAsync(stale, _ =>
+        {
+            ++updates;
+            cancelled.Cancel();
+            return Task.CompletedTask;
+        }, cancelled.Token);
+        throw new Exception("late snapshot accepted");
+    }
+    catch (OperationCanceledException) { Assert(updates == 2, "stale update delivered"); }
+});
+
 if (args.Length >= 2 && args[0] == "--probe-search")
 {
     Stopwatch sw = Stopwatch.StartNew();

@@ -25,7 +25,7 @@ mod rewind;
 mod swarm_cache;
 mod trackers;
 
-pub use providers::{anime_sources, exact_mobile, lookup_value, mobile_search};
+pub use providers::{anime_sources, exact_mobile, lookup_session, lookup_value, mobile_search};
 mod stream;
 #[path = "playback/transfer.rs"]
 mod transfer;

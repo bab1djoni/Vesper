@@ -26,7 +26,6 @@ public partial class MainWindow
     private Task? _prefetchWorkerTask;
     private bool _prefetchHomeEnqueued;
     private CancellationTokenSource? _sitePreparationCts;
-    private Task _sitePreparation = Task.CompletedTask;
 
     private void StartPrefetchOnWindowLoaded()
     {
@@ -159,7 +158,7 @@ public partial class MainWindow
         {
             _sitePreparationCts?.Cancel();
             _sitePreparationCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
-            _sitePreparation = PrepareSiteAsync(film, safeSeason, safeEpisode, _sitePreparationCts);
+            _ = PrepareSiteAsync(film, safeSeason, safeEpisode, _sitePreparationCts);
         }
         var target = new PrefetchTarget(key, film, safeSeason, safeEpisode, true);
         CancellationTokenSource? cancel = null;
@@ -197,11 +196,8 @@ public partial class MainWindow
     {
         try
         {
-            if (await CinemaPlayback.PrepareAsync(film, season, episode, cts.Token))
-            {
-                cts.Token.ThrowIfCancellationRequested();
-                await CinemaPlayerView.GetPlaybackEnvironmentAsync(TimeSpan.FromSeconds(8), cts.Token);
-            }
+            await Task.WhenAll(CinemaPlayback.PrepareAsync(film, season, episode, cts.Token),
+                CinemaPlayerView.GetPlaybackEnvironmentAsync(TimeSpan.FromSeconds(8), cts.Token));
         }
         catch (Exception)
         {
@@ -218,7 +214,6 @@ public partial class MainWindow
     private void CancelDetailPrefetch()
     {
         _sitePreparationCts?.Cancel();
-        _sitePreparation = Task.CompletedTask;
         CancellationTokenSource? cancel = null;
         lock (_prefetchGate)
         {

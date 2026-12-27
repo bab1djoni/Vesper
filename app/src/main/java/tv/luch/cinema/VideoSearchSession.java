@@ -21,10 +21,22 @@ final class VideoSearchSession {
     boolean fresh(String key){
         return !cancelled&&target.key.equals(key)&&System.nanoTime()-created<TimeUnit.SECONDS.toNanos(DirectVideo.TTL);
     }
-    void start(Luch app){
-        saved=app.prefs.getString("directPick:"+target.key,app.prefs.getString("lastDirect",""));
+    static List<Provider> providers(StreamTarget target,String saved){
+        List<Provider> order=new ArrayList<>();
+        Provider preferred=null;
+        // Change only dispatch order. Stream ranking still uses provider.order and selection.order.
         for(Provider provider:Provider.values()){
             if(!provider.supports(target))continue;
+            if(saved.startsWith(provider.name()+"|"))preferred=provider;
+            else if(provider==Provider.MOBILE)order.add(0,provider);
+            else order.add(provider);
+        }
+        if(preferred!=null)order.add(0,preferred);
+        return order;
+    }
+    void start(Luch app){
+        saved=app.prefs.getString("directPick:"+target.key,app.prefs.getString("lastDirect",""));
+        for(Provider provider:providers(target,saved)){
             pending++;
             work.add(pool.submit(()->{
                 List<Option> result=null;

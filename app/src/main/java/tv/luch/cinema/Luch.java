@@ -23,6 +23,8 @@ public final class Luch extends Application {
     final AnimeCatalog anime=new AnimeCatalog(this);
     private static final int PICTURE_SLOTS=3;
     final ExecutorService io=Executors.newFixedThreadPool(4), pictures=Executors.newFixedThreadPool(PICTURE_SLOTS);
+    // Keep an explicit play or quality change off the queue of background studio checks.
+    final ExecutorService playback=Executors.newFixedThreadPool(2);
     final Handler ui=new Handler(Looper.getMainLooper());
     final HashMap<String,Film> byId=new HashMap<>();
     final CatalogCache<List<Film>> pages=new CatalogCache<>("Listing",24);

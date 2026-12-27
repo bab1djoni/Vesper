@@ -82,7 +82,31 @@ extension Catalog {
         let stream=Stream(provider:"animego",voice:"JAM CLUB",key:"animego",height:1080,
                           url:URL(string:"https://test.ya-low1.site/ab/Abc12345678/master.m3u8")!)
         precondition(stream.origin=="Плеер сайта" && stream.studio=="JAM CLUB" && stream.quality=="Авто")
-        precondition(!Playback.browserVideo(stream.url))
+        precondition(!Playback.browserVideo(stream.url) && stream.nativeMaster)
+        let low=Stream(provider:"RUTUBE",voice:"voice",key:"42",height:720,
+                       url:URL(string:"https://cache.rtbcdn.ru/720.m3u8")!)
+        let high=Stream(provider:"RUTUBE",voice:"voice",key:"42",height:1080,
+                        url:URL(string:"https://cache.rtbcdn.ru/1080.m3u8")!)
+        precondition(!low.nativeMaster)
+        let preview=Stream.options([low],previous:[],anime:false)
+        var short=low
+        short.rank=2
+        precondition(Stream.quickPick([short],complete:false)==nil)
+        precondition(Stream.quickPick([short,high],complete:false)==high)
+        precondition(Stream.quickPick([short],complete:true)==short)
+        precondition(Stream.resume(short.watchSource,in:[short],complete:false)==short)
+        precondition(Stream.resume(high.watchSource,in:preview,complete:false)==nil)
+        precondition(Stream.resume(high.watchSource,in:preview,complete:true)==low)
+        let full=Stream.options([high,low,low],previous:preview,anime:false)
+        precondition(full==[high,low] && Stream.resume(low.watchSource,in:full,complete:false)==low)
+        precondition(Stream.options([high],previous:full,anime:false)==[high])
+        precondition(Stream.options([stream],previous:preview,anime:true)==[stream,low])
+        let alias=Stream(provider:"Мосфильм",voice:"voice",key:"42",height:720,url:low.url)
+        let updated=Stream.options([high,alias],previous:preview,anime:false)
+        precondition(low.pinned(in:updated)==[low,high] && low.pinned(in:full)==full)
+        precondition(Stream.filters(in:full,origin:alias.origin,voice:alias.studio,height:720)==("",low.studio,720))
+        precondition(Stream.filters(in:[high],origin:high.origin,voice:"other",height:720)==(high.origin,"",0))
+        precondition(Stream.filters(in:updated,origin:alias.origin,voice:alias.studio,height:720)==(alias.origin,alias.studio,720))
         let now=Date(timeIntervalSinceReferenceDate:1000)
         for (provider,ttl) in [("animedia",45.0),("aniliberty",120.0),("RUTUBE",300.0)] {
             let row=Stream(provider:provider,voice:"voice",key:"test",height:720,
@@ -93,6 +117,8 @@ extension Catalog {
             precondition(restored.needsPreparation(at:now.addingTimeInterval(ttl)))
         }
         let cache=ReleaseDocument()
+        let missing=await cache.cached(42)
+        precondition(missing==nil)
         actor Requests {
             var count=0
             func fetch(_ id:Int) async throws -> Data {
@@ -110,6 +136,8 @@ extension Catalog {
         let count=await requests.count
         precondition(Set(docs).count==1 && count==1)
         let cached = try await cache.load(42,fetch:fetch)
+        let ready=await cache.cached(42)
+        precondition(ready==cached)
         let warmCount = await requests.count
         precondition(warmCount==1 && cached==docs[0])
         _=try await cache.load(42,refresh:true,fetch:fetch)

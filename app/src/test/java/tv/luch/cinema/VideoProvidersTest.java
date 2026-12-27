@@ -51,6 +51,30 @@ public class VideoProvidersTest {
             ("anidub".equals(provider)?",'master':'"+PATH+"'":"")+"}]}";
     }
 
+    @Test public void selectedStudioCanStartWhileBackgroundQueueIsFullAndTheQueuedCheckReusesIt()throws Exception{
+        Luch app=new Luch();
+        CountDownLatch busy=new CountDownLatch(4),release=new CountDownLatch(1);
+        StreamTarget episode=target("anime-53",3);
+        Reply reply=new Reply(anime("animevost","https://video.animetop.info/720/245.mp4"));
+        VideoProviders videos=ProviderStub.videos(new ArrayDeque<>(Collections.singletonList(reply))::remove);
+        try{
+            for(int i=0;i<4;i++)app.io.submit(()->{busy.countDown();release.await();return null;});
+            assertTrue(busy.await(3,TimeUnit.SECONDS));
+            Callable<List<Source>> resolve=()->videos.anime(AnimeRoute.ANIMEVOST,episode);
+            Future<List<Source>> queued=app.io.submit(resolve);
+            List<Source> selected=app.playback.submit(resolve).get(3,TimeUnit.SECONDS);
+            assertEquals(720,selected.get(0).height);
+            assertFalse(queued.isDone());
+            release.countDown();
+            assertSame(selected,queued.get(3,TimeUnit.SECONDS));
+            reply.request("animevost","resolve");
+        }finally{
+            release.countDown();
+            app.io.shutdownNow();
+            app.playback.shutdownNow();
+        }
+    }
+
     @Test public void allStudiosUseTheSameEpisodeContractAndCacheOnlyTheirOwnResult()throws Exception{
         Queue<Reply> replies=new ArrayDeque<>();
         VideoProviders videos=ProviderStub.videos(replies::remove);
@@ -123,6 +147,8 @@ public class VideoProvidersTest {
         assertEquals("Дубляж",option.voice);
         assertTrue(option.refresh(target,videos).url.endsWith("fresh"));
         JSONObject request=renew.request("ok","extract");
+        assertEquals(2,request.getJSONObject("query").getInt("season"));
+        assertEquals(7,request.getJSONObject("query").getInt("episode"));
         assertFalse(request.toString().contains("temporary"));
         JSONObject source=request.getJSONObject("source");
         assertEquals("ok",source.getString("provider"));
@@ -131,6 +157,11 @@ public class VideoProvidersTest {
         assertEquals("Дубляж",source.getString("voice"));
         assertEquals(1430,source.getInt("seconds"));
         assertNull(option.refresh(target,videos));
+        replies.add(new Reply(OK.replace("Дубляж","Другая озвучка")));
+        replies.add(new Reply(OK.replace("720","1080")));
+        assertNull(option.refresh(target,videos));
+        assertNull(option.refresh(target,videos));
+        assertTrue(replies.isEmpty());
     }
 
     @Test public void malformedAndForeignRepliesAreNotCached()throws Exception{

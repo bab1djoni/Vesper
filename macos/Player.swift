@@ -126,6 +126,7 @@ struct Screen: View {
     @State var last: Mark?
     @State var saved = Date.distantPast
     @State var source: URL?
+    @State private var switchedStream:Stream?
     @State var resume: Double?
     @State private var keyMonitor: Any?
     @State var shown = true
@@ -133,9 +134,13 @@ struct Screen: View {
     @State var changeFailed=false
     @State var hideTask: Task<Void,Never>?
 
+    var activeStream:Stream? {
+        switchedStream ?? playback.streams.first{$0.url==playback.url}
+    }
     var withOptions:Playback {
         var item=playback
         if !available.isEmpty {item.streams=available}
+        if let activeStream {item.streams=activeStream.pinned(in:item.streams)}
         return item
     }
     func wake() {
@@ -147,7 +152,8 @@ struct Screen: View {
         }
     }
     func provider(for url:URL) -> WatchSource? {
-        available.first { $0.url == url }?.watchSource
+        if let activeStream,activeStream.url==url {return activeStream.watchSource}
+        return available.first { $0.url == url }?.watchSource
             ?? playback.streams.first { $0.url == url }?.watchSource
     }
     func record(_ seconds:Double,_ duration:Double) {
@@ -204,6 +210,7 @@ struct Screen: View {
         if playback.engine == nil {
             control.chosenAudio = (last ?? playback.mark).providerAudio(for:row?.watchSource ?? provider(for:url))
         }
+        switchedStream = row
         source = url
         control.reload()
         wake()
@@ -266,6 +273,7 @@ struct Screen: View {
                         ContainerMovie(url:url,start:start,control:control,studio:playback.studio,
                                        track:control.chosenAudio ?? playback.track,engine:playback.engine)
                     } else if playback.web || Playback.browserVideo(url) { WebMovie(url:url,start:start,control:control,restore:control.siteChoice ?? playback.mark.continuation) }
+                    else if activeStream?.nativeMaster==true {NativeMovie(url:url,start:start,control:control)}
                     else { CachedMovie(url:url,start:start,control:control) }
                 }.id(control.generation).allowsHitTesting(false)
                 if control.waiting && !control.showMenu && !control.webStalled && !control.siteSlow {

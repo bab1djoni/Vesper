@@ -208,10 +208,10 @@ struct Overview:View {
             Text(emptySourcesMessage).foregroundStyle(Color.muted)
         } else {
             let voices=Set(sources.map(\.studio)).sorted()
-            if !film.anime && voices.count>1 {scrollChips([""]+voices,current:voice,all:"Все озвучки"){voice=$0;height=0}}
+            if !film.anime && voices.count>1 {scrollChips([""]+voices,current:voice,all:"Все озвучки"){voice=$0;height=0;waiting=false}}
             let levels=Set(dubbed.map(\.tier).filter{$0>0}).sorted(by:>)
             if levels.count>1 {
-                scrollChips([""]+levels.map{String($0)+"p"},current:height==0 ? "":String(height)+"p",all:"Любое качество"){height=Int($0.dropLast()) ?? 0}
+                scrollChips([""]+levels.map{String($0)+"p"},current:height==0 ? "":String(height)+"p",all:"Любое качество"){height=Int($0.dropLast()) ?? 0;waiting=false}
             }
             if grouped.count < variants.count {
                 Button(allVariants ? "Свернуть варианты" : "Все варианты (\(variants.count))"){allVariants.toggle()}
@@ -336,7 +336,7 @@ struct Overview:View {
         if tab == 0 {
             if let saved, case let .provider(name, _, _, _) = saved,
                voice.isEmpty && height == 0 && (origin.isEmpty || origin == (Stream.names[name] ?? name.clean)) {
-                if let stream = Stream.resume(saved, in:streams, complete:!search) {
+                if let stream = Stream.resume(saved, in:streams, complete:sourceSearch == .complete) {
                     choose(stream)
                 } else if search {
                     waiting = true
@@ -347,7 +347,7 @@ struct Overview:View {
                 }
                 return
             }
-            if let first = rows.first { choose(first); return }
+            if let first = Stream.quickPick(rows,complete:sourceSearch == .complete) { choose(first); return }
             if search { waiting = true; return }
         }
         if let site { tab = 1; start(Playback(mark:mark,url:site)); return }
@@ -455,14 +455,15 @@ struct Overview:View {
         if waiting && tab==2 && !torrents.busy {quick()}
         var outcome = SourceSearch.complete
         if refresh==0, let warm=SourcePreview.take(current) {
-            append(warm,current)
+            receive(warm,current)
         } else {
             do {
                 _=try await Lookup(op:"sources",film:film.record,season:season,episode:episode,refresh:!newEpisode).run {result in
-                    await append(result.sources ?? [],current)
+                    await receive(result.sources ?? [],current)
                 }
             } catch {
-                if streams.isEmpty {outcome = .failed}
+                // A failed search can leave playable previews, but cannot confirm a missing quality.
+                outcome = .failed
             }
         }
         guard !Task.isCancelled, mark.id==current.id else{return}
@@ -470,11 +471,17 @@ struct Overview:View {
         if !film.anime && sources.isEmpty {origin=""}
         if waiting && tab == 0 {quick()}
     }
-    func append(_ batch:[Stream],_ current:Mark) {
+    func receive(_ batch:[Stream],_ current:Mark) {
         guard mark.id==current.id && !Task.isCancelled else{return}
-        var seen=Set(streams.map(\.id))
-        streams+=batch.filter{$0.url.scheme=="https" && seen.insert($0.id).inserted}
-        if film.anime {streams.sort{$0.height>$1.height}}
+        let next=Stream.options(batch,previous:streams,anime:film.anime)
+        if !film.anime && !rows.isEmpty && (!origin.isEmpty || !voice.isEmpty || height != 0) {
+            let filters=Stream.filters(in:next,origin:origin,voice:voice,height:height)
+            if filters != (origin,voice,height) {
+                (origin,voice,height)=filters
+                waiting=false
+            }
+        }
+        streams=next
         if waiting && tab==0 && !rows.isEmpty {quick()}
     }
 }

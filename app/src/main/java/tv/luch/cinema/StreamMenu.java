@@ -18,7 +18,7 @@ final class StreamMenu {
     private static final String NOTICE="Сайты поиска увидят название и ваш IP. При просмотре ваш IP виден участникам раздачи. VPN не используется. Встроенный режим включается только по вашему выбору.";
     private final Main a;
     private Main.Panel owner,animePanel;
-    private final Map<AnimeRoute,Future<List<Source>>> checks=new EnumMap<>(AnimeRoute.class);
+    private final List<Future<?>> checks=new ArrayList<>();
     private Main.Panel videoOwner;
     private Main.Panel choicesPanel;
     private Main.Panel sourcePanel;
@@ -76,18 +76,16 @@ final class StreamMenu {
         for(AnimeRoute route:AnimeRoute.values()){
             if(route==AnimeRoute.ANIMEGO||!route.available(target.film))continue;
             TextView button=row(p,route.menu,"Проверяем выпуск…",PLAY,()->online(target,route));
-            checks.put(route,a.app.io.submit(()->{
+            checks.add(a.app.io.submit(()->{
                 String message;
-                List<Source> found=null;
                 try{
-                    found=route.resolve(a.app.anime,target);
+                    List<Source> found=route.resolve(a.app.anime,target);
                     List<String> sizes=new ArrayList<>();
                     if(found!=null)for(Source item:found)sizes.add(item.height+"p");
                     message=sizes.isEmpty()?"Нет этого выпуска":Film.join(sizes,"  ·  ");
                 }catch(Exception e){message="Нет ответа · ОК для повтора";}
                 String detail=message;
                 a.app.ui.post(()->{if(p.active())rowText(button,route.menu,detail);});
-                return found;
             }));
         }
     }
@@ -153,11 +151,23 @@ final class StreamMenu {
             String voice;
             int height;
             void play(Option item){
-                if(!session.fresh(target.key)){
-                    a.message("Обновляем список. Выберите вариант ещё раз.");
-                    show(true);return;
-                }
-                launchDirect(target,item);
+                if(session.fresh(target.key)){launchDirect(target,item);return;}
+                VideoSearchSession current=session;
+                Main.Panel progress=a.panel("Обновляем ссылку",item.display(target));
+                Future<?> refresh=a.app.playback.submit(()->{
+                    Option updated=null;
+                    try{updated=item.refresh(target,a.app.videos);}catch(Exception ignored){}
+                    Option match=updated;
+                    a.app.ui.post(()->{
+                        if(!top(progress))return;
+                        a.pop();
+                        if(a.stopped()||!top(p)||session!=current||current.cancelled||a.app.video!=current)return;
+                        if(match!=null){launchDirect(target,match);return;}
+                        a.message("Выбранный вариант недоступен. Обновляем список.");
+                        show(true);
+                    });
+                });
+                progress.onClose=()->refresh.cancel(true);
             }
             VideoSearchSession session;
             void show(boolean refresh){
@@ -281,13 +291,11 @@ final class StreamMenu {
         p.reload=()->{
             p.clear();a.focus(p.back);
             p.subtitle.setText("Проверяем выпуск и качество…");
-            Future<List<Source>> current=checks.get(route);
-            Future<List<Source>> running=current!=null&&!current.isDone()?current:null;
-            a.app.io.execute(()->{
+            // EpisodeCache joins the exact provider + episode already in flight, or starts
+            // the selected studio immediately if its background check is still queued.
+            Future<?> selection=a.app.playback.submit(()->{
                 List<Source> found=null;
-                try{
-                    found=running==null?route.resolve(a.app.anime,target):running.get();
-                }catch(Exception ignored){}
+                try{found=route.resolve(a.app.anime,target);}catch(Exception ignored){}
                 List<Source> options=found;
                 a.app.ui.post(()->{
                     if(!top(p))return;
@@ -305,7 +313,7 @@ final class StreamMenu {
                             ?item.voice.equals(a.app.prefs.getString("animeVoice:"+target.film.id,"")):item.height==saved;
                         TextView quality=p.item(item.label,chosen?CHECK:PLAY,()->{
                             if(route==AnimeRoute.ANIMEGO)a.app.prefs.edit().putString("animeVoice:"+target.film.id,item.voice).apply();
-                            playAnime(target,item.height,route);
+                            playAnime(target,item.height,route,item.voice);
                         });
                         if(first==null)first=quality;
                         if(chosen)selected=quality;
@@ -313,15 +321,19 @@ final class StreamMenu {
                     a.focus(selected!=null?selected:first);
                 });
             });
+            p.onClose=()->selection.cancel(true);
         };
         p.reload.run();
     }
     void playAnime(StreamTarget t,int height,AnimeRoute route){
+        playAnime(t,height,route,null);
+    }
+    private void playAnime(StreamTarget t,int height,AnimeRoute route,String selectedVoice){
         a.app.remember(t.film);a.app.persist(t.film);
         a.app.prefs.edit().putInt("animeQuality",height).putInt("animeHeight:"+t.key,height).apply();
         a.startActivityForResult(new Intent(a,Watch.class).putExtra("parent",t.film.id)
             .putExtra("key",t.key).putExtra("name",t.title()).putExtra("source","")
-            .putExtra("route",route.route).putExtra("animeHeight",height),13);
+            .putExtra("route",route.route).putExtra("animeHeight",height).putExtra("selectedVoice",selectedVoice),13);
     }
     private StreamTarget last(Film f){
         String key=a.app.streamItem(f);
@@ -372,7 +384,7 @@ final class StreamMenu {
     }
     void onPop(Main.Panel p){
         if(animePanel==p){
-            for(Future<?> job:checks.values())job.cancel(true);
+            for(Future<?> job:checks)job.cancel(true);
             checks.clear();animePanel=null;
         }
         if(warm!=null&&warm.owner==p)clearWarm();

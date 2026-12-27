@@ -31,6 +31,10 @@ internal static class PlayerMedia
     public static int VlcVolume(int percent) =>
         (int)Math.Round(100 * Math.Cbrt(Math.Clamp(percent, 0, 100) / 100.0));
 
+    // AnimeGO exposes the master with separate audio. The rewind engine accepts media playlists only.
+    internal static bool CanRewind(PlayerSourceInfo info, StreamOption source) =>
+        info.Kind == PlayerSourceKind.Http || (info.Kind == PlayerSourceKind.Hls && source.AnimeProvider != "animego");
+
     public static PlayerSourceInfo Resolve(string? url)
     {
         var raw = (url ?? string.Empty).Trim();

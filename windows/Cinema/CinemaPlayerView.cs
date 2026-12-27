@@ -377,7 +377,7 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         """;
 
     private static readonly object EnvironmentGate = new();
-    private static readonly Dictionary<string, CoreWebView2Environment> EnvironmentCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, Task<CoreWebView2Environment>> EnvironmentCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Window _owner;
     private readonly Film _film;
     private readonly int _season;
@@ -665,17 +665,22 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
 
     private async Task RunAsync()
     {
+        Task initialize = Task.CompletedTask;
         try
         {
             _statusText.Text = "Получаем источник…";
+            // Only initialize the local control. Never navigate before page validation.
+            initialize = InitializeWebViewAsync();
             CinemaPlayback.CinemaPreparation preparation = await CinemaPlayback
                 .PrepareCoreAsync(_film, _season, _episode, _viewCts.Token);
             if (_done) return;
             _preparation = preparation;
             _expectedPath = preparation.Path.TrimEnd('/');
             _statusText.Text = "Запускаем видеоплеер…";
-            await InitializeWebViewAsync();
-            if (_done || _core is null) return;
+            await initialize;
+            if (_done || _viewCts.IsCancellationRequested) return;
+            _core = _web.CoreWebView2 ?? throw new InvalidOperationException("Встроенный браузер не инициализирован.");
+            ConfigureCore(_core);
             _core.Navigate(preparation.Address);
             _opening.Restart();
         }
@@ -703,6 +708,11 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
             Fail(new InvalidOperationException(
                 "Не удалось запустить встроенный браузер. Установите компонент Microsoft Edge WebView2 Runtime и повторите попытку.", ex));
         }
+        finally
+        {
+            // A rejected page closes the view and cancels initialization. Preserve the page error.
+            await initialize.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     private async Task InitializeWebViewAsync()
@@ -710,9 +720,6 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         _environment = await GetPlaybackEnvironmentAsync(_readyTimeout, _viewCts.Token);
         if (_done) return;
         await _web.EnsureCoreWebView2Async(_environment).WaitAsync(_viewCts.Token);
-        if (_done) return;
-        _core = _web.CoreWebView2 ?? throw new InvalidOperationException("Встроенный браузер не инициализирован.");
-        ConfigureCore(_core);
     }
 
     private void ConfigureCore(CoreWebView2 core)
@@ -944,25 +951,21 @@ internal sealed class CinemaPlayerView : Grid, IDisposable
         (string Folder, string Arguments) configuration, TimeSpan timeout)
     {
         var (folder, arguments) = configuration;
+        Task<CoreWebView2Environment> pending;
         lock (EnvironmentGate)
         {
-            if (EnvironmentCache.TryGetValue(folder, out CoreWebView2Environment? cached))
-                return cached;
+            if (!EnvironmentCache.TryGetValue(folder, out var cached) || cached.IsFaulted || cached.IsCanceled)
+            {
+                try { Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF000000"); } catch { }
+                Directory.CreateDirectory(folder);
+                var options = new CoreWebView2EnvironmentOptions(arguments);
+                EnvironmentCache[folder] = cached = CoreWebView2Environment.CreateAsync(null, folder, options)
+                    .WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            pending = cached;
         }
-
-        try { Environment.SetEnvironmentVariable("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "FF000000"); } catch { }
-        Directory.CreateDirectory(folder);
-        var options = new CoreWebView2EnvironmentOptions(arguments);
-        CoreWebView2Environment created = await CoreWebView2Environment
-            .CreateAsync(null, folder, options)
-            .WaitAsync(timeout);
-        lock (EnvironmentGate)
-        {
-            if (EnvironmentCache.TryGetValue(folder, out CoreWebView2Environment? existing))
-                return existing;
-            EnvironmentCache[folder] = created;
-            return created;
-        }
+        // Cancelling a prefetch must not cancel the foreground waiter or duplicate the shared profile.
+        return await pending.WaitAsync(timeout);
     }
 
     private async void PollTimer_Tick(object? sender, EventArgs e)

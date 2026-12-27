@@ -38,20 +38,33 @@ pub(crate) fn same_entity(expected: Option<&str>, received: Option<&str>) -> boo
     }
 }
 
-// A short initial probe keeps startup cheap. Subsequent ranges are aligned
-// relative to the end of the probe, including after an arbitrary seek.
+// Players probe the header and may seek straight to the MP4 index at EOF.
+// Split both from the large sequential blocks. All reads, including prefetch,
+// must agree on the same boundaries once the initial 206 reveals the length.
 pub(crate) fn block(offset: u64, length: u64) -> (u64, u64) {
+    const PROBE: u64 = 64 << 10;
     const FIRST: u64 = 256 << 10;
+    const TAIL: u64 = 128 << 10;
     const CHUNK: u64 = 2 * MIB;
-    if offset < FIRST {
-        (0, FIRST - 1)
-    } else {
-        let start = offset - (offset - FIRST) % CHUNK;
-        (
-            start,
-            start.saturating_add(CHUNK).min(length).saturating_sub(1),
-        )
+    if length == 0 {
+        return (0, PROBE - 1);
     }
+    if offset < PROBE {
+        return (0, PROBE.min(length) - 1);
+    }
+    if offset < FIRST {
+        return (PROBE, FIRST.min(length) - 1);
+    }
+    let body_end = if length > FIRST + TAIL {
+        length - TAIL
+    } else {
+        length
+    };
+    if offset >= body_end {
+        return (body_end, length - 1);
+    }
+    let start = offset - (offset - FIRST) % CHUNK;
+    (start, start.saturating_add(CHUNK).min(body_end) - 1)
 }
 
 // Logical addresses never wrap. Only the file position is modulo capacity.
