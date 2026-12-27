@@ -13,8 +13,8 @@ android {
         applicationId = standalone ? 'tv.luch.cinema.standalone' : 'tv.luch.cinema'
         minSdk 23
         targetSdk 35
-        versionCode 42
-        versionName '2.5.10'
+        versionCode 43
+        versionName '2.5.11'
         manifestPlaceholders = [
             appLabel: standalone ? 'Vesper TV' : 'Vesper',
             appBanner: standalone ? '@drawable/banner_tv' : '@drawable/banner',
